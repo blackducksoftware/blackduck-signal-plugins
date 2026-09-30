@@ -1,0 +1,8 @@
+{
+  "name": "blackduck-agentic",
+  "description": "A greeting plugin to learn the basics",
+  "version": "0.0.1",
+  "author": {
+    "name": "Black Duck Inc."
+  }
+}

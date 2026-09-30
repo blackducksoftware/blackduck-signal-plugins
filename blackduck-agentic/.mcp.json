@@ -1,0 +1,19 @@
+{
+  "mcpServers": {
+    "polaris": {
+      "type": "http",
+      "url": "${POLARIS_SERVER_URL}",
+      "headers": {
+        "Api-Token": "${POLARIS_ACCESS_TOKEN}"
+      }
+    },
+    "black-duck": {
+      "command": "npx",
+      "args": ["-y", "@black-duck/mcp-server"],
+      "env": {
+        "POLARIS_URL": "${POLARIS_SERVER_URL}",
+        "POLARIS_ACCESS_TOKEN": "${POLARIS_ACCESS_TOKEN}",
+      }
+    }
+  }
+}
