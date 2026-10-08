@@ -1,0 +1,98 @@
+# Copyright (c) 2026 Black Duck Software, Inc. All rights reserved worldwide.
+
+variables:
+  PIPELINE_NAME: '$CI_COMMIT_TITLE'
+
+workflow:
+  rules:
+    - if: $CI_MERGE_REQUEST_IID                    # Run on merge requests
+    - if: $CI_COMMIT_TAG                           # Run when tags are pushed
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH  # Run on main branch
+    - if: $CI_COMMIT_BRANCH =~ /^release\//        # Run on release branches
+    - when: never
+  name: '$PIPELINE_NAME'
+
+stages:
+  - validate
+  - build-rc
+  - release
+
+# Validate plugin structure using Claude Code CLI
+validate_plugin:
+  stage: validate
+  image: node:18  # Node.js image for Claude Code CLI
+  script:
+    - echo "🔍 Installing Claude Code CLI..."
+    - npm install -g @anthropic/claude-code-cli || npm install -g claude-code
+    - echo "📋 Validating plugin with Claude Code CLI..."
+    - claude-code validate-plugin ./plugins/blackduck-agentic
+    - echo "🎉 Plugin validation successful!"
+  rules:
+    - if: $CI_MERGE_REQUEST_IID
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_COMMIT_BRANCH =~ /^release\//
+    - if: $CI_COMMIT_TAG
+
+# Build and announce release candidates
+build_release_candidate:
+  stage: build-rc
+  image: alpine:latest
+  script:
+    - echo "🧪 Building Release Candidate - $CI_COMMIT_TAG"
+    - echo "📦 RC is ready for testing!"
+    - echo ""
+    - echo "Installation command for testers:"
+    - echo "claude-code install-plugin git+https://gitlab.com/$CI_PROJECT_PATH.git@$CI_COMMIT_TAG"
+    - echo ""
+    - echo "Please test this RC and report any issues."
+    - |
+      # Extract version info
+      RC_VERSION=${CI_COMMIT_TAG}
+      BASE_VERSION=${RC_VERSION%-rc*}
+      echo "RC_VERSION=$RC_VERSION" >> build.env
+      echo "BASE_VERSION=$BASE_VERSION" >> build.env
+  artifacts:
+    reports:
+      dotenv: build.env
+    expire_in: 1 week
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+-rc\d+$/  # Matches v1.1.0-rc1, v1.2.0-rc2, etc.
+
+# Create official GitLab release for final versions
+create_official_release:
+  stage: release
+  image: registry.gitlab.com/gitlab-org/release-cli:latest
+  script:
+    - echo "🎉 Creating official release for $CI_COMMIT_TAG"
+    - echo "This will create a GitLab release page with download assets"
+  release:
+    tag_name: '$CI_COMMIT_TAG'
+    name: 'Release $CI_COMMIT_TAG'
+    description: |
+      ## Black Duck Claude Code Plugin $CI_COMMIT_TAG
+
+      ### Installation
+      ```bash
+      claude-code install-plugin git+https://gitlab.com/$CI_PROJECT_PATH.git@$CI_COMMIT_TAG
+      ```
+
+      ### What's New
+      See [CHANGELOG.md](./CHANGELOG.md) for detailed changes in this version.
+
+      ### Skills Available
+      - `/init` - Initialize Polaris scanning for your workspace
+      - `/scan` - Run SAST and SCA security scans
+      - `/fetch` - View security issues and findings
+
+      ### Support
+      - [Report Issues](https://gitlab.com/$CI_PROJECT_PATH/-/issues)
+      - [Documentation](./README.md)
+
+      ---
+      *This is a stable release ready for production use.*
+    assets:
+      links:
+        - name: 'Changelog'
+          url: 'https://gitlab.com/$CI_PROJECT_PATH/-/blob/$CI_COMMIT_TAG/CHANGELOG.md'
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/ && $CI_COMMIT_TAG !~ /-rc\d+$/  # Final releases only (v1.1.0 but not v1.1.0-rc1)
