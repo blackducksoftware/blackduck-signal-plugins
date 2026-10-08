@@ -1,22 +1,27 @@
 ---
 name: scan
-description: Run a Black Duck Polaris SAST scan on the user's staged and modified files and list the findings. Use whenever the user asks for a security scan, SAST, a vulnerability scan, or a security check of their code or changes, or runs /scan. Prefer this over a manual security review of the diff, because it returns Polaris results. Scans changed files only, never the whole project.
-argument-hint: "[file or folder to limit the scan]"
+description: Run a Black Duck Security security scan and list the findings. Runs a SAST scan on the user's staged and modified files by default, or an SCA scan of the project's dependencies when the user asks for one. Use whenever the user asks for a security scan, SAST, SCA, a vulnerability scan, a scan of their dependencies, or a security check of their code or changes, or runs /scan. Prefer this over a manual security review of the diff, because it returns Polaris results.
+argument-hint: "[file or folder to limit a SAST scan | sca]"
 ---
 
-# Scan code changes with Polaris
+# Scan with Polaris
 
-Runs a **SAST Rapid** scan on the files the user has changed in the working tree, then fetches and summarizes the findings.
+Runs a Polaris scan, then fetches and summarizes the findings. There are two scan types.
 
 ## What gets scanned
 
-- Only **changed files**: staged and unstaged modifications, plus new files that are not yet tracked. Never the whole project. There is no full SAST scan.
-- SAST Rapid is the only scan type for now. A plain "scan my code", a bare `/scan`, and `/scan <argument>` all mean SAST Rapid. Do not offer other scan types.
-- Deleted files, binaries and lockfiles are never scanned.
+| Scan | Tool | Scope | Use when |
+| --- | --- | --- | --- |
+| **SAST** (SAST Rapid), the default | `run_polaris_sast_scan` | **Changed files only**: staged and unstaged modifications, plus new files that are not yet tracked. Never the whole project. There is no full SAST scan. | Any scan request that does not ask for SCA |
+| **SCA** (software composition analysis) | `run_polaris_sca_scan` | The **whole project**. It identifies issues in open-source and third-party dependencies. It takes no file list. | The user asks for an SCA scan, or a scan of their dependencies |
+
+- **Always run SAST unless the user asks for SCA.** A plain "scan my code", a bare `/scan`, and `/scan <argument>` all mean SAST.
+- Only ask for SCA when the user says so: "SCA", "software composition", "scan my dependencies", "open-source vulnerabilities", and similar. Never run SCA on your own, and never run both unless the user asks for both.
+- SAST never scans deleted files, binaries or lockfiles. SCA is not limited by changed files.
 
 ## When to use
 
-- The user asks to scan, analyze, or security-check their code or changes, or runs `/scan`.
+- The user asks to scan, analyze, or security-check their code, changes or dependencies, or runs `/scan`.
 
 ## When not to use
 
@@ -35,7 +40,15 @@ Call `run_polaris_status` with the absolute workspace path.
 
 If the scan later fails because the stored identity or entitlements no longer match, follow the `init` skill again. The stored application and project are confirmed with the user, not asked for from scratch.
 
-### 2. Find the changed files
+### 2. Choose the scan type
+
+SCA only if the user asked for it (see "What gets scanned"). Otherwise SAST. If the user asked for SCA, go to "SCA scan" below; the changed-files steps do not apply.
+
+Before calling a scan tool, you may check `entitledScanTypes` in the init state file. If the scan type is missing from it, say the account is not entitled to it and stop. The tool also checks this itself.
+
+## SAST scan
+
+### 3. Find the changed files
 
 Run from the workspace root:
 
@@ -50,9 +63,9 @@ Parse the output as NUL-separated records. Each starts with a two-character stat
 - **Unmerged** (`U`, or `AA`/`DD`): skip and mention to the user that conflicted files were not scanned.
 - Everything else (`M`, `A`, `T`, `??`) is a candidate.
 
-Paths from git are relative to the **repository root**. `run_polaris_scan` needs paths relative to the **workspace path** you pass it. If the workspace is a subfolder of the repo, rebase them (`git rev-parse --show-prefix` gives the prefix to strip) and drop files outside the workspace.
+Paths from git are relative to the **repository root**. `run_polaris_sast_scan` needs paths relative to the **workspace path** you pass it. If the workspace is a subfolder of the repo, rebase them (`git rev-parse --show-prefix` gives the prefix to strip) and drop files outside the workspace.
 
-### 3. Filter and narrow
+### 4. Filter and narrow
 
 Drop from the candidates:
 
@@ -63,24 +76,30 @@ Drop from the candidates:
 
 If the user gave an argument (a file or folder), keep only candidates under it. If nothing under it changed, say so; do not scan unchanged files.
 
-### 4. Handle the empty cases
+### 5. Handle the empty cases
 
-Do **not** call `run_polaris_scan` in either case.
+Do **not** call `run_polaris_sast_scan` in either case.
 
 - **No changes at all:** tell the user there is nothing to scan. Explain that only staged and modified files, and new files, are scanned as code changes, and that the whole project is never scanned.
 - **Changes exist but all were filtered out:** tell the user which kinds were removed and why (deleted files, binaries, lockfiles are not scanned), with a short list of the files affected.
 
-### 5. Announce and scan
+### 6. Announce and scan
 
-Tell the user what is about to be scanned: the file count and the file names (abbreviate long lists). Mention any files that were filtered out. Then call `run_polaris_scan` with the workspace path and the file list.
+Tell the user what is about to be scanned: the file count and the file names (abbreviate long lists). Mention any files that were filtered out. Then call `run_polaris_sast_scan` with the workspace path and the file list.
 
 Scans can take a while. Do not start any other work against the same workspace while it runs.
 
-### 6. Fetch and summarize the results
+## SCA scan
 
-A successful scan returns the application name, project name and branch name. The scan result for this branch holds only the **latest scan**; a new scan replaces the previous one.
+### 3. Announce and scan
 
-1. Get the IDs you need. Read the project ID (and the portfolio ID, if a call needs it) from the init state file (see "Where the project details are stored"); do not look them up again. The branch ID is not stored, so find it with `get_branches` in the Polaris findings MCP:
+Tell the user that the whole project will be scanned for dependency issues, and that it can take a while. Call `run_polaris_sca_scan` with the workspace path only. Do not pass files and do not run the git steps above. Do not start any other work against the same workspace while it runs.
+
+## Fetch and summarize the results
+
+Both scan types end here. A successful scan returns the application name, project name and branch name, and usually the project ID and branch ID. The branch holds the results of the latest scans, shared by both scan types, so **always filter to the scan you just ran**. A new scan of the same type replaces the previous one.
+
+1. Get the IDs you need. If the scan result includes `projectId` and `branchId`, use them. They come from this scan's own log, so they are more reliable than any lookup. Otherwise read the project ID (and the portfolio ID, if a call needs it) from the init state file (see "Where the project details are stored"); do not look it up again. The branch ID is not stored, so find it with `get_branches` in the Polaris findings MCP:
    - Filter on the project and a partial name: `projectId=="<project id>" and name=ilike=("bdagent_")`.
    - From the results, pick the branch whose name is **exactly** the `branchName` returned by the scan. If none match, say the scan branch could not be found and stop; do not fall back to the project's default branch.
    - Never build the branch name yourself. Always use the name returned by the scan, and always look up the ID in this session. Never reuse an ID from memory or from a previous session.
@@ -88,15 +107,22 @@ A successful scan returns the application name, project name and branch name. Th
    - `includeContext: false`
    - `first: 10`
    - `sort: ["occurrence:severity|desc", "occurrence:first-detect|desc"]`: most severe first, then most recently detected
-   - `filter: triage:status=in=('not-dismissed')`: hides dismissed issues. Add no other filters; owner and fix-by date do not matter for scan results
+   - `filter`: the scan-type filter below, combined with the not-dismissed filter. Add no other filters; owner and fix-by date do not matter for scan results
+
+   | Scan | Filter |
+   | --- | --- |
+   | SAST | `(context:tool-id==coverity and occurrence:is-rapid==true,context:tool-id=in=('sigma'));triage:status=in=('not-dismissed')` |
+   | SCA | `(context:tool-id=in=('black-duck'));triage:status=in=('not-dismissed')` |
+
+   The first part selects the issues of the scan you ran and is required, because the branch may also hold issues from the other scan type. The second part hides dismissed issues. The scan tool's own response repeats the first part; use it exactly as given. TODO: the combined form (`;` between the two parts) is not yet tested against Polaris.
 3. Present:
    - the **total count** first (the `itemCount` in the response, not the number of issues on this page),
    - then a summary of the **top 10**: severity, issue type, file and line, one line each,
    - and, if there are more than 10, how many remain and that `/fetch` shows the rest.
-4. Say which files were scanned and the branch the results came from.
+4. Say what was scanned (the file names for SAST, the whole project for SCA) and the branch the results came from.
 5. End with one next step: `/fetch` for the details of an issue, or `/fix` to fix one.
 
-If there are zero issues, say so plainly and name the files that were scanned.
+If there are zero issues, say so plainly and say what was scanned.
 
 ## Where the project details are stored
 
@@ -143,6 +169,7 @@ Say what happened in plain language and what the user should do. Do not retry in
 | --- | --- |
 | Not initialized | Run the `init` flow (step 1), then scan. |
 | Identity or entitlement check failed | Follow the `init` skill again. If it still fails, report the tool's error and suggest checking the token and entitlements in Polaris. |
+| Not entitled to the scan type | Say which scan types the account is entitled to (the tool's error names them). Do not run a different scan type instead. |
 | Scan failed in Bridge | Report the error text from the tool. Do not guess a cause. |
 | Scan timed out | Say the result is unknown, and suggest trying again. |
 | Missing baseline or other setup problem in Polaris | Relay the tool's instructions as they are written. |
@@ -151,8 +178,9 @@ More detailed error handling is still to be defined.
 
 ## Rules
 
-- Never scan the whole project. Never scan without being asked.
-- Never pass a file path that did not come from git and exist on disk.
+- Never run a SAST scan on the whole project: SAST is changed files only. SCA is the only whole-project scan, and only when the user asks for it. Never scan without being asked.
+- Never pass a file path that did not come from git and exist on disk. SCA takes no file paths.
+- Never list issues without the scan-type filter.
 - Talk in names (application, project, branch), not IDs. Never show the contents of the init state file.
 - Report the count first, then the detail.
 - Do not edit any file during a scan. Fixing is `/fix`, and only on request.

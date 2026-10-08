@@ -1,6 +1,6 @@
 ---
 name: fetch
-description: List security issues from Black Duck Polaris and show the details of one issue. Use when the user asks to see, list, or fetch issues, vulnerabilities, findings, or their scan results, or asks about a specific issue. Covers two cases - the scan results for this workspace, and issues of any Polaris application and project the user names.
+description: List security issues from Black Duck Security and show the details of one issue. Use when the user asks to see, list, or fetch issues, vulnerabilities, findings, or their scan results, or asks about a specific issue. Covers two cases - the scan results for this workspace, and issues of any Polaris application and project the user names.
 argument-hint: "[issue ID | application and project | filter]"
 ---
 

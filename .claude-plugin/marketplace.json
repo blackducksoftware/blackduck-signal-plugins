@@ -1,0 +1,13 @@
+{
+  "name": "blackduck-agentic-local",
+  "owner": {
+    "name": "Black Duck Software (Local)"
+  },
+  "plugins": [
+    {
+      "name": "blackduck-agentic",
+      "source": "./plugins/blackduck-agentic",
+      "description": "Adds tools for performing Static Code Analysis using Black Duck Software."
+    }
+  ]
+}

@@ -37,7 +37,7 @@ Initialization is a prerequisite for **scanning or analyzing the user's code** a
 
 Call `run_polaris_status` with the absolute workspace path first, always.
 
-- **Initialized and the user did not ask to change it:** if this was part of a scan request, continue with the scan. If the user ran `/init` directly, tell them the stored application, project and entitled scan types and suggest `/scan`.
+- **Initialized and the user did not ask to change it:** if this was part of a scan request, continue with the scan. If the user ran `/init` directly, tell them the stored application, project and entitled scan types, then stop.
 - **Initialized and the user asked to switch:** continue to step 2, noting that the stored selection will be overwritten.
 - **Not initialized:** continue to step 2.
 
@@ -71,7 +71,7 @@ On success, tell the user, using **names, never IDs**:
 - that the workspace is ready,
 - the scan types they are entitled to.
 
-If the user came here to scan, continue straight to the scan. Otherwise end with one next step: `/scan` to scan their changes.
+If the user came here to scan, continue straight to the scan. Otherwise stop after reporting. Never offer, suggest, or ask whether to run a scan.
 
 If the result reports no entitled scan types, say so plainly. The workspace is linked, but scanning will not work until the account is entitled in Polaris.
 
@@ -95,4 +95,4 @@ Retry only once, and only for an error the tool describes as transient.
 - Check status before asking the user anything.
 - One question at a time, and only for what is missing.
 - Never write the stored configuration by hand; only `run_polaris_init` changes it.
-- Nothing here triggers a scan. Scans run only when the user asks.
+- Nothing here triggers a scan, and init never offers or suggests one. The only time a scan follows init is when the user's own request was to scan.
