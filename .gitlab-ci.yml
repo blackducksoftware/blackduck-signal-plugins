@@ -23,7 +23,7 @@ validate_plugin:
   image: node:18  # Node.js image for Claude Code CLI
   script:
     - echo "🔍 Installing Claude Code CLI..."
-    - curl -fsSL https://claude.ai/install.sh | bash
+    - npm install -g @anthropic-ai/claude-code
     - echo "📋 Validating plugin with Claude Code CLI..."
     - claude plugin validate ./plugins/blackduck-agentic
     - echo "🎉 Plugin validation successful!"
