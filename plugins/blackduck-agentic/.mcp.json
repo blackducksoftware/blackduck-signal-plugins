@@ -2,7 +2,7 @@
   "mcpServers": {
     "polaris": {
       "type": "http",
-      "url": "${POLARIS_SERVER_URL}",
+      "url": "${POLARIS_SERVER_URL}/api/mcp",
       "headers": {
         "Api-Token": "${POLARIS_ACCESS_TOKEN}"
       }
