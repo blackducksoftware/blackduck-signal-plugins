@@ -9,9 +9,9 @@
     },
     "black-duck": {
       "command": "npx",
-      "args": ["-y", "@black-duck/mcp-server"],
+      "args": ["-y", "@black-duck/mcp-server", "--agentic"],
       "env": {
-        "POLARIS_URL": "${POLARIS_SERVER_URL}",
+        "POLARIS_SERVER_URL": "${POLARIS_SERVER_URL}",
         "POLARIS_ACCESS_TOKEN": "${POLARIS_ACCESS_TOKEN}"
       }
     }
