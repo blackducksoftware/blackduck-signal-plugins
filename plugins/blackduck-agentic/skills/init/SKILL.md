@@ -94,5 +94,5 @@ Retry only once, and only for an error the tool describes as transient.
 - Run status and init only in service of a scan or analysis, or an explicit setup request.
 - Check status before asking the user anything.
 - One question at a time, and only for what is missing.
-- Never write the stored configuration by hand; only `run_polaris_init` changes it.
+- Read the stored configuration through `run_polaris_status` only. Never look for or read Black Duck state files on disk, and never write the stored configuration by hand; only `run_polaris_init` changes it.
 - Nothing here triggers a scan, and init never offers or suggests one. The only time a scan follows init is when the user's own request was to scan.

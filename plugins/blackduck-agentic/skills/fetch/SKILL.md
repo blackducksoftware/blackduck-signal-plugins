@@ -12,7 +12,7 @@ There are two workflows. Decide which one applies before calling any tool.
 
 | Workflow | The user wants | Source of the issues |
 | --- | --- | --- |
-| **A. Scan results** | The results of the scan they ran from this workspace | The user's scan branch in the project linked by `init` |
+| **A. Scan results** | The results of the scan they ran from this workspace | The scan results branch in the project linked by `init` (from `run_polaris_status`) |
 | **B. Ad hoc** | Issues of any application and project, scanned or not | The project's default branch, unless the user names a branch |
 
 ## When to use
@@ -41,26 +41,29 @@ When it is unclear, ask one short question and wait for the answer: scan results
 
 The user's scan results live on their own branch in the project that `init` linked to this workspace. A new scan replaces the branch contents, so the branch only ever holds the latest scan.
 
-### A1. Read the init state
+### A1. Check the workspace state
 
-Read `<workspace>/.blackduck/mcp/polaris-init-state.json` with the file tools. You need `projectId` and `username`; names are for talking to the user.
+Call `run_polaris_status` with the absolute workspace path. It is the only source of the linked project and scan branch. Do not read state files from disk.
 
-Rules for this file:
+- **`initialized: false`:** the workspace is not linked, so there are **no scan results**. Say so and offer `/scan` (which will run `init` first), or offer an ad hoc fetch (workflow B). Do not run `init` just to fetch.
+- **Initialized:** you need `projectId` and `scanResultsBranchId`. Use `projectName` and `scanResultsBranchName` when talking to the user.
+- **Initialized but no `scanResultsBranchId`:** no scan has completed since the workspace was last initialized. Say so and offer `/scan`. If `scanResultsBranchName` is present but the ID is not, go to A2.
 
-- Read only. Never edit or create it. Only the `init` tool writes it.
-- Do not print it. Show names only, never IDs, the username, or the subject ID.
-- If it is missing or unreadable, the workspace is not initialized and there are **no scan results**. Say so and offer `/scan` (which will run `init` first), or offer an ad hoc fetch (workflow B). Do not run `init` just to fetch.
+If `lastScans` is present, mention when the results were produced ("the last SAST scan was on ...") so the user can tell whether they may be stale.
 
-### A2. Find the scan branch
+Show names only, never IDs.
 
-The scan branch is named `bdagent_<username>`, where `<username>` is the `username` from the state file.
+### A2. Find the scan branch (only if the branch ID is missing)
 
-Find its ID with `get_branches` in the Polaris findings MCP:
+Skip this when status returned `scanResultsBranchId`.
 
-- Usernames are often email addresses and can contain `+`. A filter containing a `+` never matches, and percent-encoding it does not help. An `@` is fine. So never put the full branch name in the filter.
+Otherwise find the ID with `get_branches` in the Polaris findings MCP, using `scanResultsBranchName` from status:
+
+- Branch names can contain a `+` (from an email address). A filter containing a `+` never matches, and percent-encoding it does not help. So never put the full branch name in the filter.
 - Filter on the project and a partial name: `projectId=="<project id>" and name=ilike=("bdagent_")`.
-- From the results, pick the branch whose name is **exactly** `bdagent_<username>`.
+- From the results, pick the branch whose name is **exactly** `scanResultsBranchName`.
 - If none match, the user has not scanned this project yet. Say so and offer `/scan`. Do not fall back to the default branch.
+- Never build the branch name yourself.
 
 ### A3. List the issues
 
@@ -136,7 +139,8 @@ TODO: map the common failures (token rejected, project not found, branch not fou
 ## Rules
 
 - Never guess between the two workflows. Ask.
-- Talk in names (application, project, branch), not IDs. Never show the contents of the init state file.
+- Talk in names (application, project, branch), not IDs.
+- Get the linked project and scan branch from `run_polaris_status` only. Never read Black Duck state files from disk.
 - Pass `projectId`, never `projectId` together with `applicationId`.
 - Never build a branch name filter containing `+`. Match the name from the results.
 - Read only: never change an issue in Polaris.

@@ -35,8 +35,8 @@ Runs a Polaris scan, then fetches and summarizes the findings. There are two sca
 
 Call `run_polaris_status` with the absolute workspace path.
 
-- **Initialized:** continue. The stored application and project are in the init state file (see "Where the project details are stored").
-- **Not initialized:** load the `init` skill and complete it, then come back here and continue with the same request. Do not make the user retype `/scan`.
+- **Initialized:** continue. Keep the result: it holds the application and project names, the project ID and the entitled scan types, and you will need them below. This tool is the only source of that information. Do not look for it on disk.
+- **Not initialized:** load the `init` skill and complete it, then call `run_polaris_status` again and continue with the same request. Do not make the user retype `/scan`.
 
 If the scan later fails because the stored identity or entitlements no longer match, follow the `init` skill again. The stored application and project are confirmed with the user, not asked for from scratch.
 
@@ -44,7 +44,7 @@ If the scan later fails because the stored identity or entitlements no longer ma
 
 SCA only if the user asked for it (see "What gets scanned"). Otherwise SAST. If the user asked for SCA, go to "SCA scan" below; the changed-files steps do not apply.
 
-Before calling a scan tool, you may check `entitledScanTypes` in the init state file. If the scan type is missing from it, say the account is not entitled to it and stop. The tool also checks this itself.
+Check the scan type against `entitledScanTypes` from the status result. If it is missing, say the account is not entitled to it, name the scan types it is entitled to, and stop. Do not run a different scan type instead. The scan tool also checks this itself.
 
 ## SAST scan
 
@@ -71,7 +71,6 @@ Drop from the candidates:
 
 - **Binaries.** Images, archives, compiled artifacts, fonts, and anything git treats as binary.
 - **Lockfiles.** `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `poetry.lock`, `Pipfile.lock`, `Cargo.lock`, `Gemfile.lock`, `composer.lock`, `go.sum`, and similar.
-- **Plugin state.** Anything under `.blackduck/`. This is where the Black Duck tools keep their own files, and it shows up as untracked when it is not gitignored. If it does show up, mention once that `.blackduck/` should be added to `.gitignore`.
 - **Missing files.** Confirm every remaining path exists on disk. Never pass a path you did not get from git.
 
 If the user gave an argument (a file or folder), keep only candidates under it. If nothing under it changed, say so; do not scan unchanged files.
@@ -97,12 +96,16 @@ Tell the user that the whole project will be scanned for dependency issues, and 
 
 ## Fetch and summarize the results
 
-Both scan types end here. A successful scan returns the application name, project name and branch name, and usually the project ID and branch ID. The branch holds the results of the latest scans, shared by both scan types, so **always filter to the scan you just ran**. A new scan of the same type replaces the previous one.
+Both scan types end here. A successful scan returns the application name, project name and branch name (`scanResultsBranchName`), and usually the project ID and branch ID (`projectId`, `scanResultsBranchId`). The branch holds the results of the latest scans, shared by both scan types, so **always filter to the scan you just ran**. A new scan of the same type replaces the previous one.
 
-1. Get the IDs you need. If the scan result includes `projectId` and `branchId`, use them. They come from this scan's own log, so they are more reliable than any lookup. Otherwise read the project ID (and the portfolio ID, if a call needs it) from the init state file (see "Where the project details are stored"); do not look it up again. The branch ID is not stored, so find it with `get_branches` in the Polaris findings MCP:
-   - Filter on the project and a partial name: `projectId=="<project id>" and name=ilike=("bdagent_")`.
-   - From the results, pick the branch whose name is **exactly** the `branchName` returned by the scan. If none match, say the scan branch could not be found and stop; do not fall back to the project's default branch.
-   - Never build the branch name yourself. Always use the name returned by the scan, and always look up the ID in this session. Never reuse an ID from memory or from a previous session.
+1. Get the IDs you need, in this order:
+   1. `projectId` and `scanResultsBranchId` from the scan result. They are more reliable than any lookup.
+   2. If the scan result lacks them, call `run_polaris_status` again. After a successful scan it returns `projectId` and, when Bridge reported it, `scanResultsBranchId`.
+   3. If there is still no branch ID, find it with `get_branches` in the Polaris findings MCP, using the `projectId` and the `scanResultsBranchName` from the scan result:
+      - Filter on the project and a partial name: `projectId=="<project id>" and name=ilike=("bdagent_")`. Never put the full branch name in the filter; a `+` in it never matches.
+      - From the results, pick the branch whose name is **exactly** `scanResultsBranchName`. If none match, say the scan branch could not be found and stop; do not fall back to the project's default branch.
+
+   Never build the branch name yourself, and never reuse an ID from memory or from a previous session. If a call needs the portfolio ID, get it with `get_portfolio_id`.
 2. Call `list_issues` with the **project ID and the branch ID only**. Do not pass `applicationId`: it and `projectId` are mutually exclusive when fetching issues. Always set these parameters:
    - `includeContext: false`
    - `first: 10`
@@ -124,42 +127,23 @@ Both scan types end here. A successful scan returns the application name, projec
 
 If there are zero issues, say so plainly and say what was scanned.
 
-## Where the project details are stored
+## Where the project details come from
 
-When the workspace is initialized, the `init` tool saves the linked Polaris project to this file inside the workspace:
+`run_polaris_status` is the only source of the linked application and project. Do not read, search for, or edit any Black Duck state files on disk; their location and format are internal to the tool.
 
-```
-<workspace>/.blackduck/mcp/polaris-init-state.json
-```
-
-Read it with the file tools when you need the application, project or portfolio IDs. This is cheaper and more reliable than searching Polaris again. It looks like this (values are examples):
-
-```json
-{
-  "applicationId": "37051abe-...",
-  "applicationName": "my-application",
-  "projectId": "edb33c10-...",
-  "projectName": "my-project",
-  "username": "user@example.com",
-  "subjectId": "d25efe1e-...",
-  "entitledScanTypes": ["SAST", "SCA"],
-  "portfolioId": "45407bd3-..."
-}
-```
-
-| Field | Use it for |
+| Status field | Use it for |
 | --- | --- |
-| `projectId`, `portfolioId` | Arguments to the Polaris findings MCP (`get_branches`, `list_issues`, `get_issue`, and so on). For issue lists and issue details pass `projectId` only, never together with `applicationId`. |
-| `applicationId` | Rarely needed. Do not pass it together with `projectId` when fetching issues. |
-| `applicationName`, `projectName` | What you say to the user |
+| `projectId` | Arguments to the Polaris findings MCP (`get_branches`, `list_issues`, `get_issue`, and so on). For issue lists and issue details pass `projectId` only, never together with an application ID. |
+| `scanResultsBranchId` | The `branchId` for `list_issues`. Present only once a scan has completed since the last `init`. |
+| `applicationName`, `projectName`, `scanResultsBranchName` | What you say to the user |
 | `entitledScanTypes` | Checking the user may run a scan type before you try |
+| `lastScans` | When each scan type last completed |
 
-Rules for this file:
+Rules:
 
-- **Read only.** Never edit or create it. Only the `init` tool writes it. To change it, go through the `init` skill.
-- **Missing or unreadable means not initialized.** Go to the `init` skill. Do not rebuild the file from memory or from Polaris lookups.
-- **Do not print it.** It holds the user's account details. Show names only, not IDs, the username, or the subject ID.
-- **It is local.** It says what init recorded, not that Polaris still agrees. If a call with these IDs fails because something no longer exists, run `init` again.
+- **Names only.** Show names to the user, never IDs.
+- **Not initialized means not initialized.** If status reports `initialized: false`, go to the `init` skill. Do not rebuild the state from memory or from Polaris lookups.
+- **It is local.** Status says what init recorded, not that Polaris still agrees. If a call with these IDs fails because something no longer exists, run `init` again.
 
 ## Handling failures
 
@@ -181,6 +165,7 @@ More detailed error handling is still to be defined.
 - Never run a SAST scan on the whole project: SAST is changed files only. SCA is the only whole-project scan, and only when the user asks for it. Never scan without being asked.
 - Never pass a file path that did not come from git and exist on disk. SCA takes no file paths.
 - Never list issues without the scan-type filter.
-- Talk in names (application, project, branch), not IDs. Never show the contents of the init state file.
+- Talk in names (application, project, branch), not IDs.
+- Get project details from `run_polaris_status` only. Never read Black Duck state files from disk.
 - Report the count first, then the detail.
 - Do not edit any file during a scan. Fixing is `/fix`, and only on request.
