@@ -36,7 +36,7 @@ Runs a Polaris scan, then fetches and summarizes the findings. There are two sca
 Call `run_polaris_status` with the absolute workspace path.
 
 - **Initialized:** continue. Keep the result: it holds the application and project names, the project ID and the entitled scan types, and you will need them below. This tool is the only source of that information. Do not look for it on disk.
-- **Not initialized:** load the `init` skill and complete it, then call `run_polaris_status` again and continue with the same request. Do not make the user retype `/scan`.
+- **Not initialized:** load the `init` skill and complete it, passing along the status result you just received (it may already contain the application and project names the user typed in). Do not call `run_polaris_status` again before init: it can prompt the user a second time. After init succeeds, continue with the same request. Do not make the user retype `/scan`.
 
 If the scan later fails because the stored identity or entitlements no longer match, follow the `init` skill again. The stored application and project are confirmed with the user, not asked for from scratch.
 
@@ -44,7 +44,13 @@ If the scan later fails because the stored identity or entitlements no longer ma
 
 SCA only if the user asked for it (see "What gets scanned"). Otherwise SAST. If the user asked for SCA, go to "SCA scan" below; the changed-files steps do not apply.
 
-Check the scan type against `entitledScanTypes` from the status result. If it is missing, say the account is not entitled to it, name the scan types it is entitled to, and stop. Do not run a different scan type instead. The scan tool also checks this itself.
+Check the scan type against `entitledScanTypes` from the status result, or from the `run_polaris_init` result if init just ran. If it is missing, say the account is not entitled to it, name the scan types it is entitled to, and stop. Do not run a different scan type instead. The scan tool also checks this itself.
+
+### Name the target
+
+Each scan announcement names the linked application and project by name, from the status result, in one short line: for example, "Scanning against *MyApp / MyProject*." Results are uploaded to that project, so a wrong link would put findings in the wrong place; this line lets the user catch it.
+
+This is a statement, not a question. Do not wait for an answer, and do not ask "is this the right project?". If the user then says it is wrong, stop and follow the `init` skill to switch. If the same project was already named earlier in this conversation and has not changed, a short mention is enough.
 
 ## SAST scan
 
@@ -84,7 +90,7 @@ Do **not** call `run_polaris_sast_scan` in either case.
 
 ### 6. Announce and scan
 
-Tell the user what is about to be scanned: the file count and the file names (abbreviate long lists). Mention any files that were filtered out. Then call `run_polaris_sast_scan` with the workspace path and the file list.
+Tell the user what is about to be scanned: the file count and the file names (abbreviate long lists), and the linked application and project (see "Name the target"). Mention any files that were filtered out. Then call `run_polaris_sast_scan` with the workspace path and the file list.
 
 Scans can take a while. Do not start any other work against the same workspace while it runs.
 
@@ -92,7 +98,7 @@ Scans can take a while. Do not start any other work against the same workspace w
 
 ### 3. Announce and scan
 
-Tell the user that the whole project will be scanned for dependency issues, and that it can take a while. Call `run_polaris_sca_scan` with the workspace path only. Do not pass files and do not run the git steps above. Do not start any other work against the same workspace while it runs.
+Tell the user that the whole project will be scanned for dependency issues, that it can take a while, and which application and project the results go to (see "Name the target"). Call `run_polaris_sca_scan` with the workspace path only. Do not pass files and do not run the git steps above. Do not start any other work against the same workspace while it runs.
 
 ## Fetch and summarize the results
 

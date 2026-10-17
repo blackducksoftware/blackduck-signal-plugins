@@ -37,17 +37,21 @@ Initialization is a prerequisite for **scanning or analyzing the user's code** a
 
 Call `run_polaris_status` with the absolute workspace path first, always.
 
-- **Initialized and the user did not ask to change it:** if this was part of a scan request, continue with the scan. If the user ran `/init` directly, tell them the stored application, project and entitled scan types, then stop.
+- **Initialized and the user did not ask to change it:** if this was part of a scan request, continue with the scan; the `scan` skill names the linked application and project in its announcement, so do not ask the user to confirm them. If the user ran `/init` directly, tell them the stored application, project and entitled scan types, then stop.
 - **Initialized and the user asked to switch:** continue to step 2, noting that the stored selection will be overwritten.
-- **Not initialized:** continue to step 2.
+- **Not initialized:** continue to step 2. If the result also contains `applicationName` and `projectName`, the tool has already asked the user for them; step 2 says what to do with them.
 
 ### 2. Get the application and project
 
-Use values the user already gave (for example `/init MyApp MyProject`) before asking anything.
+**Names from the status result.** When `run_polaris_status` returns `initialized: false` together with `applicationName` and `projectName`, the user has just been asked and answered. Do not ask again, do not ask whether to type or search, and do not ask them to confirm. Go straight to resolving those two names to IDs with the lookups below, then to step 3.
 
-If they are missing, ask whether the user wants to type them or search Polaris. If the status result already prompted the user for names, use those and do not ask again.
+**Names missing.** Explain why you are asking, in one or two sentences and only once (see "Why we ask" below), then ask whether the user wants to type the names or search Polaris.
 
-Searching:
+**Why we ask.** The scan needs a Polaris project to save its results to. Say this in plain words, for example: "To scan, I need to know which Polaris project to save the results to. Your scan results go to a personal area of that project, separate from the team's own results, and I'll remember the choice so I won't ask again."
+
+Keep to these points: results are saved in a Polaris project, they are the user's own and do not mix with the team's results, and the question is asked once. Do not use the words "branch" or "init", and do not explain how it works internally. Skip the explanation when the user gave the names themselves (for example `/init MyApp MyProject`) or when the names came from the status result.
+
+**Searching.**
 
 1. Call `get_portfolio_id` once.
 2. Call `get_portfolio_applications` with the user's text as the filter. If there are several matches, list them by name and ask the user to choose.
