@@ -77,16 +77,8 @@ Drop from the candidates:
 
 - **Binaries.** Images, archives, compiled artifacts, fonts, and anything git treats as binary.
 - **Lockfiles.** `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `poetry.lock`, `Pipfile.lock`, `Cargo.lock`, `Gemfile.lock`, `composer.lock`, `go.sum`, and similar.
-- **Missing files.** Confirm every remaining path exists on disk. Never pass a path you did not get from git.
 
 If the user gave an argument (a file or folder), keep only candidates under it. If nothing under it changed, say so; do not scan unchanged files.
-
-### 5. Handle the empty cases
-
-Do **not** call `run_polaris_sast_scan` in either case.
-
-- **No changes at all:** tell the user there is nothing to scan. Explain that only staged and modified files, and new files, are scanned as code changes, and that the whole project is never scanned.
-- **Changes exist but all were filtered out:** tell the user which kinds were removed and why (deleted files, binaries, lockfiles are not scanned), with a short list of the files affected.
 
 ### 6. Announce and scan
 
@@ -116,20 +108,20 @@ Both scan types end here. A successful scan returns the application name, projec
    - `includeContext: false`
    - `first: 10`
    - `sort: ["occurrence:severity|desc", "occurrence:first-detect|desc"]`: most severe first, then most recently detected
-   - `filter`: the scan-type filter below, combined with the not-dismissed filter. Add no other filters; owner and fix-by date do not matter for scan results
+   - `filter`: the scan-type filter below, combined with the default status filter (hides dismissed issues). Add no other filters; owner and fix-by date do not matter for scan results
 
    | Scan | Filter |
    | --- | --- |
-   | SAST | `(context:tool-id==coverity and occurrence:is-rapid==true,context:tool-id=in=('sigma'));triage:status=in=('not-dismissed')` |
-   | SCA | `(context:tool-id=in=('black-duck'));triage:status=in=('not-dismissed')` |
+   | SAST | `(context:tool-id==coverity and occurrence:is-rapid==true,context:tool-id=in=('sigma'));triage:status=in=('not-dismissed','to-be-fixed')` |
+   | SCA | `(context:tool-id=in=('black-duck'));triage:status=in=('not-dismissed','to-be-fixed')` |
 
-   The first part selects the issues of the scan you ran and is required, because the branch may also hold issues from the other scan type. The second part hides dismissed issues. The scan tool's own response repeats the first part; use it exactly as given. TODO: the combined form (`;` between the two parts) is not yet tested against Polaris.
+   The first part selects the issues of the scan you ran and is required, because the branch may also hold issues from the other scan type. The second part is the default status filter, which hides dismissed issues. The scan tool's own response repeats the first part; use it exactly as given. TODO: the combined form (`;` between the two parts) is not yet tested against Polaris.
 3. Present:
    - the **total count** first (the `itemCount` in the response, not the number of issues on this page),
    - then a summary of the **top 10**: severity, issue type, file and line, one line each,
    - and, if there are more than 10, how many remain and that `/fetch` shows the rest.
-4. Say what was scanned (the file names for SAST, the whole project for SCA) and the branch the results came from.
-5. End with one next step: `/fetch` for the details of an issue, or `/fix` to fix one.
+4. Say what was scanned (the file names for SAST, the whole project for SCA)
+5. End with one next step: `/fetch` for the details of an issue, or assist to fix one.
 
 If there are zero issues, say so plainly and say what was scanned.
 
@@ -174,4 +166,4 @@ More detailed error handling is still to be defined.
 - Talk in names (application, project, branch), not IDs.
 - Get project details from `run_polaris_status` only. Never read Black Duck state files from disk.
 - Report the count first, then the detail.
-- Do not edit any file during a scan. Fixing is `/fix`, and only on request.
+- Do not edit any file during a scan.

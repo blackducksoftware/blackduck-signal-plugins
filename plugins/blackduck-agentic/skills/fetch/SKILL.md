@@ -74,9 +74,9 @@ Defaults, unless the user asks for something else:
 - `includeContext: false`
 - `first: 10`
 - `sort: ["occurrence:severity|desc", "occurrence:first-detect|desc"]`
-- `filter: triage:status=in=('not-dismissed')`
+- `filter: triage:status=in=('not-dismissed')` (the default filter; see "Filters")
 
-TODO: how user-requested filters change these defaults (see "Filters").
+When the user asks for a subset ("only critical", "new issues compared to main"), change only the `filter` value, as described in "Filters". Keep the other parameters.
 
 ## Workflow B: ad hoc
 
@@ -92,9 +92,7 @@ The user may give names, or ask you to search. Use the Polaris findings MCP: `ge
 
 Call `list_issues` with `projectId` only, with no branch, so Polaris uses the project's default branch. If the user names a branch, find its ID with `get_branches` (same note on `+` as in A2) and pass it.
 
-Use the same parameters as workflow A: `includeContext: false`, `first: 10`, and the same sort.
-
-TODO: confirm whether the ad hoc default also hides dismissed issues.
+Use the same parameters as workflow A: `includeContext: false`, `first: 10`, the same sort, and the same default `filter`. Filter requests are handled as described in "Filters".
 
 ## Present the results
 
@@ -104,37 +102,56 @@ For both workflows:
 2. Give the **total count** first (`itemCount` in the response, not the number of issues on the page).
 3. Then one line per issue: severity, issue type, file and line.
 4. If there are more than shown, say how many remain.
-5. End with one next step: details of an issue, or `/fix` to fix one.
+5. End with one next step: details of an issue, or assist to fix one.
 
 If there are no issues, say so plainly and say what was searched.
 
 ## Filters
 
-TODO: the filter guide. The skill must show the agent exactly how to build each supported filter so it does not guess. Anything we want to support needs an example. Known so far:
+The only thing that changes when the user asks for a subset of the issues is the `filter` parameter of `list_issues`. It applies to both workflows, A and B, with the same default and the same table.
 
-| The user asks for | Filter |
+Rules for building a filter:
+
+- **Always start from the default filter**, `triage:status=in=('not-dismissed')`. It hides dismissed issues.
+- **Add each condition after it with `;`** (AND). Do not replace the default and do not drop it.
+- Quote values with single quotes, and use lower case for severities.
+- Append a new filter condition to the default filter from the table. 
+- The table below shows examples of most commonly used filters. The user may ask for other conditions, such as file name, issue type or CWE, assigned to, or fix-by date. Add them in the same way, after the default filter and any other conditions.
+
+| The user asks for | `filter` value  - all filters follow the default filter|
 | --- | --- |
-| Hide dismissed issues (default) | `triage:status=in=('not-dismissed')` |
+| Issues with policy violations | `;triage:status=in=('not-dismissed');occurrence:ext-violated-policy-ids=null=true` |
+| High and critical severity | `;triage:status=in=('not-dismissed');occurrence:severity=in=('critical','high')` |
+| SAST issues only | `;triage:status=in=('not-dismissed');(context:tool-id==coverity and occurrence:is-rapid==true,context:tool-id=in=('sigma'))` |
+| SCA issues only | `;triage:status=in=('not-dismissed');(context:tool-id=in=('black-duck'))` |
+| New issues compared to another branch | `;triage:status=in=('not-dismissed');special:absent-in-branch=='<branchId>'` |
+| Absent issues compared to another branch | `;triage:status=in=('not-dismissed');special:present-in-branch=='<branchId>'` |
 
-TODO: severity, file name, issue type or CWE, new issues, policy violations, assigned to, fix-by date. Syntax notes: combine filters with `;` (AND).
+Scan type: the scan results branch can hold both SAST and SCA issues. Without a scan type in the request, show both. Add a scan-type condition only when the user asks for one ("only SAST", "just the dependency issues").
 
-## Paging
+Combining: add the conditions one after another, each after a `;`. For example, high and critical issues with policy violations:
 
-TODO: how to show the next page (`cursor` from the previous response) when the user asks for more.
+```
+triage:status=in=('not-dismissed');occurrence:severity=in=('critical','high');occurrence:ext-violated-policy-ids=null=true
+```
+
+### Comparing with another branch
+
+`<branchId>` is the ID of the branch to compare against. It is not the `branchId` parameter of `list_issues`, which stays the branch whose issues you are listing: the scan results branch in workflow A, and in workflow B the branch the user named, or none for the project's default branch.
+
+- The user names the branch to compare with ("new compared to main"). If they did not, ask which one; do not assume the default branch.
+- Find its ID with `get_branches`, using the `projectId` from status. Match the name **exactly** in the results, with the same note on `+` as in A2. If there is no exact match, show the closest names and ask. Never guess an ID.
+- Say which branch you compared with, by name, when you present the results.
 
 ## Issue details
 
 TODO: details of one issue with `get_issue`. Known so far:
 
 - Pass `issueId` and `projectId` only, never together with `applicationId`. Pass `branchId` as well, so the details match the branch the user is looking at.
-- TODO: which `include*` flags to set, and whether to cap the number of occurrences returned.
-- TODO: how to present remediation guidance, events, and occurrences.
 
 ## Handling failures
 
 Say what happened in plain language and what the user should do. Do not retry in a loop.
-
-TODO: map the common failures (token rejected, project not found, branch not found, empty result) to a plain explanation and one next step.
 
 ## Rules
 
@@ -143,4 +160,5 @@ TODO: map the common failures (token rejected, project not found, branch not fou
 - Get the linked project and scan branch from `run_polaris_status` only. Never read Black Duck state files from disk.
 - Pass `projectId`, never `projectId` together with `applicationId`.
 - Never build a branch name filter containing `+`. Match the name from the results.
+- Always keep the default filter and add conditions with `;`. Never invent a filter that is not in "Filters".
 - Read only: never change an issue in Polaris.
