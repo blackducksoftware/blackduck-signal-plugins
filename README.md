@@ -6,16 +6,13 @@ A Claude Code plugin that integrates Black Duck Polaris security scanning capabi
 
 - **Security Scanning**: Run SAST and SCA scans on your code
 - **Vulnerability Management**: View and manage security findings
-- **Workspace Integration**: Initialize projects for Polaris scanning
+- **Workspace Integration**: The first scan links your workspace to a Polaris application and project
 - **Real-time Analysis**: Get security insights as you develop
 
 ## Available Skills
 
-### `/init` - Initialize Polaris Scanning
-Prepare your workspace for Black Duck Polaris scans by linking it to a Polaris application and project.
-
 ### `/scan` - Run Security Scans  
-Execute SAST (Static Application Security Testing) and SCA (Software Composition Analysis) scans on your code and dependencies.
+Execute SAST (Static Application Security Testing) and SCA (Software Composition Analysis) scans on your code and dependencies. The first scan in a workspace asks which Polaris application and project to save the results to, and remembers the choice. Ask to change the project at any time to switch.
 
 ### `/fetch` - View Security Issues
 List and examine security issues, vulnerabilities, and findings from your scan results.
@@ -47,15 +44,11 @@ claude-code install-plugin git+https://github.com/yourorg/claude-code-plugin.git
 
 1. Install the plugin (see Installation section above)
 2. Navigate to your project directory
-3. Initialize Polaris scanning:
-   ```bash
-   claude-code /init
-   ```
-4. Run a security scan:
+3. Run a security scan (the first time, you are asked which Polaris application and project to use):
    ```bash
    claude-code /scan
    ```
-5. View the results:
+4. View the results:
    ```bash
    claude-code /fetch
    ```

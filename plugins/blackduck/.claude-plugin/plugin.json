@@ -1,6 +1,6 @@
 {
   "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
-  "name": "blackduck-agentic",
+  "name": "blackduck",
   "description": "A greeting plugin to learn the basics",
   "version": "0.0.1",
   "author": {
