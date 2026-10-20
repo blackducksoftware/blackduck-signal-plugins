@@ -26,7 +26,7 @@ validate_plugin:
     - echo "🔍 Installing Claude Code CLI..."
     - npm install -g @anthropic-ai/claude-code
     - echo "📋 Validating plugin with Claude Code CLI..."
-    - claude plugin validate ./plugins/blackduck-agentic
+    - claude plugin validate ./plugins/blackduck
     - echo "🎉 Plugin validation successful!"
   rules:
     - if: $CI_MERGE_REQUEST_IID
@@ -43,8 +43,8 @@ publish_to_artifactory:
     ARTIFACTORY_URL: https://artifactory.tools.duckutil.net/artifactory/bds-integrations-agentic/claude-code-plugin
   script:
     - apk add --no-cache zip curl jq
-    - VERSION=$(jq -r .version plugins/blackduck-agentic/.claude-plugin/plugin.json)
-    - ZIP="blackduck-agentic-marketplace-${VERSION}-${CI_COMMIT_SHORT_SHA}.zip"
+    - VERSION=$(jq -r .version plugins/blackduck/.claude-plugin/plugin.json)
+    - ZIP="blackduck-marketplace-${VERSION}-${CI_COMMIT_SHORT_SHA}.zip"
     - echo "📦 Packaging $ZIP"
     - zip -r "$ZIP" .claude-plugin plugins
     - unzip -l "$ZIP"
@@ -110,8 +110,7 @@ create_official_release:
       See [CHANGELOG.md](./CHANGELOG.md) for detailed changes in this version.
 
       ### Skills Available
-      - `/init` - Initialize Polaris scanning for your workspace
-      - `/scan` - Run SAST and SCA security scans
+      - `/scan` - Run SAST and SCA security scans (links your workspace to a Polaris project on first use)
       - `/fetch` - View security issues and findings
 
       ### Support
