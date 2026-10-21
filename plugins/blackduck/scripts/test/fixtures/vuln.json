@@ -1,0 +1,135 @@
+{
+  "sigma_runtime": {
+    "version": "2026.9.1",
+    "command": [
+      "analyze",
+      "--make-paths-absolute",
+      "-o",
+      "/tmp/sigma-poc/out-vuln.js.json",
+      "/tmp/sigma-poc/vuln.js"
+    ]
+  },
+  "revision": "1.4.0",
+  "issues": {
+    "created": "2026-10-20 20:57:11.503457 +00:00:00",
+    "issues": [
+      {
+        "fingerprint": "0a0292a477b734f47c59c79c668b5cd9",
+        "check_id": "os_cmd_injection_core_javascript",
+        "checker_id": "os_cmd_injection",
+        "uuid": "0a0292a477b734f47c59c79c668b5cd9",
+        "summary": "OS Command Injection",
+        "desc": "The software constructs all or part of an OS command using externally-influenced input from an upstream component, but it does not neutralize or incorrectly neutralizes special elements that could modify the intended OS command when it is sent to a downstream component.",
+        "remediation": "Ensure that external-influenced data cannot modify the intent of the OS command. Sanitize the data before using it inside a sensitive function call. If possible, use a safer library or API call instead.",
+        "severity": {
+          "level": "Critical",
+          "impact": "High",
+          "likelihood": "High"
+        },
+        "taxonomies": {
+          "cwe": [
+            "78"
+          ]
+        },
+        "filepath": "/private/tmp/sigma-poc/vuln.js",
+        "function": "!vuln.js!%IPFE",
+        "language": "JavaScript",
+        "location": {
+          "start": {
+            "line": 6,
+            "column": 3,
+            "byte": 175
+          },
+          "end": {
+            "line": 6,
+            "column": 45,
+            "byte": 217
+          }
+        },
+        "events": [
+          {
+            "desc": "req.params is a source of tainted data",
+            "kind": "Other",
+            "filepath": "/private/tmp/sigma-poc/vuln.js",
+            "location": {
+              "start": {
+                "line": 5,
+                "column": 19,
+                "byte": 157
+              },
+              "end": {
+                "line": 5,
+                "column": 29,
+                "byte": 167
+              }
+            }
+          },
+          {
+            "desc": "assigning to command",
+            "kind": "Other",
+            "filepath": "/private/tmp/sigma-poc/vuln.js",
+            "location": {
+              "start": {
+                "line": 5,
+                "column": 19,
+                "byte": 157
+              },
+              "end": {
+                "line": 5,
+                "column": 33,
+                "byte": 171
+              }
+            }
+          }
+        ],
+        "issue_type": "os_cmd_injection_core_javascript",
+        "tags": [
+          "dataflow",
+          "input_validation",
+          "os",
+          "filesystem"
+        ]
+      },
+      {
+        "fingerprint": "fe936b18ee5e7c5355dc11b3f8f35e97",
+        "check_id": "verbose_server_banner_express",
+        "checker_id": "verbose_server_banner",
+        "uuid": "fe936b18ee5e7c5355dc11b3f8f35e97",
+        "summary": "Sending X-Powered-By header",
+        "desc": "HTTP responses contain an `X-Powered-By` header that reveals information about the server which helps attackers exploit known vulnerabilities or craft more targeted exploits.",
+        "remediation": "Use `app.disable('x-powered-by')` to disable the `X-Powered-By` header. If you're using an older version of Express that does not support this setting and you can't upgrade, create a middleware to call `res.removeHeader(\"x-powered-by\")` where `res` is the response object.",
+        "severity": {
+          "level": "Info",
+          "impact": "Low",
+          "likelihood": "Low"
+        },
+        "taxonomies": {
+          "cwe": [
+            "201"
+          ]
+        },
+        "filepath": "/private/tmp/sigma-poc/vuln.js",
+        "function": "!vuln.js!%SCRIPT",
+        "language": "JavaScript",
+        "location": {
+          "start": {
+            "line": 3,
+            "column": 13,
+            "byte": 91
+          },
+          "end": {
+            "line": 3,
+            "column": 22,
+            "byte": 100
+          }
+        },
+        "issue_type": "verbose_server_banner_express",
+        "tags": [
+          "web",
+          "info_leak",
+          "express"
+        ]
+      }
+    ]
+  }
+}

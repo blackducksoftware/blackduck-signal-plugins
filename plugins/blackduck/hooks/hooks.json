@@ -1,0 +1,39 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/sast-hook.mjs\"",
+            "statusMessage": "Initializing Black Duck SAST tracking..."
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/sast-hook.mjs\"",
+            "statusMessage": "Tracking code changes for Black Duck SAST..."
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/sast-hook.mjs\"",
+            "timeout": 180,
+            "statusMessage": "Running Black Duck SAST on edited code..."
+          }
+        ]
+      }
+    ]
+  }
+}

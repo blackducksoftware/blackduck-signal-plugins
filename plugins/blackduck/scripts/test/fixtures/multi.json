@@ -1,0 +1,285 @@
+{
+  "sigma_runtime": {
+    "version": "2026.9.0",
+    "command": [
+      "analyze",
+      "--make-paths-absolute",
+      "-o",
+      "/tmp/sigma_result.json",
+      "/work/app/server.js"
+    ]
+  },
+  "revision": "1.4.0",
+  "issues": {
+    "created": "2026-10-20 20:40:48.313 +00:00:00",
+    "issues": [
+      {
+        "fingerprint": "61a56aab140d6088eba43e8cf55c7747",
+        "check_id": "os_cmd_injection_core_javascript",
+        "checker_id": "os_cmd_injection",
+        "uuid": "61a56aab140d6088eba43e8cf55c7747",
+        "summary": "OS Command Injection",
+        "desc": "The software constructs all or part of an OS command using externally-influenced input from an upstream component, but it does not neutralize or incorrectly neutralizes special elements that could modify the intended OS command when it is sent to a downstream component.",
+        "remediation": "Ensure that external-influenced data cannot modify the intent of the OS command. Sanitize the data before using it inside a sensitive function call. If possible, use a safer library or API call instead.",
+        "severity": {
+          "level": "Critical",
+          "impact": "High",
+          "likelihood": "High"
+        },
+        "taxonomies": {
+          "cwe": [
+            "78"
+          ]
+        },
+        "filepath": "/work/app/server.js",
+        "function": "!server.js!%IPFE",
+        "language": "JavaScript",
+        "location": {
+          "start": {
+            "line": 38,
+            "column": 3,
+            "byte": 1269
+          },
+          "end": {
+            "line": 43,
+            "column": 5,
+            "byte": 1434
+          }
+        },
+        "events": [
+          {
+            "desc": "req.params is a source of tainted data",
+            "kind": "Other",
+            "filepath": "/work/app/server.js",
+            "location": {
+              "start": {
+                "line": 36,
+                "column": 19,
+                "byte": 1193
+              },
+              "end": {
+                "line": 36,
+                "column": 29,
+                "byte": 1203
+              }
+            }
+          },
+          {
+            "desc": "assigning to command",
+            "kind": "Other",
+            "filepath": "/work/app/server.js",
+            "location": {
+              "start": {
+                "line": 36,
+                "column": 19,
+                "byte": 1193
+              },
+              "end": {
+                "line": 36,
+                "column": 37,
+                "byte": 1211
+              }
+            }
+          }
+        ],
+        "issue_type": "os_cmd_injection_core_javascript",
+        "tags": [
+          "dataflow",
+          "input_validation",
+          "os",
+          "filesystem"
+        ]
+      },
+      {
+        "fingerprint": "4774748f225292a03bc0687882ef3d4f",
+        "check_id": "sensitive_data_leak_core_javascript",
+        "checker_id": "sensitive_data_leak",
+        "uuid": "4774748f225292a03bc0687882ef3d4f",
+        "summary": "Sensitive data leak",
+        "desc": "Sensitive data (such as a password) is transmitted or stored outside an application without proper sanitization. An attacker can intercept the transmission to steal the sensitive data (like user credentials, personal information) and exploit it.",
+        "remediation": "Validate that either sensitive data does not go outside the application or the sensitive data is properly sanitized/encrypted before it goes outside the application.",
+        "severity": {
+          "level": "Medium",
+          "impact": "Medium",
+          "likelihood": "Medium"
+        },
+        "taxonomies": {
+          "cwe": [
+            "200"
+          ]
+        },
+        "filepath": "/work/app/server.js",
+        "function": "!server.js!%IPFE",
+        "language": "JavaScript",
+        "location": {
+          "start": {
+            "line": 69,
+            "column": 3,
+            "byte": 2238
+          },
+          "end": {
+            "line": 76,
+            "column": 5,
+            "byte": 2462
+          }
+        },
+        "events": [
+          {
+            "desc": "process.platform is a source of tainted data",
+            "kind": "Other",
+            "filepath": "/work/app/server.js",
+            "location": {
+              "start": {
+                "line": 74,
+                "column": 15,
+                "byte": 2407
+              },
+              "end": {
+                "line": 74,
+                "column": 31,
+                "byte": 2423
+              }
+            }
+          },
+          {
+            "desc": "assigning to platform",
+            "kind": "Other",
+            "filepath": "/work/app/server.js",
+            "location": {
+              "start": {
+                "line": 74,
+                "column": 5,
+                "byte": 2397
+              },
+              "end": {
+                "line": 74,
+                "column": 31,
+                "byte": 2423
+              }
+            }
+          }
+        ],
+        "issue_type": "sensitive_data_leak_core_javascript",
+        "tags": [
+          "dataflow",
+          "info_leak"
+        ]
+      },
+      {
+        "fingerprint": "e3576b65c1a9e44df6c80056b253d36e",
+        "check_id": "sensitive_data_leak_core_javascript",
+        "checker_id": "sensitive_data_leak",
+        "uuid": "e3576b65c1a9e44df6c80056b253d36e",
+        "summary": "Sensitive data leak",
+        "desc": "Sensitive data (such as a password) is transmitted or stored outside an application without proper sanitization. An attacker can intercept the transmission to steal the sensitive data (like user credentials, personal information) and exploit it.",
+        "remediation": "Validate that either sensitive data does not go outside the application or the sensitive data is properly sanitized/encrypted before it goes outside the application.",
+        "severity": {
+          "level": "Medium",
+          "impact": "Medium",
+          "likelihood": "Medium"
+        },
+        "taxonomies": {
+          "cwe": [
+            "200"
+          ]
+        },
+        "filepath": "/work/app/server.js",
+        "function": "!server.js!%IPFE",
+        "language": "JavaScript",
+        "location": {
+          "start": {
+            "line": 69,
+            "column": 3,
+            "byte": 2238
+          },
+          "end": {
+            "line": 76,
+            "column": 5,
+            "byte": 2462
+          }
+        },
+        "events": [
+          {
+            "desc": "process.version is a source of tainted data",
+            "kind": "Other",
+            "filepath": "/work/app/server.js",
+            "location": {
+              "start": {
+                "line": 75,
+                "column": 18,
+                "byte": 2442
+              },
+              "end": {
+                "line": 75,
+                "column": 33,
+                "byte": 2457
+              }
+            }
+          },
+          {
+            "desc": "assigning to nodeVersion",
+            "kind": "Other",
+            "filepath": "/work/app/server.js",
+            "location": {
+              "start": {
+                "line": 75,
+                "column": 5,
+                "byte": 2429
+              },
+              "end": {
+                "line": 75,
+                "column": 33,
+                "byte": 2457
+              }
+            }
+          }
+        ],
+        "issue_type": "sensitive_data_leak_core_javascript",
+        "tags": [
+          "dataflow",
+          "info_leak"
+        ]
+      },
+      {
+        "fingerprint": "73fb52a744572a2a0dd901081aec8375",
+        "check_id": "cors_configured_globally_express_cors",
+        "checker_id": "cors_configured_globally",
+        "uuid": "73fb52a744572a2a0dd901081aec8375",
+        "summary": "CORS middleware configured globally",
+        "desc": "The CORS policies registered by the `cors` middleware are applied globally for the Express server. The CORS headers will be included for all routes, violating the principle of least privileges by loosening the browser's Same Origin Policy restrictions for the entire the application. This can lead to cross-origin information leakage.",
+        "remediation": "Only apply the `cors` middleware to specific routes where it is necessary to share data across origins.",
+        "severity": {
+          "level": "Info",
+          "impact": "Low",
+          "likelihood": "Low"
+        },
+        "taxonomies": {
+          "cwe": [
+            "272"
+          ]
+        },
+        "filepath": "/work/app/server.js",
+        "function": "!server.js!%SCRIPT",
+        "language": "JavaScript",
+        "location": {
+          "start": {
+            "line": 17,
+            "column": 1,
+            "byte": 575
+          },
+          "end": {
+            "line": 17,
+            "column": 50,
+            "byte": 624
+          }
+        },
+        "issue_type": "cors_configured_globally_express_cors",
+        "tags": [
+          "web",
+          "express",
+          "cors"
+        ]
+      }
+    ]
+  }
+}
