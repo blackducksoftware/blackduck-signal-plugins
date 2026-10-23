@@ -106,6 +106,31 @@ test('Stop leaves out findings on lines Claude did not change', async () => {
   assert.doesNotMatch(out.reason, /old_one/);
 });
 
+test('BLACKDUCK_SAST_SCAN_WHOLE_FILE reports findings outside the changed lines', async () => {
+  const issues = [issue({ id: 'new_one', startLine: 2, endLine: 2 }), issue({ id: 'old_one', startLine: 4, endLine: 4 })];
+  const t = setup();
+  await handle(post(t.cwd, 'Edit', { file_path: t.file, new_string: 'line2' }), t.deps);
+  t.setResult({ status: 'ok', issues });
+  const out = await handle(stop(t.cwd), { ...t.deps, env: { BLACKDUCK_SAST_SCAN_WHOLE_FILE: '1' } });
+  assert.match(out.reason, /new_one/);
+  assert.match(out.reason, /old_one/);
+  assert.match(out.reason, /outside the lines you changed/);
+
+  const u = setup();
+  await handle(post(u.cwd, 'Edit', { file_path: u.file, new_string: 'line2' }), u.deps);
+  u.setResult({ status: 'ok', issues });
+  const off = await handle(stop(u.cwd), { ...u.deps, env: { BLACKDUCK_SAST_SCAN_WHOLE_FILE: '0' } });
+  assert.doesNotMatch(off.reason, /old_one/);
+});
+
+test('whole-file mode blocks when the only finding is pre-existing', async () => {
+  const t = setup();
+  await handle(post(t.cwd, 'Edit', { file_path: t.file, new_string: 'line2' }), t.deps);
+  t.setResult({ status: 'ok', issues: [issue({ startLine: 4, endLine: 4 })] });
+  const out = await handle(stop(t.cwd), { ...t.deps, env: { BLACKDUCK_SAST_SCAN_WHOLE_FILE: 'true' } });
+  assert.equal(out.decision, 'block');
+});
+
 test('Stop allows the stop and clears state when only pre-existing issues exist', async () => {
   const t = setup();
   await handle(post(t.cwd, 'Edit', { file_path: t.file, new_string: 'line2' }), t.deps);

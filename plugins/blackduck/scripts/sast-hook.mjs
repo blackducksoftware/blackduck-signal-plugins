@@ -6,12 +6,13 @@ import { isAbsolute, extname, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { debugLog } from './lib/debug-log.mjs';
 import { hookLogPath, writeOutcomes } from './lib/hook-log.mjs';
+import { isManifestFile } from './lib/manifests.mjs';
 import { rangesForEdit, rangesForWrite, overlaps } from './lib/ranges.mjs';
 import { runSigma as defaultRunSigma } from './lib/sigma.mjs';
 import { flush, markShown, reconcileFile } from './lib/tracking.mjs';
 import {
-  bumpStopCycles, clearState, getStopCycles, listEdits, loadTracked, pruneStale, recordEdit, removeEdit, saveTracked,
-  scopeKey,
+  bumpStopCycles, clearManifests, clearState, getStopCycles, listEdits, listManifests, loadTracked, pruneStale,
+  recordEdit, recordManifest, removeEdit, saveTracked, scopeKey,
 } from './lib/state.mjs';
 
 const MAX_STOP_CYCLES = 3;
@@ -32,12 +33,19 @@ function minSeverity(env) {
   return wanted in SEVERITY_RANK ? wanted : DEFAULT_MIN_SEVERITY;
 }
 
+// Opt-in (BLACKDUCK_SAST_SCAN_WHOLE_FILE=1): report findings anywhere in an edited file, not just on changed lines.
+const wholeFile = (env) => ['1', 'true'].includes(String(env.BLACKDUCK_SAST_SCAN_WHOLE_FILE ?? '').toLowerCase());
+
 async function onPostToolUse(input, { base, env }) {
   const { tool_name: tool, tool_input: args = {}, cwd } = input;
   const log = (msg) => debugLog(env, `PostToolUse session=${input.session_id ?? '-'} ${msg}`, base);
   if (tool !== 'Edit' && tool !== 'Write') return log(`skipped: tool ${tool}`).then(() => ({}));
   if (!args.file_path) return log(`skipped: ${tool} without file_path`).then(() => ({}));
   const file = isAbsolute(args.file_path) ? args.file_path : resolve(cwd, args.file_path);
+  if (isManifestFile(file)) {
+    await recordManifest(scopeKey(cwd, input.session_id), file, base);
+    return log(`${file} is a dependency file; noted for the stop notice`).then(() => ({}));
+  }
   if (!isCodeFile(file)) return log(`skipped: ${file} is not a code file`).then(() => ({}));
 
   let ranges;
@@ -73,7 +81,7 @@ const cell = (text) =>
     .trim()
     .slice(0, 200);
 
-function buildReason(findings, cwd) {
+function buildReason(findings, cwd, all) {
   const rows = findings.map(({ file, issue }) => {
     const cwe = issue.cwe.map((c) => `CWE-${c}`).join(', ');
     const where = `${relative(cwd, file) || file}:${issue.startLine}`;
@@ -86,7 +94,9 @@ function buildReason(findings, cwd) {
     '|---|---|---|---|---|---|---|',
     ...rows,
     '',
-    'Fix these issues. Do NOT fix pre-existing issues on lines you did not change.',
+    all
+      ? 'Fix these issues, including ones outside the lines you changed.'
+      : 'Fix these issues. Do NOT fix pre-existing issues on lines you did not change.',
     'After fixing, the security scan will run again automatically.',
   ].join('\n');
 }
@@ -101,6 +111,18 @@ const failureNote = (file, scan) =>
 const exists = (file) => access(file).then(() => true, () => false);
 const nowIso = () => new Date().toISOString();
 const CAP_MESSAGE = `Black Duck Sigma: security issues in edited code are still unresolved after ${MAX_STOP_CYCLES} rounds; allowing stop.`;
+
+const MANIFESTS_SHOWN = 5;
+// Dependency changes are informational only: they are never a reason to block the stop.
+function manifestNotice(files, cwd) {
+  if (files.length === 0) return null;
+  const names = files.slice(0, MANIFESTS_SHOWN).map((f) => relative(cwd, f) || f);
+  const more = files.length > MANIFESTS_SHOWN ? ` +${files.length - MANIFESTS_SHOWN} more` : '';
+  return `Black Duck: dependency files changed (${names.join(', ')}${more}). Third-party components were not analyzed. Ask for an SCA scan or review them yourself.`;
+}
+
+const notes = (...parts) => parts.filter(Boolean).join('\n');
+const systemOutput = (message) => (message ? { systemMessage: message } : {});
 
 async function onStop(input, { base, env, runSigma }) {
   const { cwd } = input;
@@ -117,16 +139,19 @@ async function onStop(input, { base, env, runSigma }) {
   const record = () => writeOutcomes(env, outcomes, { sessionId: input.session_id, workspace: cwd });
 
   const edits = await listEdits(key, base);
+  const manifests = await listManifests(key, base);
+  const dependencyNote = manifestNotice(manifests, cwd);
   if (edits.length === 0) {
+    await clearManifests(key, base);
     await log('no edits recorded; allowing stop');
-    return {};
+    return systemOutput(dependencyNote);
   }
 
   if ((await getStopCycles(key, base)) >= MAX_STOP_CYCLES) {
     if (!logging) {
       await clearState(key, base);
       await log('round cap reached; allowing stop');
-      return { systemMessage: CAP_MESSAGE };
+      return systemOutput(notes(CAP_MESSAGE, dependencyNote));
     }
     // One last scan, only so the third attempt can be judged fixed or unresolved.
     let failure = null;
@@ -147,11 +172,12 @@ async function onStop(input, { base, env, runSigma }) {
     await record();
     await clearState(key, base);
     await log(`round cap reached; final check logged ${outcomes.length} outcome(s); allowing stop`);
-    if (failure) return { systemMessage: failure };
-    return outcomes.some((o) => o.outcome === 'unresolved') ? { systemMessage: CAP_MESSAGE } : {};
+    const sigmaNote = failure ?? (outcomes.some((o) => o.outcome === 'unresolved') ? CAP_MESSAGE : null);
+    return systemOutput(notes(sigmaNote, dependencyNote));
   }
 
   const floor = rank(minSeverity(env));
+  const all = wholeFile(env);
   const findings = [];
   for (const { file, ranges } of edits) {
     if (!(await exists(file))) {
@@ -168,12 +194,12 @@ async function onStop(input, { base, env, runSigma }) {
       await record();
       await clearState(key, base);
       await log(`sigma ${scan.status === 'error' ? `error: ${scan.detail}` : scan.status}; allowing stop`);
-      return { systemMessage: failureNote(file, scan) };
+      return systemOutput(notes(failureNote(file, scan), dependencyNote));
     }
     // "Fixed" is judged on everything Sigma returned, before any line or severity filtering.
     if (logging) settle(reconcileFile(tracked, file, scan.issues, nowIso()));
-    const mine = scan.issues.filter((i) => rank(i.severity) >= floor && overlaps(i, ranges));
-    await log(`${file}: ${scan.issues.length} issues from sigma, ${mine.length} reported (on changed lines, severity >= ${minSeverity(env)})`);
+    const mine = scan.issues.filter((i) => rank(i.severity) >= floor && (all || overlaps(i, ranges)));
+    await log(`${file}: ${scan.issues.length} issues from sigma, ${mine.length} reported (${all ? 'anywhere in file' : 'on changed lines'}, severity >= ${minSeverity(env)})`);
     // A file with a tracked issue that merely moved stays on the list so it is rescanned.
     const stillTracked = Object.values(tracked).some((r) => r.file === file);
     if (mine.length === 0 && !stillTracked) await removeEdit(key, file, base);
@@ -184,8 +210,8 @@ async function onStop(input, { base, env, runSigma }) {
     if (logging) settle(flush(tracked, nowIso()));
     await record();
     await clearState(key, base);
-    await log('decision=allow (no findings on changed lines)');
-    return {};
+    await log(`decision=allow (no findings ${all ? 'in file' : 'on changed lines'})`);
+    return systemOutput(dependencyNote);
   }
   if (logging) {
     tracked = markShown(tracked, findings, nowIso());
@@ -194,7 +220,7 @@ async function onStop(input, { base, env, runSigma }) {
   await record();
   const round = await bumpStopCycles(key, base);
   await log(`decision=block round ${round}/${MAX_STOP_CYCLES} findings=${findings.length}`);
-  return { decision: 'block', reason: buildReason(findings, cwd) };
+  return { decision: 'block', reason: buildReason(findings, cwd, all) };
 }
 
 export async function handle(input, deps = {}) {

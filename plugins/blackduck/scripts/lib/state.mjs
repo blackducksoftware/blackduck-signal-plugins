@@ -20,6 +20,7 @@ export function stateDir(workspace, base = tmpdir()) {
 }
 
 const editsDir = (workspace, base) => join(stateDir(workspace, base), 'edits');
+const manifestsDir = (workspace, base) => join(stateDir(workspace, base), 'manifests');
 const cyclesFile = (workspace, base) => join(stateDir(workspace, base), 'stop-cycles');
 const trackedFile = (workspace, base) => join(stateDir(workspace, base), 'tracked.json');
 
@@ -67,6 +68,32 @@ export async function listEdits(workspace, base = tmpdir()) {
   return edits;
 }
 
+// Dependency files Claude changed. Only the path is kept; the file itself is never scanned.
+export async function recordManifest(workspace, file, base = tmpdir()) {
+  await mkdir(manifestsDir(workspace, base), { recursive: true });
+  const path = join(manifestsDir(workspace, base), `${sha(file).slice(0, 16)}.json`);
+  await writeAtomic(path, JSON.stringify({ file }));
+}
+
+export async function clearManifests(workspace, base = tmpdir()) {
+  await rm(manifestsDir(workspace, base), { recursive: true, force: true });
+}
+
+export async function listManifests(workspace, base = tmpdir()) {
+  let names;
+  try {
+    names = await readdir(manifestsDir(workspace, base));
+  } catch {
+    return [];
+  }
+  const files = [];
+  for (const name of names.filter((n) => n.endsWith('.json'))) {
+    const manifest = await readJson(join(manifestsDir(workspace, base), name));
+    if (typeof manifest?.file === 'string') files.push(manifest.file);
+  }
+  return files.sort();
+}
+
 export async function getStopCycles(workspace, base = tmpdir()) {
   const n = Number.parseInt(await readFile(cyclesFile(workspace, base), 'utf8').catch(() => '0'), 10);
   return Number.isNaN(n) ? 0 : n;
@@ -107,8 +134,12 @@ export async function pruneStale(maxAgeMs, base = tmpdir()) {
   const cutoff = Date.now() - maxAgeMs;
   for (const name of names.filter((n) => n.startsWith(DIR_PREFIX))) {
     const dir = join(base, name);
-    // Recording an edit changes edits/, not the top folder, so check both.
-    const newest = Math.max(await mtimeMs(dir), await mtimeMs(join(dir, 'edits')));
+    // Recording an edit changes edits/ or manifests/, not the top folder, so check all three.
+    const newest = Math.max(
+      await mtimeMs(dir),
+      await mtimeMs(join(dir, 'edits')),
+      await mtimeMs(join(dir, 'manifests')),
+    );
     if (newest < cutoff) await rm(dir, { recursive: true, force: true });
   }
 }
