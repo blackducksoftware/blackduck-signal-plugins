@@ -12,7 +12,7 @@ Runs a Black Duck Security scan, then fetches and summarizes the findings. There
 
 | Scan | Tool | Scope | Use when |
 | --- | --- | --- | --- |
-| **SAST** (SAST Rapid), the default | `run_polaris_sast_scan` | **Changed files only**: staged and unstaged modifications, plus new files that are not yet tracked. Never the whole project. There is no full SAST scan. | Any scan request that does not ask for SCA |
+| **SAST** (SAST Rapid), the default | `run_polaris_sast_scan` | **Changed files only**: staged and unstaged modifications, plus new files that are not yet tracked. When the user names a reference branch, also the files changed since it. Never the whole project. There is no full SAST scan. | Any scan request that does not ask for SCA |
 | **SCA** (software composition analysis) | `run_polaris_sca_scan` | The **whole project**. It identifies issues in open-source and third-party dependencies. It takes no file list. | The user asks for an SCA scan, or a scan of their dependencies |
 
 - **Always run SAST unless the user asks for SCA.** A plain "scan my code", a bare `/scan`, and `/scan <argument>` all mean SAST.
@@ -110,6 +110,20 @@ Combine both outputs into one list, without duplicates. Each output is a NUL-sep
   git diff --cached --name-only --relative -z --diff-filter=d --ignore-submodules
   ```
 
+#### Comparing against a reference branch (only when asked)
+
+Do this **only when the user asks** to compare against a reference branch or ref, for example "scan everything that differs from `main`" or "compare against `origin/develop`". A plain `/scan` never does this, and never offer it on your own.
+
+- The user must name the ref. Never guess or default one. If they ask for a comparison without naming a ref, ask which one.
+- Also run, from the workspace path, with the ref the user named:
+
+  ```bash
+  git diff <ref>...HEAD --name-only --relative -z --diff-filter=d --ignore-submodules
+  ```
+
+  Combine its output with the lists above, without duplicates. It adds the files changed on the current branch since it diverged from the ref, including committed changes.
+- If the command fails (for example, the ref does not exist), report git's error and ask the user for a valid ref. Do not substitute another one.
+
 ### 2.1.2 Filter and narrow
 
 Drop from the candidates:
@@ -117,11 +131,9 @@ Drop from the candidates:
 - **Binaries.** Images, archives, compiled artifacts, fonts, and anything git treats as binary.
 - **Lockfiles.** `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `poetry.lock`, `Pipfile.lock`, `Cargo.lock`, `Gemfile.lock`, `composer.lock`, `go.sum`, and similar.
 
-If the user gave an argument (a file or folder), keep only candidates under it. If nothing under it changed, say so; do not scan unchanged files.
-
 ### 2.1.3 Announce and scan
 
-Tell the user what is about to be scanned: the file count and the file names (abbreviate long lists), and the linked application and project (see "Name the target"). Mention any files that were filtered out. Then call `run_polaris_sast_scan` with the workspace path and the file list.
+Tell the user what is about to be scanned: the file count and the file names (abbreviate long lists), and the linked application and project (see "Name the target"). Mention any files that were filtered out. If a reference branch was used, name it, for example "including changes since `main`". Then call `run_polaris_sast_scan` with the workspace path and the file list.
 
 Scans can take a while. Do not start any other work against the same workspace while it runs.
 
@@ -204,6 +216,7 @@ More detailed error handling is still to be defined.
 
 - Never run a SAST scan on the whole project: SAST is changed files only. SCA is the only whole-project scan, and only when the user asks for it. Never scan without being asked.
 - Never pass a file path that did not come from git and exist on disk. SCA takes no file paths.
+- Compare against a reference branch only when the user asks for it and names the ref. Never guess one.
 - Never list issues without the scan-type filter.
 - Talk in names (application, project, branch), not IDs.
 - Get project scan details from `run_polaris_status` only.
