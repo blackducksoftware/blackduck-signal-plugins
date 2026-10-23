@@ -7,12 +7,13 @@ import { pathToFileURL } from 'node:url';
 import { debugLog } from './lib/debug-log.mjs';
 import { hookLogPath, writeOutcomes } from './lib/hook-log.mjs';
 import { isManifestFile } from './lib/manifests.mjs';
+import { changedManifests, snapshotManifests } from './lib/manifest-snapshot.mjs';
 import { rangesForEdit, rangesForWrite, overlaps } from './lib/ranges.mjs';
 import { runSigma as defaultRunSigma } from './lib/sigma.mjs';
 import { flush, markShown, reconcileFile } from './lib/tracking.mjs';
 import {
   bumpStopCycles, clearManifests, clearState, getStopCycles, listEdits, listManifests, loadTracked, pruneStale,
-  recordEdit, recordManifest, removeEdit, saveTracked, scopeKey,
+  recordEdit, recordManifest, removeEdit, saveBashSnapshot, saveTracked, scopeKey, takeBashSnapshot,
 } from './lib/state.mjs';
 
 const MAX_STOP_CYCLES = 3;
@@ -59,6 +60,28 @@ async function onPostToolUse(input, { base, env }) {
   if (ranges.length === 0) return log(`skipped: ${tool} ${file} has no changed lines to track`).then(() => ({}));
   await recordEdit(scopeKey(cwd, input.session_id), file, ranges, base);
   await log(`${tool} ${file} recorded ${ranges.map((r) => `${r.start}-${r.end}`).join(',')}`);
+  return {};
+}
+
+// Bash can change any file, so dependency files are compared before and after each command.
+// Code files are not tracked here: a Bash command has no line ranges to report.
+const toolUseId = (input) => input.tool_use_id ?? 'none';
+
+async function onBashPreToolUse(input, { base, env }) {
+  const snapshot = await snapshotManifests(input.cwd);
+  await saveBashSnapshot(scopeKey(input.cwd, input.session_id), toolUseId(input), snapshot, base);
+  return {};
+}
+
+async function onBashPostToolUse(input, { base, env }) {
+  const key = scopeKey(input.cwd, input.session_id);
+  const log = (msg) => debugLog(env, `PostToolUse session=${input.session_id ?? '-'} Bash ${msg}`, base);
+  const before = await takeBashSnapshot(key, toolUseId(input), base);
+  if (!before) return log('skipped: no snapshot taken before this command').then(() => ({}));
+  const after = await snapshotManifests(input.cwd);
+  const changed = changedManifests(before, after);
+  for (const file of changed) await recordManifest(key, file, base);
+  await log(changed.length ? `changed dependency files: ${changed.join(', ')}` : 'changed no dependency files');
   return {};
 }
 
@@ -228,8 +251,10 @@ export async function handle(input, deps = {}) {
   switch (input.hook_event_name) {
     case 'SessionStart':
       return onSessionStart(input, ctx);
+    case 'PreToolUse':
+      return input.tool_name === 'Bash' ? onBashPreToolUse(input, ctx) : {};
     case 'PostToolUse':
-      return onPostToolUse(input, ctx);
+      return input.tool_name === 'Bash' ? onBashPostToolUse(input, ctx) : onPostToolUse(input, ctx);
     case 'Stop':
       return onStop(input, ctx);
     default:

@@ -303,7 +303,7 @@ test('debug log explains why an edit was ignored', async () => {
   assert.match(logged(t), /skipped.*not a code file/i);
 
   await handle(post(t.cwd, 'Bash', { command: 'ls' }), debugDeps(t));
-  assert.match(logged(t), /skipped.*tool Bash/i);
+  assert.match(logged(t), /Bash skipped.*no snapshot/i);
 
   await handle(post(t.cwd, 'Edit', { file_path: t.file, new_string: 'not in file' }), debugDeps(t));
   assert.match(logged(t), /skipped.*no changed lines/i);

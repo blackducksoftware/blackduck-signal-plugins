@@ -21,6 +21,7 @@ export function stateDir(workspace, base = tmpdir()) {
 
 const editsDir = (workspace, base) => join(stateDir(workspace, base), 'edits');
 const manifestsDir = (workspace, base) => join(stateDir(workspace, base), 'manifests');
+const snapshotsDir = (workspace, base) => join(stateDir(workspace, base), 'snapshots');
 const cyclesFile = (workspace, base) => join(stateDir(workspace, base), 'stop-cycles');
 const trackedFile = (workspace, base) => join(stateDir(workspace, base), 'tracked.json');
 
@@ -73,6 +74,19 @@ export async function recordManifest(workspace, file, base = tmpdir()) {
   await mkdir(manifestsDir(workspace, base), { recursive: true });
   const path = join(manifestsDir(workspace, base), `${sha(file).slice(0, 16)}.json`);
   await writeAtomic(path, JSON.stringify({ file }));
+}
+
+// Manifest hashes taken before a Bash command, keyed by its tool use id. Taken once, after the command.
+export async function saveBashSnapshot(workspace, toolUseId, snapshot, base = tmpdir()) {
+  await mkdir(snapshotsDir(workspace, base), { recursive: true });
+  await writeAtomic(join(snapshotsDir(workspace, base), `${sha(toolUseId).slice(0, 16)}.json`), JSON.stringify(snapshot));
+}
+
+export async function takeBashSnapshot(workspace, toolUseId, base = tmpdir()) {
+  const path = join(snapshotsDir(workspace, base), `${sha(toolUseId).slice(0, 16)}.json`);
+  const snapshot = await readJson(path);
+  await rm(path, { force: true });
+  return snapshot && typeof snapshot === 'object' ? snapshot : null;
 }
 
 export async function clearManifests(workspace, base = tmpdir()) {
@@ -134,11 +148,12 @@ export async function pruneStale(maxAgeMs, base = tmpdir()) {
   const cutoff = Date.now() - maxAgeMs;
   for (const name of names.filter((n) => n.startsWith(DIR_PREFIX))) {
     const dir = join(base, name);
-    // Recording an edit changes edits/ or manifests/, not the top folder, so check all three.
+    // Recording an edit changes edits/, manifests/ or snapshots/, not the top folder, so check all of them.
     const newest = Math.max(
       await mtimeMs(dir),
       await mtimeMs(join(dir, 'edits')),
       await mtimeMs(join(dir, 'manifests')),
+      await mtimeMs(join(dir, 'snapshots')),
     );
     if (newest < cutoff) await rm(dir, { recursive: true, force: true });
   }

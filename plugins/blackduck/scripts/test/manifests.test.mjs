@@ -115,3 +115,68 @@ test('the round-cap message and the notice are both shown', async () => {
   assert.match(out.systemMessage, /still unresolved after 3 rounds/);
   assert.match(out.systemMessage, /package\.json/);
 });
+
+const bash = (cwd, extra = {}) => ({ hook_event_name: 'PostToolUse', cwd, tool_name: 'Bash', tool_use_id: 'T1', tool_input: { command: 'npm install' }, ...extra });
+const preBash = (cwd, extra = {}) => ({ hook_event_name: 'PreToolUse', cwd, tool_name: 'Bash', tool_use_id: 'T1', tool_input: { command: 'npm install' }, ...extra });
+
+test('a Bash command that edits a manifest is recorded and the stop is noticed', async () => {
+  const t = setup();
+  const pkg = join(t.cwd, 'package.json');
+  writeFileSync(pkg, '{"dependencies":{"minimist":"1.2.5"}}');
+  await handle(preBash(t.cwd), t.deps);
+  writeFileSync(pkg, '{"dependencies":{"minimist":"1.2.8"}}');
+  assert.deepEqual(await handle(bash(t.cwd), t.deps), {});
+  assert.deepEqual(await listManifests(t.cwd, t.base), [pkg]);
+  const out = await handle(stop(t.cwd), t.deps);
+  assert.equal(out.decision, undefined);
+  assert.match(out.systemMessage, /package\.json/);
+});
+
+test('a Bash command that creates a lockfile is recorded', async () => {
+  const t = setup();
+  await handle(preBash(t.cwd), t.deps);
+  writeFileSync(join(t.cwd, 'yarn.lock'), 'new');
+  await handle(bash(t.cwd), t.deps);
+  assert.deepEqual(await listManifests(t.cwd, t.base), [join(t.cwd, 'yarn.lock')]);
+});
+
+test('a Bash command that changes no manifest records nothing', async () => {
+  const t = setup();
+  writeFileSync(join(t.cwd, 'package.json'), '{}');
+  await handle(preBash(t.cwd), t.deps);
+  await handle(bash(t.cwd), t.deps);
+  assert.deepEqual(await listManifests(t.cwd, t.base), []);
+});
+
+test('a Bash command that changes only code files records no manifest', async () => {
+  const t = setup();
+  await handle(preBash(t.cwd), t.deps);
+  writeFileSync(t.file, 'changed by sed\n');
+  await handle(bash(t.cwd), t.deps);
+  assert.deepEqual(await listManifests(t.cwd, t.base), []);
+});
+
+test('PostToolUse for Bash without a matching PreToolUse records nothing', async () => {
+  const t = setup();
+  writeFileSync(join(t.cwd, 'package.json'), '{}');
+  assert.deepEqual(await handle(bash(t.cwd), t.deps), {});
+  assert.deepEqual(await listManifests(t.cwd, t.base), []);
+});
+
+test('the snapshot is consumed, so a second PostToolUse does not record again', async () => {
+  const t = setup();
+  await handle(preBash(t.cwd), t.deps);
+  writeFileSync(join(t.cwd, 'package.json'), '{"a":1}');
+  await handle(bash(t.cwd), t.deps);
+  await handle(bash(t.cwd), t.deps);
+  assert.deepEqual(await listManifests(t.cwd, t.base), [join(t.cwd, 'package.json')]);
+});
+
+test('changedManifests reports changed, created, and deleted paths only', async () => {
+  const { changedManifests } = await import('../lib/manifest-snapshot.mjs');
+  assert.deepEqual(
+    changedManifests({ a: 'h1', b: 'h2', c: 'h3' }, { a: 'h1', b: 'h9', d: 'h4' }),
+    ['b', 'c', 'd'],
+  );
+  assert.deepEqual(changedManifests({ a: 'h1' }, { a: 'h1' }), []);
+});
