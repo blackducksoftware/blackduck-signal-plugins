@@ -92,20 +92,23 @@ If the conversation recently fetched issues from a **different** project than th
 
 ### 2.1.1 Find the changed files
 
-Run from the workspace root:
+Run both commands from the **workspace path** (the path you pass to `run_polaris_sast_scan`), not the repository root:
 
 ```bash
-git status --porcelain=v1 -z --ignore-submodules --untracked-files=all
+git diff HEAD --name-only --relative -z --diff-filter=d --ignore-submodules
+git ls-files -z --others --exclude-standard
 ```
 
-Parse the output as NUL-separated records. Each starts with a two-character status `XY`, a space, then the path.
+Combine both outputs into one list, without duplicates. Each output is a NUL-separated list of plain paths.
 
-- **Rename or copy** (`R` or `C` in `X`): the record is followed by an extra NUL-separated field holding the old path. Consume it and scan only the new path.
-- **Deleted:** skip any record with `D` in `X` or `Y`.
-- **Unmerged** (`U`, or `AA`/`DD`): skip and mention to the user that conflicted files were not scanned.
-- Everything else (`M`, `A`, `T`, `??`) is a candidate.
+- The first command lists staged and unstaged modifications. Deleted files are left out, and a renamed file appears under its new path only.
+- The second lists new files that are not yet tracked, and respects `.gitignore`.
+- `--relative` makes the paths relative to the workspace path, which is what `run_polaris_sast_scan` needs, and leaves out files outside it.
+- **Repository with no commits yet:** `git diff HEAD` fails. Use this in its place, and still run the `git ls-files` command:
 
-Paths from git are relative to the **repository root**. `run_polaris_sast_scan` needs paths relative to the **workspace path** you pass it. If the workspace is a subfolder of the repo, rebase them (`git rev-parse --show-prefix` gives the prefix to strip) and drop files outside the workspace.
+  ```bash
+  git diff --cached --name-only --relative -z --diff-filter=d --ignore-submodules
+  ```
 
 ### 2.1.2 Filter and narrow
 
