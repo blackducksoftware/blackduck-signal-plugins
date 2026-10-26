@@ -94,7 +94,7 @@ async function onSessionStart(input, { base, env }) {
     `SessionStart session=${input.session_id ?? '-'} source=${input.source ?? '-'} ${cleared ? 'cleared own state' : 'kept state'}, pruned stale`,
     base,
   );
-  return {};
+  return systemOutput(SESSION_BANNER);
 }
 
 const cell = (text) =>
@@ -133,6 +133,7 @@ const failureNote = (file, scan) =>
 
 const exists = (file) => access(file).then(() => true, () => false);
 const nowIso = () => new Date().toISOString();
+const SESSION_BANNER = 'Black Duck: this session is protected. Platform security guardrails have been injected, and your changes are scanned for security issues.';
 const CAP_MESSAGE = `Black Duck Sigma: security issues in edited code are still unresolved after ${MAX_STOP_CYCLES} rounds; allowing stop.`;
 
 const MANIFESTS_SHOWN = 5;
@@ -141,7 +142,7 @@ function manifestNotice(files, cwd) {
   if (files.length === 0) return null;
   const names = files.slice(0, MANIFESTS_SHOWN).map((f) => relative(cwd, f) || f);
   const more = files.length > MANIFESTS_SHOWN ? ` +${files.length - MANIFESTS_SHOWN} more` : '';
-  return `Black Duck: dependency files changed (${names.join(', ')}${more}). Third-party components were not analyzed. Ask for an SCA scan or review them yourself.`;
+  return `Black Duck: dependency files changed (${names.join(', ')}${more}). Third-party components were not analyzed. You can run a SCA scan or review them yourself.`;
 }
 
 const notes = (...parts) => parts.filter(Boolean).join('\n');

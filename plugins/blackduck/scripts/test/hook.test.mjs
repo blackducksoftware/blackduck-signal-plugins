@@ -75,6 +75,14 @@ test('SessionStart clears state on startup but keeps it on resume', async () => 
   assert.equal((await listEdits(t.cwd, t.base)).length, 0);
 });
 
+test('SessionStart shows the protection banner for every source', async () => {
+  const t = setup();
+  for (const source of ['startup', 'resume', 'clear', 'compact']) {
+    const out = await handle({ hook_event_name: 'SessionStart', cwd: t.cwd, source }, t.deps);
+    assert.match(out.systemMessage, /^Black Duck: this session is protected/);
+  }
+});
+
 test('Stop with nothing edited allows the stop without scanning', async () => {
   const t = setup();
   assert.deepEqual(await handle(stop(t.cwd), t.deps), {});
