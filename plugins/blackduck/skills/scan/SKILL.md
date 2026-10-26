@@ -163,8 +163,8 @@ Both scan types end here. A successful scan returns the application name, projec
 
    | Scan | Filter |
    | --- | --- |
-   | SAST | `(context:tool-id==coverity and occurrence:is-rapid==true,context:tool-id=in=('sigma'));triage:status=in=('not-dismissed','to-be-fixed')` |
-   | SCA | `(context:tool-id=in=('black-duck'));triage:status=in=('not-dismissed','to-be-fixed')` |
+   | SAST | `(context:tool-type==sast);triage:status=in=('not-dismissed','to-be-fixed')` |
+   | SCA | `(context:tool-type==sca);triage:status=in=('not-dismissed','to-be-fixed')` |
 
    The first part selects the issues of the scan you ran and is required, because the branch may also hold issues from the other scan type. The second part is the default status filter, which hides dismissed issues. The scan tool's own response repeats the first part; use it exactly as given.
 3. Present:

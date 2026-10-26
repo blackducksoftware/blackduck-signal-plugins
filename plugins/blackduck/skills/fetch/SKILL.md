@@ -178,8 +178,8 @@ Rules for building a filter:
 | --- | --- |
 | Issues with policy violations | `;triage:status=in=('not-dismissed');occurrence:ext-violated-policy-ids=null=true` |
 | High and critical severity | `;triage:status=in=('not-dismissed');occurrence:severity=in=('critical','high')` |
-| SAST issues only | `;triage:status=in=('not-dismissed');(context:tool-id==coverity and occurrence:is-rapid==true,context:tool-id=in=('sigma'))` |
-| SCA issues only | `;triage:status=in=('not-dismissed');(context:tool-id=in=('black-duck'))` |
+| SAST issues only | `;triage:status=in=('not-dismissed');(context:tool-type==sast)` |
+| SCA issues only | `;triage:status=in=('not-dismissed');(context:tool-type==sca)` |
 | New issues compared to another branch | `;triage:status=in=('not-dismissed');special:absent-in-branch=='<branchId>'` |
 | Absent issues compared to another branch | `;triage:status=in=('not-dismissed');special:present-in-branch=='<branchId>'` |
 
