@@ -52,11 +52,11 @@ publish_to_artifactory:
     # Stamp the incremented version into the packaged manifest only (not committed back)
     - jq --arg v "$VERSION" '.version=$v' plugins/blackduck/.claude-plugin/plugin.json > plugin.json.tmp
     - mv plugin.json.tmp plugins/blackduck/.claude-plugin/plugin.json
+    - echo "$CI_COMMIT_SHORT_SHA" > lastpush
     - ZIP="blackduck-marketplace-${VERSION}.zip"
     - echo "📦 Packaging $ZIP"
-    - zip -r "$ZIP" .claude-plugin plugins
+    - zip -r "$ZIP" .claude-plugin plugins lastpush
     - unzip -l "$ZIP"
-    - echo "$CI_COMMIT_SHORT_SHA" > lastpush
     - |
       upload() {
         local file="$1"
