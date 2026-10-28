@@ -70,11 +70,9 @@ publish_to_artifactory:
         echo "✅ Uploaded ${ARTIFACTORY_URL}/${file}"
       }
     - upload "$ZIP"
-    - upload lastpush
   artifacts:
     paths:
       - "*.zip"
-      - lastpush
     expire_in: 1 week
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
