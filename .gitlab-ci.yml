@@ -46,7 +46,7 @@ publish_to_artifactory:
     - apk add --no-cache zip curl jq git
     - git config --global --add safe.directory "$CI_PROJECT_DIR"
     - BASE_VERSION=$(jq -r .version plugins/blackduck/.claude-plugin/plugin.json)
-    - COMMIT_COUNT=$(git rev-list --count HEAD)
+    - COMMIT_COUNT=$(git rev-list --count --first-parent HEAD)
     - VERSION="${BASE_VERSION}-build.${COMMIT_COUNT}"
     - echo "🔢 Version $VERSION"
     # Stamp the incremented version into the packaged manifest only (not committed back)
