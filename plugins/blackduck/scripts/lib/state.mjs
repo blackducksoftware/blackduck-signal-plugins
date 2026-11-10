@@ -116,6 +116,21 @@ export async function listEdits(workspace, base = tmpdir()) {
   return edits;
 }
 
+// Marks a recorded file as already reported not analysed, so later Stops skip it until it is edited again.
+/**
+ * @param {string} workspace
+ * @param {string} file
+ * @param {import('./types.mjs').NotAnalysedReason} reason
+ * @param {string} [base]
+ * @returns {Promise<void>}
+ */
+export async function markWarned(workspace, file, reason, base = tmpdir()) {
+  const path = editPath(workspace, file, base);
+  const existing = await readJson(path);
+  if (!existing || !Array.isArray(existing.ranges)) return;
+  await writeAtomic(path, JSON.stringify({ file, ranges: existing.ranges, warned: reason }));
+}
+
 // Dependency files Claude changed. Only the path is kept; the file itself is never scanned.
 /**
  * @param {string} workspace

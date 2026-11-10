@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, realpathSync, symlinkSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { handle } from '../sast-hook.mjs';
 import { listEdits, getStopCycles, scopeKey } from '../lib/state.mjs';
 
@@ -20,23 +20,50 @@ const issue = (over = {}) => ({
   ...over,
 });
 
+// The stub stands in for one batch Sigma call. An object result applies to the whole call (issues
+// without a file go to the first path); a function result is asked once per path, and the first
+// non-ok answer fails the whole call. setBatch(fn(paths, opts)) takes over the call entirely.
 function setup(content = 'line1\nline2\nline3\nline4\n') {
-  const cwd = mkdtempSync(join(tmpdir(), 'bd-hook-ws-'));
+  // Real paths, so recorded paths equal the real paths Sigma reports (macOS tmpdir is a symlink).
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'bd-hook-ws-')));
   const base = mkdtempSync(join(tmpdir(), 'bd-hook-state-'));
   const file = join(cwd, 'app.js');
   writeFileSync(file, content);
   const scans = [];
+  const calls = [];
   let result = { status: 'ok', issues: [] };
+  let batch = null;
   const deps = {
     base,
     env: {},
-    runSigma: async (f) => {
-      scans.push(f);
-      return typeof result === 'function' ? result(f) : result;
+    runSigmaBatch: async (paths, opts) => {
+      calls.push({ paths, opts });
+      scans.push(...paths);
+      if (batch) return batch(paths, opts);
+      if (typeof result === 'function') {
+        const issues = [];
+        for (const p of paths) {
+          const r = result(p);
+          if (r.status !== 'ok') return r;
+          issues.push(...r.issues.map((i) => ({ ...i, file: p })));
+        }
+        return { status: 'ok', issues };
+      }
+      if (result.status !== 'ok') return result;
+      return { status: 'ok', issues: result.issues.map((i) => (i.file ? i : { ...i, file: paths[0] })) };
     },
   };
-  return { cwd, base, file, deps, scans, setResult: (r) => (result = r) };
+  return { cwd, base, file, deps, scans, calls, setResult: (r) => (result = r), setBatch: (fn) => (batch = fn) };
 }
+
+// Writes a file on disk and records it through PostToolUse Write (every line counts as changed).
+const written = async (t, rel, content = 'line1\nline2\nline3\nline4\n', deps = t.deps) => {
+  const file = join(t.cwd, rel);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, content);
+  await handle({ hook_event_name: 'PostToolUse', cwd: t.cwd, tool_name: 'Write', tool_input: { file_path: file, content } }, deps);
+  return file;
+};
 
 const post = (cwd, tool_name, tool_input) => ({ hook_event_name: 'PostToolUse', cwd, tool_name, tool_input });
 const stop = (cwd, extra = {}) => ({ hook_event_name: 'Stop', cwd, ...extra });
@@ -238,7 +265,9 @@ test('Stop skips files that no longer exist', async () => {
   const t = setup();
   await handle(post(t.cwd, 'Edit', { file_path: t.file, new_string: 'line2' }), t.deps);
   rmSync(t.file);
-  assert.deepEqual(await handle(stop(t.cwd), t.deps), {});
+  const out = await handle(stop(t.cwd), t.deps);
+  assert.equal(out.decision, undefined);
+  assert.match(out.systemMessage, /app\.js \(missing\)/);
   assert.deepEqual(t.scans, []);
   assert.deepEqual(await listEdits(t.cwd, t.base), []);
 });
@@ -450,7 +479,9 @@ test('outcome log: a file deleted while an attempt is pending is unverified', as
   t.setResult(present());
   await stopped(t, d);
   rmSync(t.file);
-  assert.deepEqual(await stopped(t, d), {});
+  const out = await stopped(t, d);
+  assert.equal(out.decision, undefined);
+  assert.match(out.systemMessage, /app\.js \(missing\)/);
   assert.deepEqual(outcomes(d.path).map((o) => [o.outcome, o.tries]), [['unverified', 0]]);
 });
 
@@ -547,4 +578,252 @@ test('outcome log: when off, the round cap does not rescan (behaviour unchanged)
   t.setResult(present());
   for (let i = 0; i < 4; i++) await stopped(t, { deps: t.deps });
   assert.equal(t.scans.length, 3);
+});
+
+// ---- batch scanning ----
+const ok = (issues = []) => ({ status: 'ok', issues });
+const at = (file, over = {}) => issue({ file, fingerprint: `fp-${file}`, ...over });
+
+test('Stop scans every recorded file with one sigma call', async () => {
+  const t = setup();
+  const files = [await written(t, 'a.js'), await written(t, 'b.py'), await written(t, 'c.go')];
+  assert.deepEqual(await handle(stop(t.cwd), t.deps), {});
+  assert.equal(t.calls.length, 1);
+  assert.deepEqual([...t.calls[0].paths].sort(), [...files].sort());
+  assert.equal(t.calls[0].opts.timeoutMs, 120000);
+});
+
+test('a batch result is filtered per file by its own changed lines and severity', async () => {
+  const t = setup();
+  const a = join(t.cwd, 'a.js');
+  const b = join(t.cwd, 'b.js');
+  for (const f of [a, b]) writeFileSync(f, 'line1\nline2\nline3\nline4\n');
+  await handle(post(t.cwd, 'Edit', { file_path: a, new_string: 'line2' }), t.deps);
+  await handle(post(t.cwd, 'Edit', { file_path: b, new_string: 'line3' }), t.deps);
+  t.setBatch(() => ok([at(a, { startLine: 2 }), at(b, { startLine: 2 }), at(a, { fingerprint: 'fp-info', id: 'noise', severity: 'info', startLine: 2 })]));
+  const out = await handle(stop(t.cwd), t.deps);
+  assert.equal(out.decision, 'block');
+  assert.match(out.reason, /a\.js:2/);
+  assert.doesNotMatch(out.reason, /b\.js/);
+  assert.doesNotMatch(out.reason, /noise/);
+});
+
+test('outcome log from a batch equals the log from single-file calls', async () => {
+  // Per round: f1 fixed after one try, f2 moves off its changed line (so it is not shown again) then
+  // is fixed, f3 is never fixed.
+  const plan = {
+    'f1.js': [2, null, null, null],
+    'f2.js': [2, 4, null, null],
+    'f3.js': [2, 2, 2, 2],
+  };
+  const run = async (singleFileOnly) => {
+    const t = setup();
+    const d = outcomeDeps(t);
+    const files = {};
+    for (const name of Object.keys(plan)) {
+      files[name] = join(t.cwd, name);
+      writeFileSync(files[name], 'line1\nline2\nline3\nline4\n');
+      await edited(t, d, files[name]);
+    }
+    let round = 0;
+    t.setBatch((paths) => {
+      if (singleFileOnly && paths.length > 1) return { status: 'crash', detail: 'stack overflow' };
+      const issues = [];
+      for (const [name, lines] of Object.entries(plan)) {
+        if (paths.includes(files[name]) && lines[round] !== null) issues.push(at(files[name], { fingerprint: name, startLine: lines[round], endLine: lines[round] }));
+      }
+      return ok(issues);
+    });
+    for (; round < 4; round++) await stopped(t, d);
+    return { log: outcomes(d.path), calls: t.calls.length };
+  };
+  const strip = (log) =>
+    log.map(({ ts, workspace, first_reported_at, resolved_at, ...rest }) => rest).sort((x, y) => x.fingerprint.localeCompare(y.fingerprint));
+  const batch = await run(false);
+  const single = await run(true);
+  assert.ok(batch.log.length > 0);
+  assert.ok(single.calls > batch.calls, 'the crashing stub must force single-file calls');
+  assert.deepEqual(strip(batch.log), strip(single.log));
+  assert.deepEqual(strip(batch.log).map((o) => [o.fingerprint, o.outcome, o.tries]), [
+    ['f1.js', 'fixed', 1],
+    ['f2.js', 'fixed', 1],
+    ['f3.js', 'unresolved', 3],
+  ]);
+});
+
+test('outcome log: a file not analysed flushes only its own pending attempts', async () => {
+  const t = setup();
+  const d = outcomeDeps(t);
+  const a = join(t.cwd, 'a.js');
+  const b = join(t.cwd, 'b.js');
+  for (const f of [a, b]) {
+    writeFileSync(f, 'line1\nline2\nline3\nline4\n');
+    await edited(t, d, f);
+  }
+  t.setBatch((paths) => ok(paths.map((p) => at(p))));
+  assert.equal((await stopped(t, d)).decision, 'block');
+  writeFileSync(a, '');
+  t.setBatch(() => ok());
+  const out = await stopped(t, d);
+  assert.equal(out.decision, undefined);
+  assert.match(out.systemMessage, /a\.js \(empty\)/);
+  const by = outcomes(d.path).map((o) => [o.file, o.outcome, o.tries]).sort();
+  assert.deepEqual(by, [['a.js', 'unverified', 0], ['b.js', 'fixed', 1]]);
+});
+
+test('a crashing file is isolated by bisection and the others are still reported', async () => {
+  const t = setup();
+  const names = ['a.js', 'b.js', 'c.js', 'd.js', 'bad.py'];
+  const files = {};
+  for (const n of names) files[n] = await written(t, n);
+  const okCalls = [];
+  t.setBatch((paths) => {
+    if (paths.includes(files['bad.py'])) return { status: 'crash', detail: 'stack overflow' };
+    okCalls.push(...paths);
+    return ok(paths.includes(files['a.js']) ? [at(files['a.js'])] : []);
+  });
+  const out = await handle(stop(t.cwd), t.deps);
+  assert.equal(out.decision, 'block');
+  assert.match(out.reason, /a\.js:2/);
+  assert.match(out.reason, /bad\.py \(Sigma crashed\)/);
+  assert.ok(t.calls.length <= 7, `${t.calls.length} calls`);
+  for (const n of names.filter((x) => x !== 'bad.py')) assert.ok(okCalls.includes(files[n]), `${n} scanned`);
+});
+
+test('a timeout, missing sigma, or error is not retried and lists every file', async () => {
+  const cases = [
+    [{ status: 'timeout' }, /timed out/],
+    [{ status: 'not_found' }, /not found/],
+    [{ status: 'error', detail: 'license expired' }, /license expired/],
+  ];
+  for (const [result, pattern] of cases) {
+    const t = setup();
+    await written(t, 'a.js');
+    await written(t, 'b.js');
+    t.setBatch(() => result);
+    const out = await handle(stop(t.cwd), t.deps);
+    assert.equal(t.calls.length, 1, result.status);
+    assert.equal(out.decision, undefined);
+    assert.match(out.systemMessage, pattern);
+    assert.match(out.systemMessage, /a\.js/);
+    assert.match(out.systemMessage, /b\.js/);
+  }
+});
+
+test('crash retries stop at the scan deadline', async () => {
+  const t = setup();
+  for (let i = 0; i < 8; i++) await written(t, `f${i}.js`);
+  let clock = 0;
+  const lefts = [];
+  t.setBatch((paths, opts) => {
+    const left = 150000 - clock;
+    lefts.push(left);
+    assert.ok(opts.timeoutMs <= left, `timeout ${opts.timeoutMs} exceeds ${left} ms left`);
+    clock += 40000;
+    return paths.length >= 2 ? { status: 'crash' } : ok();
+  });
+  const out = await handle(stop(t.cwd), { ...t.deps, now: () => clock });
+  assert.ok(lefts.every((l) => l >= 1000), `calls started with ${lefts.join(', ')} ms left`);
+  assert.ok(t.calls.length < 7, `${t.calls.length} calls`);
+  assert.equal(out.decision, undefined);
+  assert.match(out.systemMessage, /scan time limit reached/);
+  assert.match(out.systemMessage, /did not analyse 8 edited file/);
+});
+
+test('files sigma would skip are reported, never scanned, never clean', async () => {
+  const t = setup();
+  await written(t, 'vendor/v.js');
+  await written(t, 'node_modules/n.js');
+  const empty = await written(t, 'empty.js');
+  writeFileSync(empty, '');
+  rmSync(await written(t, 'gone.js'));
+  await written(t, 'a.test.js');
+  const okFile = await written(t, 'ok.js');
+  const out = await handle(stop(t.cwd), t.deps);
+  assert.deepEqual(t.scans, [okFile]);
+  assert.equal(out.decision, undefined);
+  assert.match(out.systemMessage, /did not analyse 5 edited file/);
+  assert.match(out.systemMessage, /vendor\/v\.js \(under vendor\/ or node_modules\/, excluded by Sigma\)/);
+  assert.match(out.systemMessage, /node_modules\/n\.js \(under vendor\/ or node_modules\/, excluded by Sigma\)/);
+  assert.match(out.systemMessage, /empty\.js \(empty\)/);
+  assert.match(out.systemMessage, /gone\.js \(missing\)/);
+  assert.match(out.systemMessage, /a\.test\.js \(test file, skipped by Sigma\)/);
+});
+
+test('the not-analysed note is capped and uses reason or systemMessage', async () => {
+  const withSeven = async (finding) => {
+    const t = setup();
+    for (let i = 0; i < 7; i++) writeFileSync(await written(t, `e${i}.js`), '');
+    await handle(post(t.cwd, 'Edit', { file_path: t.file, new_string: 'line2' }), t.deps);
+    t.setResult(ok(finding ? [issue()] : []));
+    return handle(stop(t.cwd), t.deps);
+  };
+  const blocked = await withSeven(true);
+  assert.equal(blocked.decision, 'block');
+  assert.equal(blocked.systemMessage, undefined);
+  assert.match(blocked.reason, /did not analyse 7 edited file/);
+  assert.equal((blocked.reason.match(/\(empty\)/g) ?? []).length, 5);
+  assert.match(blocked.reason, /\+2 more/);
+
+  const allowed = await withSeven(false);
+  assert.equal(allowed.decision, undefined);
+  assert.equal(allowed.reason, undefined);
+  assert.equal(allowed.hookSpecificOutput, undefined);
+  assert.match(allowed.systemMessage, /did not analyse 7 edited file/);
+  assert.match(allowed.systemMessage, /\+2 more/);
+});
+
+test('a not-analysed file is not reported again until it is edited again', async () => {
+  const t = setup();
+  const x = await written(t, 'x.js');
+  writeFileSync(x, '');
+  const y = await written(t, 'y.js');
+  t.setBatch((paths) => ok(paths.includes(y) ? [at(y)] : []));
+  const r1 = await handle(stop(t.cwd), debugDeps(t));
+  assert.equal(r1.decision, 'block');
+  assert.match(r1.reason, /x\.js \(empty\)/);
+
+  const r2 = await handle(stop(t.cwd), debugDeps(t));
+  assert.equal(r2.decision, 'block');
+  assert.doesNotMatch(r2.reason, /x\.js/);
+  assert.equal((logged(t).match(/x\.js not analysed/g) ?? []).length, 1, 'x.js is not classified again');
+  assert.ok(!t.scans.includes(x));
+
+  await written(t, 'x.js', 'const fixed = 1;\n');
+  await handle(stop(t.cwd), t.deps);
+  assert.deepEqual(t.calls.at(-1).paths.sort(), [x, y].sort());
+});
+
+test('the round-cap final check scans in one call and reconciles per file', async () => {
+  const t = setup();
+  const d = outcomeDeps(t);
+  const a = join(t.cwd, 'a.js');
+  const b = join(t.cwd, 'b.js');
+  for (const f of [a, b]) {
+    writeFileSync(f, 'line1\nline2\nline3\nline4\n');
+    await edited(t, d, f);
+  }
+  let round = 0;
+  t.setBatch((paths) => ok(paths.filter((p) => p === b || round < 3).map((p) => at(p))));
+  for (; round < 3; round++) assert.equal((await stopped(t, d)).decision, 'block');
+  const out = await stopped(t, d);
+  assert.equal(out.decision, undefined);
+  assert.equal(t.calls.length, 4);
+  assert.deepEqual(t.calls[3].paths.sort(), [a, b].sort());
+  assert.deepEqual(outcomes(d.path).map((o) => [o.file, o.outcome]).sort(), [['a.js', 'fixed'], ['b.js', 'unresolved']]);
+});
+
+test('a file recorded through a symlink is scanned and reported under its recorded path', async () => {
+  const t = setup();
+  const real = join(t.cwd, 'real', 'a.js');
+  mkdirSync(dirname(real));
+  writeFileSync(real, 'line1\nline2\nline3\nline4\n');
+  symlinkSync(join(t.cwd, 'real'), join(t.cwd, 'link'));
+  const viaLink = join(t.cwd, 'link', 'a.js');
+  await handle(post(t.cwd, 'Edit', { file_path: viaLink, new_string: 'line2' }), t.deps);
+  t.setBatch((paths) => ok(paths.includes(real) ? [at(real)] : []));
+  const out = await handle(stop(t.cwd), t.deps);
+  assert.deepEqual(t.calls[0].paths, [real]);
+  assert.equal(out.decision, 'block');
+  assert.match(out.reason, /link\/a\.js:2/);
 });

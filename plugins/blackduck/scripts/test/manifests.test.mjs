@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { handle } from '../sast-hook.mjs';
@@ -22,7 +22,7 @@ const issue = (over = {}) => ({
 });
 
 function setup() {
-  const cwd = mkdtempSync(join(tmpdir(), 'bd-manifest-ws-'));
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'bd-manifest-ws-')));
   const base = mkdtempSync(join(tmpdir(), 'bd-manifest-state-'));
   const file = join(cwd, 'app.js');
   writeFileSync(file, 'line1\nline2\nline3\nline4\n');
@@ -31,9 +31,9 @@ function setup() {
   const deps = {
     base,
     env: {},
-    runSigma: async (f) => {
-      scans.push(f);
-      return result;
+    runSigmaBatch: async (paths) => {
+      scans.push(...paths);
+      return result.status === 'ok' ? { status: 'ok', issues: result.issues.map((i) => ({ ...i, file: paths[0] })) } : result;
     },
   };
   return { cwd, base, file, deps, scans, setResult: (r) => (result = r) };

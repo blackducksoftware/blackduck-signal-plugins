@@ -183,3 +183,15 @@ test('loadTracked returns empty for a corrupt file instead of throwing', async (
   writeFileSync(join(stateDir('/work/a', b), 'tracked.json'), '{oops');
   assert.deepEqual(await loadTracked('/work/a', b), {});
 });
+
+test('markWarned marks an edit and a new recordEdit clears it', async () => {
+  const { markWarned } = await import('../lib/state.mjs');
+  const b = base();
+  await recordEdit('/work/a', '/work/a/x.js', [{ start: 1, end: 2 }], b);
+  await markWarned('/work/a', '/work/a/x.js', 'empty', b);
+  assert.deepEqual(await listEdits('/work/a', b), [{ file: '/work/a/x.js', ranges: [{ start: 1, end: 2 }], warned: 'empty' }]);
+  await recordEdit('/work/a', '/work/a/x.js', [{ start: 5, end: 5 }], b);
+  assert.deepEqual(await listEdits('/work/a', b), [{ file: '/work/a/x.js', ranges: [{ start: 1, end: 2 }, { start: 5, end: 5 }] }]);
+  await markWarned('/work/a', '/work/a/unknown.js', 'missing', b);
+  assert.equal((await listEdits('/work/a', b)).length, 1);
+});

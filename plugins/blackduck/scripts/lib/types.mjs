@@ -21,7 +21,12 @@ export {};
 
 /** @typedef {{ status: 'ok', issues: Issue[] } | ScanFailure} ScanResult */
 
-/** @typedef {{ file: string, ranges: Range[] }} EditRecord An edited file and the lines changed in it. */
+/**
+ * @typedef {object} EditRecord An edited file and the lines changed in it.
+ * @property {string} file
+ * @property {Range[]} ranges
+ * @property {NotAnalysedReason} [warned] Set once the file was reported as not analysed; a new edit clears it.
+ */
 
 /**
  * @typedef {object} TrackedRecord An issue shown to Claude and awaiting an outcome.
@@ -70,9 +75,17 @@ export {};
  * @typedef {object} HookDeps Injectable dependencies of `handle`.
  * @property {string} [base] State directory; defaults to the OS temp dir.
  * @property {Env} env
- * @property {(file: string) => Promise<ScanResult>} runSigma
+ * @property {typeof import('./sigma.mjs').runSigmaBatch} runSigmaBatch
+ * @property {() => number} now Clock in milliseconds, for the scan deadline.
  */
 
 /** @typedef {'missing' | 'unreadable' | 'empty' | 'vendored' | 'too large' | 'test file'} NotScannableReason */
 
 /** @typedef {{ scannable: true, realPath: string } | { scannable: false, reason: NotScannableReason }} Scannability */
+
+/**
+ * @typedef {NotScannableReason | ScanFailure['status'] | 'out of time'} NotAnalysedReason Why a recorded file was
+ * not analysed: skipped before the call, lost to a failed call, or left over when the scan deadline passed.
+ */
+
+/** @typedef {{ file: string, reason: NotAnalysedReason, detail?: string }} NotAnalysed */
