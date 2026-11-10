@@ -1,6 +1,6 @@
 // @ts-check
 import { execFile } from 'node:child_process';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { access, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -44,23 +44,40 @@ function exec(file, args, timeoutMs) {
   });
 }
 
-// Scans one file. Always resolves: { status: 'ok', issues } | 'not_found' | 'timeout' | 'error' + detail.
 /**
- * @param {string} filePath
+ * @param {string} path
+ * @returns {Promise<boolean>}
+ */
+const exists = (path) =>
+  access(path).then(
+    () => true,
+    () => false,
+  );
+
+// Scans many files in one call. Always resolves: { status: 'ok', issues } | 'crash' + detail |
+// 'not_found' | 'timeout' | 'error' + detail. Issue paths are Sigma's absolute real paths.
+/**
+ * @param {string[]} paths
  * @param {{ sigmaPath?: string, timeoutMs?: number }} [options]
  * @returns {Promise<import('./types.mjs').ScanResult>}
  */
-export async function runSigma(filePath, { sigmaPath = SIGMA_PATH, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
+export async function runSigmaBatch(paths, { sigmaPath = SIGMA_PATH, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
   const outDir = await mkdtemp(join(tmpdir(), 'bd-sigma-'));
   const outFile = join(outDir, 'result.json');
   try {
     const { err, stderr } = await exec(
       sigmaPath,
-      ['analyze', '--make-paths-absolute', '-o', outFile, filePath],
+      ['analyze', '--make-paths-absolute', '-o', outFile, ...paths],
       timeoutMs,
     );
     if (err?.code === 'ENOENT') return { status: 'not_found' };
+    // Before the crash check: a timeout kill also carries signal SIGTERM.
     if (err?.killed) return { status: 'timeout' };
+    if (err?.code === 'E2BIG') return { status: 'error', detail: `too many files for one Sigma call (${paths.length})` };
+    if (err && !(await exists(outFile)) && (err.signal || (typeof err.code === 'number' && err.code >= 128))) {
+      // The crash message is the last stderr line, so keep the tail.
+      return { status: 'crash', detail: (stderr || err.message).slice(-500) };
+    }
     if (err) return { status: 'error', detail: (stderr || err.message).slice(0, 500) };
 
     let raw;
@@ -78,3 +95,10 @@ export async function runSigma(filePath, { sigmaPath = SIGMA_PATH, timeoutMs = D
     await rm(outDir, { recursive: true, force: true });
   }
 }
+
+/**
+ * @param {string} filePath
+ * @param {{ sigmaPath?: string, timeoutMs?: number }} [options]
+ * @returns {Promise<import('./types.mjs').ScanResult>}
+ */
+export const runSigma = (filePath, options) => runSigmaBatch([filePath], options);
