@@ -60,7 +60,7 @@ test('parseResult throws a clear error when the result has no issues list', () =
 });
 
 // ---- runSigma ----
-import { runSigma, SIGMA_PATH } from '../lib/sigma.mjs';
+import { runSigma, runSigmaBatch, SIGMA_PATH } from '../lib/sigma.mjs';
 import { mkdtempSync, writeFileSync, chmodSync, existsSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 
@@ -110,6 +110,49 @@ test('runSigma reports error when sigma writes no output file', async () => {
 test('runSigma reports timeout when sigma runs too long', async () => {
   const sigmaPath = fakeSigma('sleep 5');
   const res = await runSigma('/tmp/x.js', { sigmaPath, timeoutMs: 200 });
+  assert.equal(res.status, 'timeout');
+});
+
+test('runSigmaBatch passes every path to one sigma call', async () => {
+  const fixtureDir = join(dirname(fileURLToPath(import.meta.url)), 'fixtures');
+  const logFile = join(tmp(), 'calls.log');
+  const sigmaPath = fakeSigma(
+    `echo "$# $*" >> "${logFile}"\n` + `cp "${fixtureDir}/multi.json" "$4"`,
+  );
+  const res = await runSigmaBatch(['/work/a.js', '/work/b.py', '/work/c.go'], { sigmaPath });
+  assert.equal(res.status, 'ok');
+  assert.equal(res.issues.length, 4);
+  const calls = readFileSync(logFile, 'utf8').trim().split('\n');
+  assert.equal(calls.length, 1);
+  const [argc, ...args] = calls[0].split(' ');
+  assert.equal(argc, '7');
+  assert.equal(args.slice(0, 3).join(' '), 'analyze --make-paths-absolute -o');
+  assert.deepEqual(args.slice(4), ['/work/a.js', '/work/b.py', '/work/c.go']);
+});
+
+test('runSigmaBatch reports crash for a signal exit with no output', async () => {
+  const sigmaPath = fakeSigma('kill -ABRT $$');
+  const res = await runSigmaBatch(['/tmp/x.js'], { sigmaPath });
+  assert.equal(res.status, 'crash');
+});
+
+test('runSigmaBatch reports crash for exit code 134 with no output', async () => {
+  const sigmaPath = fakeSigma('echo "fatal runtime error: stack overflow, aborting" >&2; exit 134');
+  const res = await runSigmaBatch(['/tmp/x.js'], { sigmaPath });
+  assert.equal(res.status, 'crash');
+  assert.match(res.detail, /stack overflow/);
+});
+
+test('runSigmaBatch reports error, not crash, for exit 3 or for exit 134 that wrote output', async () => {
+  const plain = await runSigmaBatch(['/tmp/x.js'], { sigmaPath: fakeSigma('exit 3') });
+  assert.equal(plain.status, 'error');
+  const wroteOutput = await runSigmaBatch(['/tmp/x.js'], { sigmaPath: fakeSigma('echo "{}" > "$4"; exit 134') });
+  assert.equal(wroteOutput.status, 'error');
+});
+
+test('runSigmaBatch reports timeout, not crash, when killed by its timeout', async () => {
+  const sigmaPath = fakeSigma('sleep 5');
+  const res = await runSigmaBatch(['/tmp/x.js'], { sigmaPath, timeoutMs: 200 });
   assert.equal(res.status, 'timeout');
 });
 

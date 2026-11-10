@@ -17,7 +17,7 @@ export {};
  * @property {string} remediation
  */
 
-/** @typedef {{ status: 'not_found' } | { status: 'timeout' } | { status: 'error', detail?: string }} ScanFailure */
+/** @typedef {{ status: 'not_found' } | { status: 'timeout' } | { status: 'crash', detail?: string } | { status: 'error', detail?: string }} ScanFailure */
 
 /** @typedef {{ status: 'ok', issues: Issue[] } | ScanFailure} ScanResult */
 
