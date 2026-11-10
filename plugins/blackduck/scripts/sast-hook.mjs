@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// @ts-check
 // Black Duck Sigma SAST hook. PostToolUse records what Claude edited; Stop scans those files
 // with the local Sigma CLI and blocks while Claude's own changes still carry findings.
 import { access, readFile } from 'node:fs/promises';
@@ -16,6 +17,8 @@ import {
   recordEdit, recordManifest, removeEdit, saveBashSnapshot, saveTracked, scopeKey, takeBashSnapshot,
 } from './lib/state.mjs';
 
+/** @import { Env, HookDeps, HookInput, HookOutput, Issue, Outcome, ScanFailure, Tracked } from './lib/types.mjs' */
+
 const MAX_STOP_CYCLES = 3;
 const STALE_STATE_MS = 7 * 24 * 3600 * 1000;
 const DEFAULT_MIN_SEVERITY = 'low';
@@ -26,19 +29,29 @@ const CODE_EXTENSIONS = new Set([
   '.cs', '.swift', '.m', '.mm', '.scala', '.rs', '.c', '.cpp', '.cc', '.h', '.hpp', '.dart',
 ]);
 
+/** @param {string} file */
 const isCodeFile = (file) => CODE_EXTENSIONS.has(extname(file).toLowerCase());
-const rank = (severity) => SEVERITY_RANK[severity] ?? SEVERITY_RANK.medium;
+/** @param {string} severity */
+const rank = (severity) => SEVERITY_RANK[/** @type {keyof typeof SEVERITY_RANK} */ (severity)] ?? SEVERITY_RANK.medium;
 
+/** @param {Env} env */
 function minSeverity(env) {
   const wanted = String(env.BLACKDUCK_SAST_MIN_SEVERITY ?? '').toLowerCase();
   return wanted in SEVERITY_RANK ? wanted : DEFAULT_MIN_SEVERITY;
 }
 
 // Opt-in (BLACKDUCK_SAST_SCAN_WHOLE_FILE=1): report findings anywhere in an edited file, not just on changed lines.
+/** @param {Env} env */
 const wholeFile = (env) => ['1', 'true'].includes(String(env.BLACKDUCK_SAST_SCAN_WHOLE_FILE ?? '').toLowerCase());
 
+/**
+ * @param {HookInput} input
+ * @param {HookDeps} ctx
+ * @returns {Promise<HookOutput>}
+ */
 async function onPostToolUse(input, { base, env }) {
   const { tool_name: tool, tool_input: args = {}, cwd } = input;
+  /** @param {string} msg */
   const log = (msg) => debugLog(env, `PostToolUse session=${input.session_id ?? '-'} ${msg}`, base);
   if (tool !== 'Edit' && tool !== 'Write') return log(`skipped: tool ${tool}`).then(() => ({}));
   if (!args.file_path) return log(`skipped: ${tool} without file_path`).then(() => ({}));
@@ -65,16 +78,28 @@ async function onPostToolUse(input, { base, env }) {
 
 // Bash can change any file, so dependency files are compared before and after each command.
 // Code files are not tracked here: a Bash command has no line ranges to report.
+/** @param {HookInput} input */
 const toolUseId = (input) => input.tool_use_id ?? 'none';
 
+/**
+ * @param {HookInput} input
+ * @param {HookDeps} ctx
+ * @returns {Promise<HookOutput>}
+ */
 async function onBashPreToolUse(input, { base, env }) {
   const snapshot = await snapshotManifests(input.cwd);
   await saveBashSnapshot(scopeKey(input.cwd, input.session_id), toolUseId(input), snapshot, base);
   return {};
 }
 
+/**
+ * @param {HookInput} input
+ * @param {HookDeps} ctx
+ * @returns {Promise<HookOutput>}
+ */
 async function onBashPostToolUse(input, { base, env }) {
   const key = scopeKey(input.cwd, input.session_id);
+  /** @param {string} msg */
   const log = (msg) => debugLog(env, `PostToolUse session=${input.session_id ?? '-'} Bash ${msg}`, base);
   const before = await takeBashSnapshot(key, toolUseId(input), base);
   if (!before) return log('skipped: no snapshot taken before this command').then(() => ({}));
@@ -85,6 +110,11 @@ async function onBashPostToolUse(input, { base, env }) {
   return {};
 }
 
+/**
+ * @param {HookInput} input
+ * @param {HookDeps} ctx
+ * @returns {Promise<HookOutput>}
+ */
 async function onSessionStart(input, { base, env }) {
   const cleared = input.source === 'startup' || input.source === 'clear';
   if (cleared) await clearState(scopeKey(input.cwd, input.session_id), base);
@@ -97,6 +127,7 @@ async function onSessionStart(input, { base, env }) {
   return systemOutput(SESSION_BANNER);
 }
 
+/** @param {unknown} text */
 const cell = (text) =>
   String(text ?? '')
     .replace(/\s*\n\s*/g, ' ')
@@ -104,6 +135,12 @@ const cell = (text) =>
     .trim()
     .slice(0, 200);
 
+/**
+ * @param {Array<{ file: string, issue: Issue }>} findings
+ * @param {string} cwd
+ * @param {boolean} all
+ * @returns {string}
+ */
 function buildReason(findings, cwd, all) {
   const rows = findings.map(({ file, issue }) => {
     const cwe = issue.cwe.map((c) => `CWE-${c}`).join(', ');
@@ -124,6 +161,11 @@ function buildReason(findings, cwd, all) {
   ].join('\n');
 }
 
+/**
+ * @param {string} file
+ * @param {ScanFailure} scan
+ * @returns {string}
+ */
 const failureNote = (file, scan) =>
   scan.status === 'not_found'
     ? 'Black Duck Sigma was not found, so edited code was not scanned. Check the Sigma install path.'
@@ -131,6 +173,7 @@ const failureNote = (file, scan) =>
       ? `Black Duck Sigma timed out scanning ${file}; the file was not checked.`
       : `Black Duck Sigma failed scanning ${file}: ${scan.detail ?? 'unknown error'}`;
 
+/** @param {string} file */
 const exists = (file) => access(file).then(() => true, () => false);
 const nowIso = () => new Date().toISOString();
 const SESSION_BANNER = 'Black Duck: this session is protected. Platform security guardrails have been injected, and your changes are scanned for security issues.';
@@ -138,6 +181,11 @@ const CAP_MESSAGE = `Black Duck Sigma: security issues in edited code are still 
 
 const MANIFESTS_SHOWN = 5;
 // Dependency changes are informational only: they are never a reason to block the stop.
+/**
+ * @param {string[]} files
+ * @param {string} cwd
+ * @returns {string | null}
+ */
 function manifestNotice(files, cwd) {
   if (files.length === 0) return null;
   const names = files.slice(0, MANIFESTS_SHOWN).map((f) => relative(cwd, f) || f);
@@ -145,17 +193,28 @@ function manifestNotice(files, cwd) {
   return `Black Duck: dependency files changed (${names.join(', ')}${more}). Third-party components were not analyzed. You can run a SCA scan or review them yourself.`;
 }
 
+/** @param {Array<string | null | undefined>} parts */
 const notes = (...parts) => parts.filter(Boolean).join('\n');
+/** @param {string | null | undefined} message @returns {HookOutput} */
 const systemOutput = (message) => (message ? { systemMessage: message } : {});
 
+/**
+ * @param {HookInput} input
+ * @param {HookDeps} ctx
+ * @returns {Promise<HookOutput>}
+ */
 async function onStop(input, { base, env, runSigma }) {
   const { cwd } = input;
   const key = scopeKey(cwd, input.session_id);
+  /** @param {string} msg */
   const log = (msg) => debugLog(env, `Stop session=${input.session_id ?? '-'} ${msg}`, base);
   // Outcome tracking (BLACKDUCK_AGENTIC_HOOK_LOG) is entirely skipped when logging is off.
   const logging = hookLogPath(env) !== null;
+  /** @type {Tracked} */
   let tracked = logging ? await loadTracked(key, base) : {};
+  /** @type {Outcome[]} */
   const outcomes = [];
+  /** @param {{ tracked: Tracked, outcomes: Outcome[] }} result */
   const settle = (result) => {
     tracked = result.tracked;
     outcomes.push(...result.outcomes);
@@ -247,6 +306,11 @@ async function onStop(input, { base, env, runSigma }) {
   return { decision: 'block', reason: buildReason(findings, cwd, all) };
 }
 
+/**
+ * @param {HookInput} input
+ * @param {Partial<HookDeps>} [deps]
+ * @returns {Promise<HookOutput>}
+ */
 export async function handle(input, deps = {}) {
   const ctx = { base: deps.base, env: deps.env ?? process.env, runSigma: deps.runSigma ?? defaultRunSigma };
   switch (input.hook_event_name) {
@@ -268,10 +332,11 @@ async function main() {
   try {
     let raw = '';
     for await (const chunk of process.stdin) raw += chunk;
+    /** @type {Partial<HookInput>} Unchecked: parsed straight from stdin. */
     const input = raw.trim() ? JSON.parse(raw) : {};
     output = await handle({ cwd: process.cwd(), ...input });
   } catch (err) {
-    process.stderr.write(`[blackduck-sast] ${err.stack ?? err}\n`);
+    process.stderr.write(`[blackduck-sast] ${err instanceof Error ? (err.stack ?? err) : err}\n`);
   }
   process.stdout.write(`${JSON.stringify(output)}\n`);
 }

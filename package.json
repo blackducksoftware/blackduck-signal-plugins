@@ -1,0 +1,14 @@
+{
+  "name": "claude-code-plugin",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "node --test plugins/blackduck/scripts/test/"
+  },
+  "devDependencies": {
+    "@types/node": "^24",
+    "typescript": "~5.9.3"
+  }
+}

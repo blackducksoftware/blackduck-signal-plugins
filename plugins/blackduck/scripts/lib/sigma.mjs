@@ -1,3 +1,4 @@
+// @ts-check
 import { execFile } from 'node:child_process';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -6,6 +7,10 @@ import { join } from 'node:path';
 export const SIGMA_PATH = '/Users/luisp/.blackduck/bridge/tools/sigma/2026.9.1/sigma';
 const DEFAULT_TIMEOUT_MS = 60_000;
 
+/**
+ * @param {any} result Sigma's JSON output; unchecked, so it is validated below.
+ * @returns {import('./types.mjs').Issue[]}
+ */
 export function parseResult(result) {
   const issues = result?.issues?.issues;
   if (!Array.isArray(issues)) {
@@ -25,6 +30,12 @@ export function parseResult(result) {
   }));
 }
 
+/**
+ * @param {string} file
+ * @param {string[]} args
+ * @param {number} timeoutMs
+ * @returns {Promise<{ err: import('node:child_process').ExecFileException | null, stderr: string }>}
+ */
 function exec(file, args, timeoutMs) {
   return new Promise((resolve) => {
     execFile(file, args, { timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 }, (err, _stdout, stderr) =>
@@ -34,6 +45,11 @@ function exec(file, args, timeoutMs) {
 }
 
 // Scans one file. Always resolves: { status: 'ok', issues } | 'not_found' | 'timeout' | 'error' + detail.
+/**
+ * @param {string} filePath
+ * @param {{ sigmaPath?: string, timeoutMs?: number }} [options]
+ * @returns {Promise<import('./types.mjs').ScanResult>}
+ */
 export async function runSigma(filePath, { sigmaPath = SIGMA_PATH, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
   const outDir = await mkdtemp(join(tmpdir(), 'bd-sigma-'));
   const outFile = join(outDir, 'result.json');
@@ -56,7 +72,7 @@ export async function runSigma(filePath, { sigmaPath = SIGMA_PATH, timeoutMs = D
     try {
       return { status: 'ok', issues: parseResult(JSON.parse(raw)) };
     } catch (e) {
-      return { status: 'error', detail: e.message };
+      return { status: 'error', detail: e instanceof Error ? e.message : String(e) };
     }
   } finally {
     await rm(outDir, { recursive: true, force: true });
