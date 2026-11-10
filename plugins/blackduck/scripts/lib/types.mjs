@@ -72,3 +72,7 @@ export {};
  * @property {Env} env
  * @property {(file: string) => Promise<ScanResult>} runSigma
  */
+
+/** @typedef {'missing' | 'unreadable' | 'empty' | 'vendored' | 'too large' | 'test file'} NotScannableReason */
+
+/** @typedef {{ scannable: true, realPath: string } | { scannable: false, reason: NotScannableReason }} Scannability */
