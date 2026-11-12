@@ -39,5 +39,5 @@ test('debugLog never throws when the log cannot be written', async () => {
 });
 
 test('the log file name does not look like a state folder', () => {
-  assert.equal(logPath('/t').split('/').pop().startsWith('blackduck-sigma-'), false);
+  assert.equal(logPath('/t').split('/').pop()!.startsWith('blackduck-sigma-'), false);
 });

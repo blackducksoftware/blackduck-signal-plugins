@@ -9,7 +9,9 @@ import { fileURLToPath } from 'node:url';
 const pluginRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 test('the hook starts through the hooks.json command with no stderr', () => {
-  const { hooks } = JSON.parse(readFileSync(join(pluginRoot, 'hooks', 'hooks.json'), 'utf8'));
+  const { hooks }: { hooks: Record<string, Array<{ hooks: Array<{ command: string }> }>> } = JSON.parse(
+    readFileSync(join(pluginRoot, 'hooks', 'hooks.json'), 'utf8'),
+  );
   const commands = Object.values(hooks)
     .flat()
     .flatMap((entry) => entry.hooks.map((h) => h.command));

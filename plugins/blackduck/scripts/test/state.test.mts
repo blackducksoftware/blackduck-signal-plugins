@@ -159,18 +159,21 @@ test('loadTracked is empty before anything is saved', async () => {
 test('saveTracked then loadTracked round-trips', async () => {
   const b = base();
   const tracked = { fp1: { file: '/w/x.js', tries: 1, pending: true } };
+  // @ts-expect-error a partial record: the round trip does not depend on the full shape
   await saveTracked('/work/a', tracked, b);
   assert.deepEqual(await loadTracked('/work/a', b), tracked);
 });
 
 test('tracked issues are isolated per scope key', async () => {
   const b = base();
+  // @ts-expect-error a partial record: only the scope key matters here
   await saveTracked(scopeKey('/work/a', 's1'), { fp1: { tries: 1 } }, b);
   assert.deepEqual(await loadTracked(scopeKey('/work/a', 's2'), b), {});
 });
 
 test('clearState also removes tracked issues', async () => {
   const b = base();
+  // @ts-expect-error a partial record: only removal by clearState matters here
   await saveTracked('/work/a', { fp1: { tries: 1 } }, b);
   await clearState('/work/a', b);
   assert.deepEqual(await loadTracked('/work/a', b), {});

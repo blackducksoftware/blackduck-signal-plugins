@@ -4,10 +4,11 @@ import { mkdtempSync, readFileSync, existsSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { hookLogPath, writeOutcomes } from '../lib/hook-log.mts';
+import type { Outcome } from '../lib/types.mts';
 
 const dir = () => mkdtempSync(join(tmpdir(), 'bd-hooklog-test-'));
 
-const outcome = (over = {}) => ({
+const outcome = (over: Partial<Outcome> & Record<string, unknown> = {}): Outcome => ({
   fingerprint: 'fp1',
   outcome: 'fixed',
   tries: 2,

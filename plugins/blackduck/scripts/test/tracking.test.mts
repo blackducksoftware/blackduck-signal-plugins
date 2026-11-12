@@ -1,22 +1,27 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { flush, markShown, reconcileFile } from '../lib/tracking.mts';
+import type { Issue, Tracked } from '../lib/types.mts';
 
 const T0 = '2026-10-20T22:00:00.000Z';
 const T1 = '2026-10-20T22:05:00.000Z';
 const F = '/work/app/a.js';
 
-const issue = (over = {}) => ({
+const issue = (over: Partial<Issue> = {}): Issue => ({
   id: 'os_cmd_injection_core_javascript',
   fingerprint: 'fp1',
+  title: 'OS Command Injection',
   severity: 'critical',
   cwe: ['78'],
+  file: F,
   startLine: 38,
   endLine: 43,
+  message: 'message',
+  remediation: 'remediation',
   ...over,
 });
 
-const shown = (over = {}, file = F) => markShown({}, [{ file, issue: issue(over) }], T0);
+const shown = (over: Partial<Issue> = {}, file = F): Tracked => markShown({}, [{ file, issue: issue(over) }], T0);
 
 test('markShown starts tracking an issue as a pending attempt with zero tries', () => {
   const tracked = shown();

@@ -41,6 +41,7 @@ typecheck:
   script:
     - npm ci
     - npm run typecheck
+    - npm test
   rules:
     - if: $CI_MERGE_REQUEST_IID
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH

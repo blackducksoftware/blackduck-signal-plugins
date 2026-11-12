@@ -10,5 +10,9 @@
     "erasableSyntaxOnly": true,
     "verbatimModuleSyntax": true
   },
-  "include": ["plugins/blackduck/scripts/*.mts", "plugins/blackduck/scripts/lib/*.mts"]
+  "include": [
+    "plugins/blackduck/scripts/*.mts",
+    "plugins/blackduck/scripts/lib/*.mts",
+    "plugins/blackduck/scripts/test/*.mts"
+  ]
 }
