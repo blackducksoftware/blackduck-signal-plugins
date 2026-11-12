@@ -87,7 +87,7 @@ export type HookDeps = {
   now: () => number;
 };
 
-export type NotScannableReason = 'missing' | 'unreadable' | 'empty' | 'vendored' | 'too large' | 'test file';
+export type NotScannableReason = 'missing' | 'unreadable' | 'empty';
 
 export type Scannability = { scannable: true; realPath: string } | { scannable: false; reason: NotScannableReason };
 
