@@ -206,12 +206,6 @@ function reasonLabel({ reason, detail }) {
     case 'unreadable':
     case 'empty':
       return reason;
-    case 'vendored':
-      return 'under vendor/ or node_modules/, excluded by Sigma';
-    case 'too large':
-      return '2 MiB or larger, skipped by Sigma';
-    case 'test file':
-      return 'test file, skipped by Sigma';
     case 'crash':
       return 'Sigma crashed';
     case 'timeout':

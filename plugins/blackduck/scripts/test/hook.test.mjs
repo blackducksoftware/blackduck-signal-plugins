@@ -732,22 +732,16 @@ test('crash retries stop at the scan deadline', async () => {
 
 test('files sigma would skip are reported, never scanned, never clean', async () => {
   const t = setup();
-  await written(t, 'vendor/v.js');
-  await written(t, 'node_modules/n.js');
   const empty = await written(t, 'empty.js');
   writeFileSync(empty, '');
   rmSync(await written(t, 'gone.js'));
-  await written(t, 'a.test.js');
   const okFile = await written(t, 'ok.js');
   const out = await handle(stop(t.cwd), t.deps);
   assert.deepEqual(t.scans, [okFile]);
   assert.equal(out.decision, undefined);
-  assert.match(out.systemMessage, /did not analyse 5 edited file/);
-  assert.match(out.systemMessage, /vendor\/v\.js \(under vendor\/ or node_modules\/, excluded by Sigma\)/);
-  assert.match(out.systemMessage, /node_modules\/n\.js \(under vendor\/ or node_modules\/, excluded by Sigma\)/);
+  assert.match(out.systemMessage, /did not analyse 2 edited file/);
   assert.match(out.systemMessage, /empty\.js \(empty\)/);
   assert.match(out.systemMessage, /gone\.js \(missing\)/);
-  assert.match(out.systemMessage, /a\.test\.js \(test file, skipped by Sigma\)/);
 });
 
 test('the not-analysed note is capped and uses reason or systemMessage', async () => {

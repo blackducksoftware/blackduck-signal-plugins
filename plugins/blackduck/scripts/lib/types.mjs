@@ -79,7 +79,7 @@ export {};
  * @property {() => number} now Clock in milliseconds, for the scan deadline.
  */
 
-/** @typedef {'missing' | 'unreadable' | 'empty' | 'vendored' | 'too large' | 'test file'} NotScannableReason */
+/** @typedef {'missing' | 'unreadable' | 'empty'} NotScannableReason */
 
 /** @typedef {{ scannable: true, realPath: string } | { scannable: false, reason: NotScannableReason }} Scannability */
 

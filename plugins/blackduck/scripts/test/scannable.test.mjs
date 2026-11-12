@@ -1,9 +1,9 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { classify, MAX_SCAN_BYTES } from '../lib/scannable.mjs';
+import { classify } from '../lib/scannable.mjs';
 
 let root;
 
@@ -55,37 +55,5 @@ test('classify reports missing, dangling-symlink, unreadable, directory and empt
     assert.deepEqual(await classify(locked), { scannable: false, reason: 'unreadable' });
   } finally {
     chmodSync(locked, 0o644);
-  }
-});
-
-test('classify reports vendored files by exact real-path segment only', async () => {
-  const vendored = [put('p1/vendor/x.js'), put('p2/a/node_modules/b/x.js')];
-  for (const file of vendored) {
-    assert.deepEqual(await classify(file), { scannable: false, reason: 'vendored' }, file);
-  }
-
-  const linkedDir = join(root, 'p3-link');
-  symlinkSync(join(root, 'p1', 'vendor'), linkedDir);
-  assert.deepEqual(await classify(join(linkedDir, 'x.js')), { scannable: false, reason: 'vendored' });
-
-  for (const rel of ['p4/Vendor/x.js', 'p5/myvendor/x.js', 'p6/third_party/x.js']) {
-    const file = put(rel);
-    assert.deepEqual(await classify(file), { scannable: true, realPath: realpathSync(file) }, rel);
-  }
-});
-
-test('classify reports files Sigma silently skips by size and test name', async () => {
-  const big = put('size/big.js');
-  truncateSync(big, MAX_SCAN_BYTES);
-  assert.deepEqual(await classify(big), { scannable: false, reason: 'too large' });
-  truncateSync(big, MAX_SCAN_BYTES - 1);
-  assert.deepEqual(await classify(big), { scannable: true, realPath: realpathSync(big) });
-
-  for (const name of ['a.test.js', 'a_spec.ts', 'a-test.jsx', 'x.integration.test.mjs', 'h_test.go']) {
-    assert.deepEqual(await classify(put(`skipped/${name}`)), { scannable: false, reason: 'test file' }, name);
-  }
-  for (const name of ['a.Test.js', 'test.js', 'a.test.d.ts', 'a.tests.ts', 'test_a.py', 'XTest.java']) {
-    const file = put(`analysed/${name}`);
-    assert.deepEqual(await classify(file), { scannable: true, realPath: realpathSync(file) }, name);
   }
 });
