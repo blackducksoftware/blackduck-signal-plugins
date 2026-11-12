@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { classify, MAX_SCAN_BYTES } from '../lib/scannable.mjs';
+import { classify, MAX_SCAN_BYTES } from '../lib/scannable.mts';
 
 let root;
 

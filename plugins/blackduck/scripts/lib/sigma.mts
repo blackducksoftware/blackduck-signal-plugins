@@ -1,17 +1,14 @@
-// @ts-check
-import { execFile } from 'node:child_process';
+import { execFile, type ExecFileException } from 'node:child_process';
 import { access, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { Issue, ScanResult } from './types.mts';
 
 export const SIGMA_PATH = '/Users/luisp/.blackduck/bridge/tools/sigma/2026.9.1/sigma';
 const DEFAULT_TIMEOUT_MS = 60_000;
 
-/**
- * @param {any} result Sigma's JSON output; unchecked, so it is validated below.
- * @returns {import('./types.mjs').Issue[]}
- */
-export function parseResult(result) {
+// `result` is Sigma's JSON output; unchecked, so it is validated below.
+export function parseResult(result: any): Issue[] {
   const issues = result?.issues?.issues;
   if (!Array.isArray(issues)) {
     throw new Error('Unexpected sigma output: missing issues.issues');
@@ -30,13 +27,11 @@ export function parseResult(result) {
   }));
 }
 
-/**
- * @param {string} file
- * @param {string[]} args
- * @param {number} timeoutMs
- * @returns {Promise<{ err: import('node:child_process').ExecFileException | null, stderr: string }>}
- */
-function exec(file, args, timeoutMs) {
+function exec(
+  file: string,
+  args: string[],
+  timeoutMs: number,
+): Promise<{ err: ExecFileException | null; stderr: string }> {
   return new Promise((resolve) => {
     execFile(file, args, { timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 }, (err, _stdout, stderr) =>
       resolve({ err, stderr: String(stderr ?? '') }),
@@ -44,11 +39,7 @@ function exec(file, args, timeoutMs) {
   });
 }
 
-/**
- * @param {string} path
- * @returns {Promise<boolean>}
- */
-const exists = (path) =>
+const exists = (path: string): Promise<boolean> =>
   access(path).then(
     () => true,
     () => false,
@@ -56,12 +47,10 @@ const exists = (path) =>
 
 // Scans many files in one call. Always resolves: { status: 'ok', issues } | 'crash' + detail |
 // 'not_found' | 'timeout' | 'error' + detail. Issue paths are Sigma's absolute real paths.
-/**
- * @param {string[]} paths
- * @param {{ sigmaPath?: string, timeoutMs?: number }} [options]
- * @returns {Promise<import('./types.mjs').ScanResult>}
- */
-export async function runSigmaBatch(paths, { sigmaPath = SIGMA_PATH, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
+export async function runSigmaBatch(
+  paths: string[],
+  { sigmaPath = SIGMA_PATH, timeoutMs = DEFAULT_TIMEOUT_MS }: { sigmaPath?: string; timeoutMs?: number } = {},
+): Promise<ScanResult> {
   const outDir = await mkdtemp(join(tmpdir(), 'bd-sigma-'));
   const outFile = join(outDir, 'result.json');
   try {
@@ -96,9 +85,5 @@ export async function runSigmaBatch(paths, { sigmaPath = SIGMA_PATH, timeoutMs =
   }
 }
 
-/**
- * @param {string} filePath
- * @param {{ sigmaPath?: string, timeoutMs?: number }} [options]
- * @returns {Promise<import('./types.mjs').ScanResult>}
- */
-export const runSigma = (filePath, options) => runSigmaBatch([filePath], options);
+export const runSigma = (filePath: string, options?: { sigmaPath?: string; timeoutMs?: number }) =>
+  runSigmaBatch([filePath], options);

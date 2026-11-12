@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, realpathSync, symlinkSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { handle } from '../sast-hook.mjs';
-import { listEdits, getStopCycles, scopeKey } from '../lib/state.mjs';
+import { handle } from '../sast-hook.mts';
+import { listEdits, getStopCycles, scopeKey } from '../lib/state.mts';
 
 const issue = (over = {}) => ({
   id: 'os_cmd_injection_core_javascript',
@@ -312,7 +312,7 @@ test('SessionStart startup clears only its own session and prunes stale folders'
 
 // ---- debug logging ----
 import { readFileSync as readLog, existsSync as logExists } from 'node:fs';
-import { logPath } from '../lib/debug-log.mjs';
+import { logPath } from '../lib/debug-log.mts';
 
 const logged = (t) => (logExists(logPath(t.base)) ? readLog(logPath(t.base), 'utf8') : '');
 const debugDeps = (t) => ({ ...t.deps, env: { BLACKDUCK_SAST_DEBUG: '1' } });

@@ -34,10 +34,10 @@ validate_plugin:
     - if: $CI_COMMIT_BRANCH =~ /^release\//
     - if: $CI_COMMIT_TAG
 
-# Type-check the hook's JSDoc types
+# Type-check the hook's TypeScript source
 typecheck:
   stage: validate
-  image: node:22
+  image: node:24.0.0
   script:
     - npm ci
     - npm run typecheck

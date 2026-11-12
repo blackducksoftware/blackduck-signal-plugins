@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, existsSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { hookLogPath, writeOutcomes } from '../lib/hook-log.mjs';
+import { hookLogPath, writeOutcomes } from '../lib/hook-log.mts';
 
 const dir = () => mkdtempSync(join(tmpdir(), 'bd-hooklog-test-'));
 

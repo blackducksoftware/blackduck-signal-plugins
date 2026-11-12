@@ -1,9 +1,7 @@
-// @ts-check
 import { access, realpath, stat } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { basename, sep } from 'node:path';
-
-/** @typedef {import('./types.mjs').Scannability} Scannability */
+import type { Scannability } from './types.mts';
 
 // Sigma 2026.9.1 skips files of this size or more, and prints nothing when it does.
 export const MAX_SCAN_BYTES = 2 * 1024 * 1024;
@@ -15,10 +13,8 @@ const TEST_NAME = [/[._-](test|spec)\.(js|jsx|mjs|cjs|ts|tsx)$/, /_test\.go$/];
  * Decides whether Sigma will really analyse a file. Sigma returns "Found 0 defects" for a file
  * it skips, so a skipped file must never be counted clean. Reports the real path because Sigma
  * does not follow a file symlink and names every issue by its real path.
- * @param {string} file
- * @returns {Promise<Scannability>}
  */
-export async function classify(file) {
+export async function classify(file: string): Promise<Scannability> {
   let realPath;
   try {
     realPath = await realpath(file);

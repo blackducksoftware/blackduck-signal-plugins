@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mergeRanges, overlaps, rangesForEdit, rangesForWrite } from '../lib/ranges.mjs';
+import { mergeRanges, overlaps, rangesForEdit, rangesForWrite } from '../lib/ranges.mts';
 
 test('rangesForWrite marks every line of the file', () => {
   assert.deepEqual(rangesForWrite('a\nb\nc\n'), [{ start: 1, end: 3 }]);

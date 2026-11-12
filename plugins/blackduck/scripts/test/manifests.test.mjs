@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { handle } from '../sast-hook.mjs';
-import { isManifestFile } from '../lib/manifests.mjs';
-import { listManifests } from '../lib/state.mjs';
+import { handle } from '../sast-hook.mts';
+import { isManifestFile } from '../lib/manifests.mts';
+import { listManifests } from '../lib/state.mts';
 
 const issue = (over = {}) => ({
   id: 'os_cmd_injection_core_javascript',
@@ -173,7 +173,7 @@ test('the snapshot is consumed, so a second PostToolUse does not record again', 
 });
 
 test('changedManifests reports changed, created, and deleted paths only', async () => {
-  const { changedManifests } = await import('../lib/manifest-snapshot.mjs');
+  const { changedManifests } = await import('../lib/manifest-snapshot.mts');
   assert.deepEqual(
     changedManifests({ a: 'h1', b: 'h2', c: 'h3' }, { a: 'h1', b: 'h9', d: 'h4' }),
     ['b', 'c', 'd'],

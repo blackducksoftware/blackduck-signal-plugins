@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { flush, markShown, reconcileFile } from '../lib/tracking.mjs';
+import { flush, markShown, reconcileFile } from '../lib/tracking.mts';
 
 const T0 = '2026-10-20T22:00:00.000Z';
 const T1 = '2026-10-20T22:05:00.000Z';

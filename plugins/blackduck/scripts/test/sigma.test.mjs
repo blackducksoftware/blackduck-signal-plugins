@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { parseResult } from '../lib/sigma.mjs';
+import { parseResult } from '../lib/sigma.mts';
 
 const fixture = (name) =>
   JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'fixtures', name), 'utf8'));
@@ -60,7 +60,7 @@ test('parseResult throws a clear error when the result has no issues list', () =
 });
 
 // ---- runSigma ----
-import { runSigma, runSigmaBatch, SIGMA_PATH } from '../lib/sigma.mjs';
+import { runSigma, runSigmaBatch, SIGMA_PATH } from '../lib/sigma.mts';
 import { mkdtempSync, writeFileSync, chmodSync, existsSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 

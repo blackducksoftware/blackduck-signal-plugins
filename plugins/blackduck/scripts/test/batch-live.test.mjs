@@ -5,8 +5,8 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { handle } from '../sast-hook.mjs';
-import { runSigmaBatch, SIGMA_PATH } from '../lib/sigma.mjs';
+import { handle } from '../sast-hook.mts';
+import { runSigmaBatch, SIGMA_PATH } from '../lib/sigma.mts';
 
 const sigmaPath = process.env.BLACKDUCK_SIGMA_TEST_PATH ?? SIGMA_PATH;
 const skip = !existsSync(sigmaPath);

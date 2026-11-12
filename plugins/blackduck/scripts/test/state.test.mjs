@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { stateDir, recordEdit, listEdits, clearState, bumpStopCycles, getStopCycles } from '../lib/state.mjs';
+import { stateDir, recordEdit, listEdits, clearState, bumpStopCycles, getStopCycles } from '../lib/state.mts';
 
 const base = () => mkdtempSync(join(tmpdir(), 'bd-state-test-'));
 
@@ -85,7 +85,7 @@ test('listEdits skips a corrupt state file instead of throwing', async () => {
   assert.deepEqual((await listEdits('/work/a', b)).map((e) => e.file), ['/work/a/ok.js']);
 });
 
-import { removeEdit } from '../lib/state.mjs';
+import { removeEdit } from '../lib/state.mts';
 
 test('removeEdit drops one file and keeps the others', async () => {
   const b = base();
@@ -99,7 +99,7 @@ test('removeEdit on an unknown file does not throw', async () => {
   await removeEdit('/work/a', '/work/a/never.js', base());
 });
 
-import { scopeKey, pruneStale } from '../lib/state.mjs';
+import { scopeKey, pruneStale } from '../lib/state.mts';
 import { utimesSync } from 'node:fs';
 
 test('scopeKey differs per session in the same workspace', () => {
@@ -150,7 +150,7 @@ test('pruneStale ignores unrelated folders in the base directory', async () => {
   assert.equal(existsSync(join(b, 'something-else')), true);
 });
 
-import { loadTracked, saveTracked } from '../lib/state.mjs';
+import { loadTracked, saveTracked } from '../lib/state.mts';
 
 test('loadTracked is empty before anything is saved', async () => {
   assert.deepEqual(await loadTracked('/work/a', base()), {});
@@ -185,7 +185,7 @@ test('loadTracked returns empty for a corrupt file instead of throwing', async (
 });
 
 test('markWarned marks an edit and a new recordEdit clears it', async () => {
-  const { markWarned } = await import('../lib/state.mjs');
+  const { markWarned } = await import('../lib/state.mts');
   const b = base();
   await recordEdit('/work/a', '/work/a/x.js', [{ start: 1, end: 2 }], b);
   await markWarned('/work/a', '/work/a/x.js', 'empty', b);
