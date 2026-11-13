@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Black Duck Sigma SAST hook. PostToolUse records what Claude edited; Stop scans those files
 // with the local Sigma CLI and blocks while Claude's own changes still carry findings.
+import { realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { isAbsolute, extname, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -389,4 +390,4 @@ async function main() {
   process.stdout.write(`${JSON.stringify(output)}\n`);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main();
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) await main();
