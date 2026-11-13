@@ -1,4 +1,3 @@
-// @ts-check
 import { basename, extname } from 'node:path';
 
 // Dependency manifests and lockfiles. Edits to these are reported to the user but never sent to Sigma.
@@ -14,6 +13,5 @@ export const MANIFEST_FILES = new Set([
 // Matched on the file extension, so `.lock` covers any lockfile that ends in it.
 export const MANIFEST_EXTENSIONS = new Set(['.csproj', '.lock', '.fsproj', '.vbproj']);
 
-/** @param {string} file */
-export const isManifestFile = (file) =>
+export const isManifestFile = (file: string) =>
   MANIFEST_FILES.has(basename(file)) || MANIFEST_EXTENSIONS.has(extname(file).toLowerCase());

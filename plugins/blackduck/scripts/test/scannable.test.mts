@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { classify } from '../lib/scannable.mjs';
+import { classify } from '../lib/scannable.mts';
 
-let root;
+let root: string;
 
 before(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), 'scannable-')));
@@ -16,7 +16,7 @@ after(() => {
 });
 
 /** Writes a small code file under `root`, creating parent directories. */
-function put(relPath, content = 'x = 1;\n') {
+function put(relPath: string, content = 'x = 1;\n') {
   const full = join(root, relPath);
   mkdirSync(join(full, '..'), { recursive: true });
   writeFileSync(full, content);

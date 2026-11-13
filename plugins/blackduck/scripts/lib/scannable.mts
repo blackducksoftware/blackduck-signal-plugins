@@ -1,17 +1,13 @@
-// @ts-check
 import { access, realpath, stat } from 'node:fs/promises';
 import { constants } from 'node:fs';
-
-/** @typedef {import('./types.mjs').Scannability} Scannability */
+import type { Scannability } from './types.mts';
 
 /**
  * Rejects a file Sigma cannot be given: missing, unreadable or empty. Sigma's own skip rules
  * are left to Sigma. Reports the real path because Sigma does not follow a file symlink and
  * names every issue by its real path.
- * @param {string} file
- * @returns {Promise<Scannability>}
  */
-export async function classify(file) {
+export async function classify(file: string): Promise<Scannability> {
   let realPath;
   try {
     realPath = await realpath(file);

@@ -1,0 +1,45 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, realpathSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const pluginRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+
+test('the hook starts through the hooks.json command with no stderr', () => {
+  const { hooks }: { hooks: Record<string, Array<{ hooks: Array<{ command: string }> }>> } = JSON.parse(
+    readFileSync(join(pluginRoot, 'hooks', 'hooks.json'), 'utf8'),
+  );
+  const commands = Object.values(hooks)
+    .flat()
+    .flatMap((entry) => entry.hooks.map((h) => h.command));
+  assert.equal(commands.length, 4);
+  assert.equal(new Set(commands).size, 1, 'all four hook events use the same command');
+
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'bd-launch-cwd-')));
+  const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'bd-launch-tmp-')));
+  const input = { hook_event_name: 'SessionStart', source: 'startup', session_id: 'launch-test', cwd };
+
+  const launch = (root: string) => {
+    const command = commands[0].replaceAll('${CLAUDE_PLUGIN_ROOT}', root);
+    const run = spawnSync('/bin/sh', ['-c', command], {
+      cwd,
+      input: JSON.stringify(input),
+      encoding: 'utf8',
+      env: { ...process.env, TMPDIR: tmp, PATH: `${dirname(process.execPath)}:${process.env.PATH}` },
+    });
+    assert.equal(run.status, 0);
+    assert.equal(run.stderr, '');
+    assert.equal(typeof JSON.parse(run.stdout).systemMessage, 'string');
+  };
+
+  launch(pluginRoot);
+
+  // The link directory is not resolved, so the symlink stays in the path the hook is launched through.
+  const linkDir = mkdtempSync(join(tmpdir(), 'bd-launch-link-'));
+  const linkedRoot = join(linkDir, 'blackduck');
+  symlinkSync(pluginRoot, linkedRoot);
+  launch(linkedRoot);
+});

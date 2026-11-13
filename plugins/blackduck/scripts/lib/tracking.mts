@@ -1,20 +1,15 @@
-// @ts-check
 // Pure bookkeeping for issues shown to Claude. `tracked` maps fingerprint -> record and is never mutated.
 //   pending: Claude was just asked to fix it and the attempt has not been checked by a scan yet.
 //   tries:   fix attempts that a scan has checked.
+import type { Issue, Outcome, Tracked, TrackedRecord } from './types.mts';
 
-/** @typedef {import('./types.mjs').Tracked} Tracked */
-/** @typedef {import('./types.mjs').Outcome} Outcome */
-
-/**
- * @param {string} fingerprint
- * @param {import('./types.mjs').TrackedRecord} record
- * @param {Outcome['outcome']} kind
- * @param {number} tries
- * @param {string} at
- * @returns {Outcome}
- */
-const outcome = (fingerprint, record, kind, tries, at) => ({
+const outcome = (
+  fingerprint: string,
+  record: TrackedRecord,
+  kind: Outcome['outcome'],
+  tries: number,
+  at: string,
+): Outcome => ({
   fingerprint,
   outcome: kind,
   tries,
@@ -28,13 +23,7 @@ const outcome = (fingerprint, record, kind, tries, at) => ({
 });
 
 // An issue was just shown to Claude (a blocking Stop): start or re-arm an attempt.
-/**
- * @param {Tracked} tracked
- * @param {Array<{ file: string, issue: import('./types.mjs').Issue }>} shown
- * @param {string} now
- * @returns {Tracked}
- */
-export function markShown(tracked, shown, now) {
+export function markShown(tracked: Tracked, shown: Array<{ file: string; issue: Issue }>, now: string): Tracked {
   const next = { ...tracked };
   for (const { file, issue } of shown) {
     const prev = next[issue.fingerprint];
@@ -53,19 +42,15 @@ export function markShown(tracked, shown, now) {
 }
 
 // A scan of `file` returned `scanIssues` (every issue Sigma found, unfiltered). "Fixed" means absent.
-/**
- * @param {Tracked} tracked
- * @param {string} file
- * @param {import('./types.mjs').Issue[]} scanIssues
- * @param {string} now
- * @returns {{ tracked: Tracked, outcomes: Outcome[] }}
- */
-export function reconcileFile(tracked, file, scanIssues, now) {
+export function reconcileFile(
+  tracked: Tracked,
+  file: string,
+  scanIssues: Issue[],
+  now: string,
+): { tracked: Tracked; outcomes: Outcome[] } {
   const present = new Map(scanIssues.map((i) => [i.fingerprint, i]));
-  /** @type {Tracked} */
-  const next = {};
-  /** @type {Outcome[]} */
-  const outcomes = [];
+  const next: Tracked = {};
+  const outcomes: Outcome[] = [];
   for (const [fingerprint, record] of Object.entries(tracked)) {
     if (record.file !== file) {
       next[fingerprint] = record;
@@ -83,17 +68,13 @@ export function reconcileFile(tracked, file, scanIssues, now) {
 }
 
 // Tracking ends. With `failed`, a pending attempt was never checked, so it is unverified and not counted.
-/**
- * @param {Tracked} tracked
- * @param {string} now
- * @param {{ file?: string, failed?: boolean }} [options]
- * @returns {{ tracked: Tracked, outcomes: Outcome[] }}
- */
-export function flush(tracked, now, { file, failed = false } = {}) {
-  /** @type {Tracked} */
-  const next = {};
-  /** @type {Outcome[]} */
-  const outcomes = [];
+export function flush(
+  tracked: Tracked,
+  now: string,
+  { file, failed = false }: { file?: string; failed?: boolean } = {},
+): { tracked: Tracked; outcomes: Outcome[] } {
+  const next: Tracked = {};
+  const outcomes: Outcome[] = [];
   for (const [fingerprint, record] of Object.entries(tracked)) {
     if (file && record.file !== file) {
       next[fingerprint] = record;

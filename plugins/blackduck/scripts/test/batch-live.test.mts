@@ -5,12 +5,13 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { handle } from '../sast-hook.mjs';
-import { runSigmaBatch, SIGMA_PATH } from '../lib/sigma.mjs';
+import { handle } from '../sast-hook.mts';
+import { runSigmaBatch, SIGMA_PATH } from '../lib/sigma.mts';
+import type { HookDeps } from '../lib/types.mts';
 
 const sigmaPath = process.env.BLACKDUCK_SIGMA_TEST_PATH ?? SIGMA_PATH;
 const skip = !existsSync(sigmaPath);
-const live = (paths, opts) => runSigmaBatch(paths, { ...opts, sigmaPath });
+const live: HookDeps['runSigmaBatch'] = (paths, opts) => runSigmaBatch(paths, { ...opts, sigmaPath });
 
 const VULN_JS =
   'const { exec } = require("child_process");\nconst express = require("express");\nconst app = express();\n' +
@@ -46,21 +47,21 @@ public class Store {
 }
 `;
 
-function workspace() {
+function workspace(): { cwd: string; deps: Partial<HookDeps> } {
   const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'bd-live-ws-')));
   const base = mkdtempSync(join(tmpdir(), 'bd-live-state-'));
   return { cwd, deps: { base, env: {}, runSigmaBatch: live } };
 }
 
 // Writes the file and records it as Claude's Write, so every line counts as changed.
-async function write(ws, name, content) {
+async function write(ws: ReturnType<typeof workspace>, name: string, content: string) {
   const file = join(ws.cwd, name);
   writeFileSync(file, content);
   await handle({ hook_event_name: 'PostToolUse', cwd: ws.cwd, tool_name: 'Write', tool_input: { file_path: file, content } }, ws.deps);
   return file;
 }
 
-const stop = (ws) => handle({ hook_event_name: 'Stop', cwd: ws.cwd }, ws.deps);
+const stop = (ws: ReturnType<typeof workspace>) => handle({ hook_event_name: 'Stop', cwd: ws.cwd }, ws.deps);
 
 test('live: a vulnerable file inside a 121-file batch is reported', { skip }, async () => {
   const ws = workspace();
@@ -75,8 +76,8 @@ test('live: a vulnerable file inside a 121-file batch is reported', { skip }, as
   const out = await stop(ws);
   assert.equal(calls, 1);
   assert.equal(out.decision, 'block');
-  assert.match(out.reason, /os_cmd_injection_core_javascript/);
-  assert.match(out.reason, /vuln\.js:6/);
+  assert.match(out.reason!, /os_cmd_injection_core_javascript/);
+  assert.match(out.reason!, /vuln\.js:6/);
 });
 
 test('live: a data flow across two files edited in one turn is found', { skip }, async () => {
@@ -90,8 +91,8 @@ test('live: a data flow across two files edited in one turn is found', { skip },
   }
   const out = await stop(ws);
   assert.equal(out.decision, 'block');
-  assert.match(out.reason, /path_manipulation_core_java/);
-  assert.match(out.reason, /Store\.java:10/);
+  assert.match(out.reason!, /path_manipulation_core_java/);
+  assert.match(out.reason!, /Store\.java:10/);
 });
 
 test('live: a file that crashes sigma does not hide another file\'s finding', { skip }, async () => {
@@ -100,6 +101,6 @@ test('live: a file that crashes sigma does not hide another file\'s finding', { 
   await write(ws, 'vuln.js', VULN_JS);
   const out = await stop(ws);
   assert.equal(out.decision, 'block');
-  assert.match(out.reason, /os_cmd_injection_core_javascript/);
-  assert.match(out.reason, /crash\.py \(Sigma crashed\)/);
+  assert.match(out.reason!, /os_cmd_injection_core_javascript/);
+  assert.match(out.reason!, /crash\.py \(Sigma crashed\)/);
 });

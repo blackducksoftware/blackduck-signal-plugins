@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, existsSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { debugLog, logPath } from '../lib/debug-log.mjs';
+import { debugLog, logPath } from '../lib/debug-log.mts';
 
 const base = () => mkdtempSync(join(tmpdir(), 'bd-log-test-'));
 
@@ -39,5 +39,5 @@ test('debugLog never throws when the log cannot be written', async () => {
 });
 
 test('the log file name does not look like a state folder', () => {
-  assert.equal(logPath('/t').split('/').pop().startsWith('blackduck-sigma-'), false);
+  assert.equal(logPath('/t').split('/').pop()!.startsWith('blackduck-sigma-'), false);
 });

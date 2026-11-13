@@ -2,10 +2,10 @@
   "name": "claude-code-plugin",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=18" },
+  "engines": { "node": ">=24.0.0" },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
-    "test": "node --test plugins/blackduck/scripts/test/*.test.mjs"
+    "test": "node --disable-warning=ExperimentalWarning --test --test-timeout=60000 --test-reporter=spec plugins/blackduck/scripts/test/*.test.mts"
   },
   "devDependencies": {
     "@types/node": "^24",

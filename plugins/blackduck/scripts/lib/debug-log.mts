@@ -1,19 +1,12 @@
-// @ts-check
 import { appendFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { Env } from './types.mts';
 
-/** @param {string} [base] */
-export const logPath = (base = tmpdir()) => join(base, 'blackduck-sigma.log');
+export const logPath = (base: string = tmpdir()) => join(base, 'blackduck-sigma.log');
 
 // Opt-in (BLACKDUCK_SAST_DEBUG=1). One line per entry; a logging failure must never break the hook.
-/**
- * @param {import('./types.mjs').Env | undefined} env
- * @param {unknown} message
- * @param {string} [base]
- * @returns {Promise<void>}
- */
-export async function debugLog(env, message, base = tmpdir()) {
+export async function debugLog(env: Env | undefined, message: unknown, base: string = tmpdir()): Promise<void> {
   const flag = env?.BLACKDUCK_SAST_DEBUG;
   if (!flag || flag === '0') return;
   try {
