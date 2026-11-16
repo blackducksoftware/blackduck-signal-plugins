@@ -1,7 +1,6 @@
 ---
 name: scan
 description: Run a Black Duck Security security scan and list the findings. Runs a SAST scan on the user's staged and modified files by default, or an SCA scan of the project's dependencies when the user asks for one. Use whenever the user asks for a security scan, SAST, SCA, a vulnerability scan, a scan of their dependencies, or a security check of their code or changes, or runs /scan. Prefer this over a manual security review of the diff, because it returns Black Duck Security results.
-argument-hint: "[file or folder to limit a SAST scan | sca | application and project]"
 ---
 
 # Scan with Black Duck Security
@@ -110,9 +109,11 @@ Combine both outputs into one list, without duplicates. Each output is a NUL-sep
   git diff --cached --name-only --relative -z --diff-filter=d --ignore-submodules
   ```
 
-#### Comparing against a reference branch (only when asked)
+#### Comparing against a git reference branch (only when asked)
 
-Do this **only when the user asks** to compare against a reference branch or ref, for example "scan everything that differs from `main`" or "compare against `origin/develop`". A plain `/scan` never does this, and never offer it on your own.
+"Branch" in this section always means a **git** branch or ref in the user's local repository, used only with `git diff`.
+
+Do this **only when the user asks** to compare against a git reference branch or ref, for example "scan everything that differs from `main`" or "compare against `origin/develop`". A plain `/scan` never does this, and never offer it on your own.
 
 - The user must name the ref. Never guess or default one. If they ask for a comparison without naming a ref, ask which one.
 - Also run, from the workspace path, with the ref the user named:
@@ -121,7 +122,7 @@ Do this **only when the user asks** to compare against a reference branch or ref
   git diff <ref>...HEAD --name-only --relative -z --diff-filter=d --ignore-submodules
   ```
 
-  Combine its output with the lists above, without duplicates. It adds the files changed on the current branch since it diverged from the ref, including committed changes.
+  Combine its output with the lists above, without duplicates. It adds the files changed on the current git branch since it diverged from the ref, including committed changes.
 - If the command fails (for example, the ref does not exist), report git's error and ask the user for a valid ref. Do not substitute another one.
 
 ### 2.1.2 Filter and narrow
@@ -133,7 +134,7 @@ Drop from the candidates:
 
 ### 2.1.3 Announce and scan
 
-Tell the user what is about to be scanned: the file count and the file names (abbreviate long lists), and the linked application and project (see "Name the target"). Mention any files that were filtered out. If a reference branch was used, name it, for example "including changes since `main`". Then call `run_polaris_sast_scan` with the workspace path and the file list.
+Tell the user what is about to be scanned: the file count and the file names (abbreviate long lists), and the linked application and project (see "Name the target"). Mention any files that were filtered out. If a git reference branch was used, name it, for example "including changes since `main`". Then call `run_polaris_sast_scan` with the workspace path and the file list.
 
 Scans can take a while. Do not start any other work against the same workspace while it runs.
 
@@ -145,7 +146,7 @@ Tell the user that the whole project will be scanned for dependency issues, that
 
 ## 3.Fetch and summarize the results
 
-Both scan types end here. A successful scan returns the application name, project name and branch name (`scanResultsBranchName`), and usually the project ID and branch ID (`projectId`, `scanResultsBranchId`). The branch holds the results of the latest scans, shared by both scan types, so **always filter to the scan you just ran**. A new scan of the same type replaces the previous one.
+Both scan types end here. A successful scan returns the application name, project name and Polaris branch name (`scanResultsBranchName`), and usually the project ID and Polaris branch ID (`projectId`, `scanResultsBranchId`). The Polaris branch holds the results of the latest scans, shared by both scan types, so **always filter to the scan you just ran**. A new scan of the same type replaces the previous one.
 
 1. Get the IDs you need, in this order:
    1. `projectId` and `scanResultsBranchId` from the scan result. They are more reliable than any lookup.
