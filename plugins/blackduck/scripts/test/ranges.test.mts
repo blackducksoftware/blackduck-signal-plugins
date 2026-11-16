@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mergeRanges, overlaps, rangesForEdit, rangesForWrite } from '../lib/ranges.mts';
+import { hunksFromPatch, mergeRanges, overlaps, rangesForEdit, rangesForWrite, shiftRanges } from '../lib/ranges.mts';
 
 test('rangesForWrite marks every line of the file', () => {
   assert.deepEqual(rangesForWrite('a\nb\nc\n'), [{ start: 1, end: 3 }]);
@@ -70,4 +70,47 @@ test('overlaps is false when the issue is outside every edited range', () => {
   assert.equal(overlaps({ startLine: 13, endLine: 19 }, ranges), false);
   assert.equal(overlaps({ startLine: 1, endLine: 9 }, ranges), false);
   assert.equal(overlaps({ startLine: 1, endLine: 5 }, []), false);
+});
+
+test('hunksFromPatch splits context hunks and finds added lines', () => {
+  const single = hunksFromPatch([
+    { oldStart: 18, oldLines: 7, newStart: 18, newLines: 7, lines: [' a', ' b', ' c', '-old', '+new', ' d', ' e', ' f'] },
+  ]);
+  assert.deepEqual(single.hunks, [{ oldStart: 21, oldLines: 1, newStart: 21, newLines: 1 }]);
+  assert.deepEqual(single.ranges, [{ start: 21, end: 21 }]);
+
+  const two = hunksFromPatch([
+    { oldStart: 1, oldLines: 8, newStart: 1, newLines: 9, lines: [' a', '-b', '+B', ' c', ' d', ' e', '+extra', ' f', ' g', '\\ No newline at end of file'] },
+  ]);
+  assert.deepEqual(two.hunks, [
+    { oldStart: 2, oldLines: 1, newStart: 2, newLines: 1 },
+    { oldStart: 5, oldLines: 0, newStart: 6, newLines: 1 },
+  ]);
+  assert.deepEqual(two.ranges, [{ start: 2, end: 2 }, { start: 6, end: 6 }]);
+
+  const insertion = hunksFromPatch([
+    { oldStart: 7, oldLines: 6, newStart: 7, newLines: 8, lines: [' a', ' b', ' c', '+x', '+y', ' d', ' e', ' f'] },
+  ]);
+  assert.deepEqual(insertion.hunks, [{ oldStart: 9, oldLines: 0, newStart: 10, newLines: 2 }]);
+  assert.deepEqual(insertion.ranges, [{ start: 10, end: 11 }]);
+
+  const deletion = hunksFromPatch([
+    { oldStart: 1, oldLines: 7, newStart: 1, newLines: 5, lines: [' a', ' b', '-c', '-d', ' e', ' f', ' g'] },
+  ]);
+  assert.deepEqual(deletion.hunks, [{ oldStart: 3, oldLines: 2, newStart: 2, newLines: 0 }]);
+  assert.deepEqual(deletion.ranges, []);
+});
+
+test('shiftRanges moves, keeps and drops lines', () => {
+  const r = (start: number, end: number) => ({ start, end });
+  const insertAt10 = { oldStart: 9, oldLines: 0, newStart: 10, newLines: 10 };
+  assert.deepEqual(shiftRanges([r(50, 52)], [insertAt10]), [r(60, 62)]);
+  assert.deepEqual(shiftRanges([r(50, 52)], [{ oldStart: 60, oldLines: 0, newStart: 61, newLines: 10 }]), [r(50, 52)]);
+  assert.deepEqual(shiftRanges([r(50, 52)], [{ oldStart: 51, oldLines: 1, newStart: 51, newLines: 1 }]), [r(50, 50), r(52, 52)]);
+  assert.deepEqual(shiftRanges([r(50, 52)], [insertAt10, { oldStart: 51, oldLines: 1, newStart: 61, newLines: 1 }]), [r(60, 60), r(62, 62)]);
+  assert.deepEqual(shiftRanges([r(50, 52)], [{ oldStart: 5, oldLines: 5, newStart: 4, newLines: 0 }]), [r(45, 47)]);
+  assert.deepEqual(shiftRanges([r(1, Number.MAX_SAFE_INTEGER)], [insertAt10]), [r(1, 9), r(20, Number.MAX_SAFE_INTEGER)]);
+  assert.deepEqual(shiftRanges([r(5, 5)], [{ oldStart: 5, oldLines: 1, newStart: 5, newLines: 0 }]), []);
+  assert.deepEqual(shiftRanges([r(3, 3)], [{ oldStart: 3, oldLines: 0, newStart: 4, newLines: 2 }]), [r(3, 3)]);
+  assert.deepEqual(shiftRanges([r(4, 4)], [{ oldStart: 3, oldLines: 0, newStart: 4, newLines: 2 }]), [r(6, 6)]);
 });

@@ -2,8 +2,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { mergeRanges } from './ranges.mts';
-import type { BashPre, EditRecord, NotAnalysedReason, Range, Tracked } from './types.mts';
+import { mergeRanges, shiftRanges } from './ranges.mts';
+import type { BashPre, EditRecord, Hunk, NotAnalysedReason, Range, Tracked } from './types.mts';
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 
@@ -43,18 +43,34 @@ const readJson = async (path: string): Promise<any> => {
 const editPath = (workspace: string, file: string, base?: string) =>
   join(editsDir(workspace, base), `${sha(file).slice(0, 16)}.json`);
 
+// Replaces the record, which also clears its `warned` mark.
+async function writeEdit(workspace: string, file: string, ranges: Range[], base?: string): Promise<void> {
+  await mkdir(editsDir(workspace, base), { recursive: true });
+  await writeAtomic(editPath(workspace, file, base), JSON.stringify({ file, ranges }));
+}
+
 export async function recordEdit(
   workspace: string,
   file: string,
   ranges: Range[],
   base: string = tmpdir(),
 ): Promise<void> {
-  const dir = editsDir(workspace, base);
-  await mkdir(dir, { recursive: true });
-  const path = editPath(workspace, file, base);
-  const existing = await readJson(path);
-  const merged = mergeRanges([...(existing?.ranges ?? []), ...ranges]);
-  await writeAtomic(path, JSON.stringify({ file, ranges: merged }));
+  const existing = await readJson(editPath(workspace, file, base));
+  await writeEdit(workspace, file, mergeRanges([...(existing?.ranges ?? []), ...ranges]), base);
+}
+
+// A change to a recorded file: earlier ranges shift through its hunks, then the lines it wrote are added.
+export async function recordChange(
+  workspace: string,
+  file: string,
+  hunks: Hunk[],
+  added: Range[],
+  base: string = tmpdir(),
+): Promise<void> {
+  const existing = await readJson(editPath(workspace, file, base));
+  const earlier: Range[] = Array.isArray(existing?.ranges) ? existing.ranges : [];
+  if (earlier.length === 0 && added.length === 0) return;
+  await writeEdit(workspace, file, mergeRanges([...shiftRanges(earlier, hunks), ...added]), base);
 }
 
 export async function removeEdit(workspace: string, file: string, base: string = tmpdir()): Promise<void> {

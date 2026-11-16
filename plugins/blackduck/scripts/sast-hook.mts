@@ -10,13 +10,13 @@ import { changes, discard, snapshot } from './lib/git-snapshot.mts';
 import { hookLogPath, writeOutcomes } from './lib/hook-log.mts';
 import { isManifestFile } from './lib/manifests.mts';
 import { changedManifests, snapshotManifests } from './lib/manifest-snapshot.mts';
-import { rangesForEdit, rangesForWrite, overlaps } from './lib/ranges.mts';
+import { hunksFromPatch, rangesForEdit, rangesForWrite, overlaps } from './lib/ranges.mts';
 import { classify } from './lib/scannable.mts';
 import { runSigmaBatch as defaultRunSigmaBatch } from './lib/sigma.mts';
 import { flush, markShown, reconcileFile, renameFile } from './lib/tracking.mts';
 import {
   bashDir, bumpStopCycles, clearManifests, clearState, getStopCycles, listEdits, listManifests, loadTracked, markWarned,
-  moveEdit, pruneStale, recordEdit, recordManifest, removeEdit, saveBashPre, saveTracked, scopeKey, takeBashPre,
+  moveEdit, pruneStale, recordChange, recordEdit, recordManifest, removeEdit, saveBashPre, saveTracked, scopeKey, takeBashPre,
 } from './lib/state.mts';
 import type {
   EditRecord, Env, FileChange, HookDeps, HookInput, HookOutput, Issue, NotAnalysed, Outcome, Range, ScanFailure, Tracked,
@@ -59,6 +59,14 @@ async function onPostToolUse(input: HookInput, { base, env }: HookDeps): Promise
   }
   if (!isCodeFile(file)) return log(`skipped: ${file} is not a code file`).then(() => ({}));
 
+  const key = scopeKey(cwd, input.session_id);
+  const patch = input.tool_response?.structuredPatch;
+  if (Array.isArray(patch) && patch.length > 0) {
+    const { hunks, ranges } = hunksFromPatch(patch);
+    await recordChange(key, file, hunks, ranges, base);
+    return log(`${tool} ${file} recorded ${spans(ranges) || 'no new lines'} (ranges from patch)`).then(() => ({}));
+  }
+
   let ranges;
   if (tool === 'Write') {
     ranges = rangesForWrite(args.content ?? '');
@@ -68,8 +76,8 @@ async function onPostToolUse(input: HookInput, { base, env }: HookDeps): Promise
     ranges = rangesForEdit(content, args.new_string ?? '');
   }
   if (ranges.length === 0) return log(`skipped: ${tool} ${file} has no changed lines to track`).then(() => ({}));
-  await recordEdit(scopeKey(cwd, input.session_id), file, ranges, base);
-  await log(`${tool} ${file} recorded ${ranges.map((r) => `${r.start}-${r.end}`).join(',')}`);
+  await recordEdit(key, file, ranges, base);
+  await log(`${tool} ${file} recorded ${spans(ranges)} (ranges from content search)`);
   return {};
 }
 
@@ -137,7 +145,7 @@ async function recordBashChanges(
   const outcomes: Outcome[] = [];
   let code = 0;
   let dependency = 0;
-  for (const { kind, file, oldFile, ranges } of list) {
+  for (const { kind, file, oldFile, ranges, hunks } of list) {
     if (isManifestFile(file) || (oldFile && isManifestFile(oldFile))) {
       await recordManifest(key, file, base);
       dependency += 1;
@@ -154,8 +162,13 @@ async function recordBashChanges(
       await removeEdit(key, file, base);
       await log(`${file} deleted; record dropped`);
     }
-    if (ranges.length > 0) {
+    if (kind === 'modified' || kind === 'renamed') {
+      // Shifts the file's earlier ranges through this change's hunks, even when it wrote no new lines.
+      await recordChange(key, file, hunks, ranges, base);
+    } else if (ranges.length > 0) {
       await recordEdit(key, file, ranges, base);
+    }
+    if (ranges.length > 0) {
       await log(`${file} recorded ${spans(ranges)}`);
       code += 1;
     }

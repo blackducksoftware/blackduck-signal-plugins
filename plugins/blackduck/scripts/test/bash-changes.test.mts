@@ -302,3 +302,23 @@ test('a file deleted without the Bash path seeing it is still reported missing',
   assert.match(out.systemMessage!, /did not analyse 1 edited file/);
   assert.match(out.systemMessage!, /missing/);
 });
+
+test('a Bash insertion above an earlier Edit shifts its range', async () => {
+  const c = setup();
+  const file = join(c.root, 'app.js');
+  await handle(
+    {
+      ...edit(c.root, file, 'line4'),
+      tool_response: {
+        structuredPatch: [{ oldStart: 1, oldLines: 4, newStart: 1, newLines: 4, lines: [' line1', ' line2', ' line3', '-old', '+line4'] }],
+      },
+    },
+    c.deps,
+  );
+  assert.deepEqual(await ranges(c, file), [{ start: 4, end: 4 }]);
+
+  await handle(pre(c.root), c.deps);
+  writeFileSync(file, 'new1\nnew2\nnew3\nline1\nline2\nline3\nline4\n');
+  await handle(post(c.root), c.deps);
+  assert.deepEqual(await ranges(c, file), [{ start: 1, end: 3 }, { start: 7, end: 7 }]);
+});

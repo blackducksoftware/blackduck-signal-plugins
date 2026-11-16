@@ -28,6 +28,9 @@ export type ScanResult = { status: 'ok'; issues: Issue[] } | ScanFailure;
 /** One hunk header: `oldLines` lines at `oldStart` became `newLines` lines at `newStart` (1-based). */
 export type Hunk = { oldStart: number; oldLines: number; newStart: number; newLines: number };
 
+/** A Claude Code `structuredPatch` entry: a hunk with context lines. */
+export type PatchHunk = Hunk & { lines: string[] };
+
 /** One file changed between two snapshots. Paths are absolute. */
 export type FileChange = {
   kind: 'added' | 'modified' | 'renamed' | 'deleted' | 'mode';
@@ -94,6 +97,7 @@ export type HookInput = {
   cwd: string;
   session_id?: string;
   tool_use_id?: string;
+  tool_response?: { type?: string; structuredPatch?: PatchHunk[] };
   source?: string;
 };
 
