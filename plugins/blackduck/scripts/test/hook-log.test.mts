@@ -1,13 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, existsSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, readFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { hookLogPath, writeOutcomes } from '../lib/hook-log.mjs';
+import { hookLogPath, writeOutcomes } from '../lib/hook-log.mts';
+import type { Outcome } from '../lib/types.mts';
 
 const dir = () => mkdtempSync(join(tmpdir(), 'bd-hooklog-test-'));
 
-const outcome = (over = {}) => ({
+const outcome = (over: Partial<Outcome> & Record<string, unknown> = {}): Outcome => ({
   fingerprint: 'fp1',
   outcome: 'fixed',
   tries: 2,
@@ -91,7 +92,9 @@ test('writeOutcomes never throws when the path cannot be written', async () => {
   const d = dir();
   mkdirSync(join(d, 'adir'));
   await writeOutcomes({ BLACKDUCK_AGENTIC_HOOK_LOG: join(d, 'adir') }, [outcome()], ctx); // a directory
-  await writeOutcomes({ BLACKDUCK_AGENTIC_HOOK_LOG: '/proc/nope/x.jsonl' }, [outcome()], ctx);
+  const blocker = join(d, 'not-a-dir');
+  writeFileSync(blocker, ''); // a regular file where the parent directory should be
+  await writeOutcomes({ BLACKDUCK_AGENTIC_HOOK_LOG: join(blocker, 'sub', 'x.jsonl') }, [outcome()], ctx);
 });
 
 test('writeOutcomes with no outcomes does not create the file', async () => {

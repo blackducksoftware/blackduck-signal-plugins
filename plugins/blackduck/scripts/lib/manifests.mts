@@ -13,5 +13,5 @@ export const MANIFEST_FILES = new Set([
 // Matched on the file extension, so `.lock` covers any lockfile that ends in it.
 export const MANIFEST_EXTENSIONS = new Set(['.csproj', '.lock', '.fsproj', '.vbproj']);
 
-export const isManifestFile = (file) =>
+export const isManifestFile = (file: string) =>
   MANIFEST_FILES.has(basename(file)) || MANIFEST_EXTENSIONS.has(extname(file).toLowerCase());

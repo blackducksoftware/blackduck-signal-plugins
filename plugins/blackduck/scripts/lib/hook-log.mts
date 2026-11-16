@@ -1,19 +1,24 @@
 import { appendFile, mkdir } from 'node:fs/promises';
 import { dirname, isAbsolute, relative } from 'node:path';
+import type { Env, Outcome } from './types.mts';
 
 // BLACKDUCK_AGENTIC_HOOK_LOG must be an absolute path; anything else disables the log.
-export function hookLogPath(env) {
+export function hookLogPath(env: Env | undefined): string | null {
   const value = String(env?.BLACKDUCK_AGENTIC_HOOK_LOG ?? '').trim();
   return value && isAbsolute(value) ? value : null;
 }
 
-const within = (workspace, file) => {
+const within = (workspace: string, file: string) => {
   const rel = relative(workspace, file);
   return rel && !rel.startsWith('..') && !isAbsolute(rel) ? rel : file;
 };
 
 // One JSON line per issue outcome. Holds no code or Sigma text. A failure here must never break the hook.
-export async function writeOutcomes(env, outcomes, { sessionId, workspace }) {
+export async function writeOutcomes(
+  env: Env | undefined,
+  outcomes: Outcome[],
+  { sessionId, workspace }: { sessionId?: string; workspace: string },
+): Promise<void> {
   const path = hookLogPath(env);
   if (!path || outcomes.length === 0) return;
   try {

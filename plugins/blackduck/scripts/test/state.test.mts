@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { stateDir, recordEdit, listEdits, clearState, bumpStopCycles, getStopCycles } from '../lib/state.mjs';
+import { stateDir, recordEdit, listEdits, clearState, bumpStopCycles, getStopCycles } from '../lib/state.mts';
 
 const base = () => mkdtempSync(join(tmpdir(), 'bd-state-test-'));
 
@@ -85,7 +85,7 @@ test('listEdits skips a corrupt state file instead of throwing', async () => {
   assert.deepEqual((await listEdits('/work/a', b)).map((e) => e.file), ['/work/a/ok.js']);
 });
 
-import { removeEdit } from '../lib/state.mjs';
+import { removeEdit } from '../lib/state.mts';
 
 test('removeEdit drops one file and keeps the others', async () => {
   const b = base();
@@ -99,7 +99,7 @@ test('removeEdit on an unknown file does not throw', async () => {
   await removeEdit('/work/a', '/work/a/never.js', base());
 });
 
-import { scopeKey, pruneStale } from '../lib/state.mjs';
+import { scopeKey, pruneStale } from '../lib/state.mts';
 import { utimesSync } from 'node:fs';
 
 test('scopeKey differs per session in the same workspace', () => {
@@ -150,7 +150,7 @@ test('pruneStale ignores unrelated folders in the base directory', async () => {
   assert.equal(existsSync(join(b, 'something-else')), true);
 });
 
-import { loadTracked, saveTracked } from '../lib/state.mjs';
+import { loadTracked, saveTracked } from '../lib/state.mts';
 
 test('loadTracked is empty before anything is saved', async () => {
   assert.deepEqual(await loadTracked('/work/a', base()), {});
@@ -159,18 +159,21 @@ test('loadTracked is empty before anything is saved', async () => {
 test('saveTracked then loadTracked round-trips', async () => {
   const b = base();
   const tracked = { fp1: { file: '/w/x.js', tries: 1, pending: true } };
+  // @ts-expect-error a partial record: the round trip does not depend on the full shape
   await saveTracked('/work/a', tracked, b);
   assert.deepEqual(await loadTracked('/work/a', b), tracked);
 });
 
 test('tracked issues are isolated per scope key', async () => {
   const b = base();
+  // @ts-expect-error a partial record: only the scope key matters here
   await saveTracked(scopeKey('/work/a', 's1'), { fp1: { tries: 1 } }, b);
   assert.deepEqual(await loadTracked(scopeKey('/work/a', 's2'), b), {});
 });
 
 test('clearState also removes tracked issues', async () => {
   const b = base();
+  // @ts-expect-error a partial record: only removal by clearState matters here
   await saveTracked('/work/a', { fp1: { tries: 1 } }, b);
   await clearState('/work/a', b);
   assert.deepEqual(await loadTracked('/work/a', b), {});
@@ -182,4 +185,16 @@ test('loadTracked returns empty for a corrupt file instead of throwing', async (
   mkdirSync(stateDir('/work/a', b), { recursive: true });
   writeFileSync(join(stateDir('/work/a', b), 'tracked.json'), '{oops');
   assert.deepEqual(await loadTracked('/work/a', b), {});
+});
+
+test('markWarned marks an edit and a new recordEdit clears it', async () => {
+  const { markWarned } = await import('../lib/state.mts');
+  const b = base();
+  await recordEdit('/work/a', '/work/a/x.js', [{ start: 1, end: 2 }], b);
+  await markWarned('/work/a', '/work/a/x.js', 'empty', b);
+  assert.deepEqual(await listEdits('/work/a', b), [{ file: '/work/a/x.js', ranges: [{ start: 1, end: 2 }], warned: 'empty' }]);
+  await recordEdit('/work/a', '/work/a/x.js', [{ start: 5, end: 5 }], b);
+  assert.deepEqual(await listEdits('/work/a', b), [{ file: '/work/a/x.js', ranges: [{ start: 1, end: 2 }, { start: 5, end: 5 }] }]);
+  await markWarned('/work/a', '/work/a/unknown.js', 'missing', b);
+  assert.equal((await listEdits('/work/a', b)).length, 1);
 });

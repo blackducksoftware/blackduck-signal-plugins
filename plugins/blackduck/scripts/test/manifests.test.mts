@@ -1,13 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { handle } from '../sast-hook.mjs';
-import { isManifestFile } from '../lib/manifests.mjs';
-import { listManifests } from '../lib/state.mjs';
+import { handle } from '../sast-hook.mts';
+import { isManifestFile } from '../lib/manifests.mts';
+import { listManifests } from '../lib/state.mts';
+import type { HookDeps, HookInput, Issue, ScanResult } from '../lib/types.mts';
 
-const issue = (over = {}) => ({
+const issue = (over: Partial<Issue> = {}): Issue => ({
   id: 'os_cmd_injection_core_javascript',
   fingerprint: 'fp1',
   title: 'OS Command Injection',
@@ -21,27 +22,41 @@ const issue = (over = {}) => ({
   ...over,
 });
 
-function setup() {
-  const cwd = mkdtempSync(join(tmpdir(), 'bd-manifest-ws-'));
+function setup(): {
+  cwd: string;
+  base: string;
+  file: string;
+  deps: Partial<HookDeps>;
+  scans: string[];
+  setResult: (r: ScanResult) => ScanResult;
+} {
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'bd-manifest-ws-')));
   const base = mkdtempSync(join(tmpdir(), 'bd-manifest-state-'));
   const file = join(cwd, 'app.js');
   writeFileSync(file, 'line1\nline2\nline3\nline4\n');
-  const scans = [];
-  let result = { status: 'ok', issues: [] };
-  const deps = {
+  const scans: string[] = [];
+  let result: ScanResult = { status: 'ok', issues: [] };
+  const deps: Partial<HookDeps> = {
     base,
     env: {},
-    runSigma: async (f) => {
-      scans.push(f);
-      return result;
+    runSigmaBatch: async (paths) => {
+      scans.push(...paths);
+      return result.status === 'ok' ? { status: 'ok', issues: result.issues.map((i) => ({ ...i, file: paths[0] })) } : result;
     },
   };
   return { cwd, base, file, deps, scans, setResult: (r) => (result = r) };
 }
 
-const post = (cwd, tool_name, tool_input) => ({ hook_event_name: 'PostToolUse', cwd, tool_name, tool_input });
-const stop = (cwd) => ({ hook_event_name: 'Stop', cwd });
-const edit = (t, file = join(t.cwd, 'package.json')) =>
+type Setup = ReturnType<typeof setup>;
+// Real tool inputs carry fields HookInput does not list (old_string, command), so the parameter is open.
+const post = (cwd: string, tool_name: string, tool_input: HookInput['tool_input'] & Record<string, unknown>): HookInput => ({
+  hook_event_name: 'PostToolUse',
+  cwd,
+  tool_name,
+  tool_input,
+});
+const stop = (cwd: string): HookInput => ({ hook_event_name: 'Stop', cwd });
+const edit = (t: Setup, file = join(t.cwd, 'package.json')) =>
   handle(post(t.cwd, 'Edit', { file_path: file, old_string: 'a', new_string: 'b' }), t.deps);
 
 test('isManifestFile matches listed names and lockfile suffixes', () => {
@@ -65,8 +80,8 @@ test('a manifest-only session gets a notice at stop but is not blocked', async (
   await edit(t);
   const out = await handle(stop(t.cwd), t.deps);
   assert.equal(out.decision, undefined);
-  assert.match(out.systemMessage, /dependency files changed \(package\.json\)/);
-  assert.match(out.systemMessage, /Third-party components were not analyzed/);
+  assert.match(out.systemMessage!, /dependency files changed \(package\.json\)/);
+  assert.match(out.systemMessage!, /Third-party components were not analyzed/);
   assert.deepEqual(t.scans, []);
 });
 
@@ -84,7 +99,7 @@ test('the notice lists at most five files and counts the rest', async () => {
     await edit(t, join(t.cwd, name));
   }
   const out = await handle(stop(t.cwd), t.deps);
-  assert.match(out.systemMessage, /\(a\/package\.json, b\/yarn\.lock, c\/go\.mod, d\/Gemfile, e\/pom\.xml \+1 more\)/);
+  assert.match(out.systemMessage!, /\(a\/package\.json, b\/yarn\.lock, c\/go\.mod, d\/Gemfile, e\/pom\.xml \+1 more\)/);
 });
 
 test('a code finding still blocks, and the notice waits until the stop is allowed', async () => {
@@ -101,7 +116,7 @@ test('a code finding still blocks, and the notice waits until the stop is allowe
   t.setResult({ status: 'ok', issues: [] });
   const allowed = await handle(stop(t.cwd), t.deps);
   assert.equal(allowed.decision, undefined);
-  assert.match(allowed.systemMessage, /package\.json/);
+  assert.match(allowed.systemMessage!, /package\.json/);
 });
 
 test('the round-cap message and the notice are both shown', async () => {
@@ -112,12 +127,17 @@ test('the round-cap message and the notice are both shown', async () => {
   for (let i = 0; i < 3; i++) await handle(stop(t.cwd), t.deps);
 
   const out = await handle(stop(t.cwd), t.deps);
-  assert.match(out.systemMessage, /still unresolved after 3 rounds/);
-  assert.match(out.systemMessage, /package\.json/);
+  assert.match(out.systemMessage!, /still unresolved after 3 rounds/);
+  assert.match(out.systemMessage!, /package\.json/);
 });
 
-const bash = (cwd, extra = {}) => ({ hook_event_name: 'PostToolUse', cwd, tool_name: 'Bash', tool_use_id: 'T1', tool_input: { command: 'npm install' }, ...extra });
-const preBash = (cwd, extra = {}) => ({ hook_event_name: 'PreToolUse', cwd, tool_name: 'Bash', tool_use_id: 'T1', tool_input: { command: 'npm install' }, ...extra });
+const bash = (cwd: string, extra: Partial<HookInput> = {}): HookInput => ({ ...post(cwd, 'Bash', { command: 'npm install' }), tool_use_id: 'T1', ...extra });
+const preBash = (cwd: string, extra: Partial<HookInput> = {}): HookInput => ({
+  ...post(cwd, 'Bash', { command: 'npm install' }),
+  hook_event_name: 'PreToolUse',
+  tool_use_id: 'T1',
+  ...extra,
+});
 
 test('a Bash command that edits a manifest is recorded and the stop is noticed', async () => {
   const t = setup();
@@ -129,7 +149,7 @@ test('a Bash command that edits a manifest is recorded and the stop is noticed',
   assert.deepEqual(await listManifests(t.cwd, t.base), [pkg]);
   const out = await handle(stop(t.cwd), t.deps);
   assert.equal(out.decision, undefined);
-  assert.match(out.systemMessage, /package\.json/);
+  assert.match(out.systemMessage!, /package\.json/);
 });
 
 test('a Bash command that creates a lockfile is recorded', async () => {
@@ -173,7 +193,7 @@ test('the snapshot is consumed, so a second PostToolUse does not record again', 
 });
 
 test('changedManifests reports changed, created, and deleted paths only', async () => {
-  const { changedManifests } = await import('../lib/manifest-snapshot.mjs');
+  const { changedManifests } = await import('../lib/manifest-snapshot.mts');
   assert.deepEqual(
     changedManifests({ a: 'h1', b: 'h2', c: 'h3' }, { a: 'h1', b: 'h9', d: 'h4' }),
     ['b', 'c', 'd'],
