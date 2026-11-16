@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { flush, markShown, reconcileFile } from '../lib/tracking.mts';
+import { flush, markShown, reconcileFile, renameFile } from '../lib/tracking.mts';
 import type { Issue, Tracked } from '../lib/types.mts';
 
 const T0 = '2026-10-20T22:00:00.000Z';
@@ -159,4 +159,15 @@ test('flush with a file flushes only that file', () => {
 
 test('flush of nothing is a no-op', () => {
   assert.deepEqual(flush({}, T1), { tracked: {}, outcomes: [] });
+});
+
+test('renameFile retargets only the renamed file\'s records', () => {
+  const G = '/work/app/b.js';
+  const before = markShown(shown(), [{ file: G, issue: issue({ fingerprint: 'fp2' }) }], T0);
+  const snapshot = JSON.stringify(before);
+  const after = renameFile(before, F, '/work/app/c.js');
+  assert.equal(after.fp1.file, '/work/app/c.js');
+  assert.equal(after.fp2.file, G);
+  assert.equal(after.fp1.id, before.fp1.id);
+  assert.equal(JSON.stringify(before), snapshot);
 });

@@ -41,6 +41,15 @@ export function markShown(tracked: Tracked, shown: Array<{ file: string; issue: 
   return next;
 }
 
+// A recorded file was renamed: its tracked issues follow it, so they are reconciled under the new path.
+export function renameFile(tracked: Tracked, from: string, to: string): Tracked {
+  const next: Tracked = {};
+  for (const [fingerprint, record] of Object.entries(tracked)) {
+    next[fingerprint] = record.file === from ? { ...record, file: to } : record;
+  }
+  return next;
+}
+
 // A scan of `file` returned `scanIssues` (every issue Sigma found, unfiltered). "Fixed" means absent.
 export function reconcileFile(
   tracked: Tracked,

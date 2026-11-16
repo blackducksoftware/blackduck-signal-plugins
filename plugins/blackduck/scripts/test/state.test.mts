@@ -198,3 +198,21 @@ test('markWarned marks an edit and a new recordEdit clears it', async () => {
   await markWarned('/work/a', '/work/a/unknown.js', 'missing', b);
   assert.equal((await listEdits('/work/a', b)).length, 1);
 });
+
+test('moveEdit merges into the new path and removes the old', async () => {
+  const { moveEdit } = await import('../lib/state.mts');
+  const b = base();
+  await recordEdit('/work/a', '/work/a/old.js', [{ start: 3, end: 4 }], b);
+  await recordEdit('/work/a', '/work/a/new.js', [{ start: 5, end: 5 }, { start: 9, end: 9 }], b);
+  assert.equal(await moveEdit('/work/a', '/work/a/old.js', '/work/a/new.js', b), true);
+  assert.deepEqual(await listEdits('/work/a', b), [
+    { file: '/work/a/new.js', ranges: [{ start: 3, end: 5 }, { start: 9, end: 9 }] },
+  ]);
+});
+
+test('moveEdit returns false and writes nothing when the old path has no record', async () => {
+  const { moveEdit } = await import('../lib/state.mts');
+  const b = base();
+  assert.equal(await moveEdit('/work/a', '/work/a/old.js', '/work/a/new.js', b), false);
+  assert.deepEqual(await listEdits('/work/a', b), []);
+});

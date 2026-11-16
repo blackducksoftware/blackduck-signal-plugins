@@ -40,6 +40,15 @@ export type FileChange = {
   hunks: Hunk[];
 };
 
+/** State saved before a Bash command: where it started, and either a git tree or the dependency-file hashes. */
+export type BashPre = {
+  cwd: string;
+  /** Tree of the working folder; null when it is not in a git repository. */
+  tree: string | null;
+  /** Set only when `tree` is null. */
+  manifests?: Record<string, string | null>;
+};
+
 /** An edited file and the lines changed in it. */
 export type EditRecord = {
   file: string;

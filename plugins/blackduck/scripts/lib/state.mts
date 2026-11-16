@@ -3,7 +3,7 @@ import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/p
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { mergeRanges } from './ranges.mts';
-import type { EditRecord, NotAnalysedReason, Range, Tracked } from './types.mts';
+import type { BashPre, EditRecord, NotAnalysedReason, Range, Tracked } from './types.mts';
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 
@@ -22,7 +22,6 @@ export function stateDir(workspace: string, base: string = tmpdir()): string {
 
 const editsDir = (workspace: string, base?: string) => join(stateDir(workspace, base), 'edits');
 const manifestsDir = (workspace: string, base?: string) => join(stateDir(workspace, base), 'manifests');
-const snapshotsDir = (workspace: string, base?: string) => join(stateDir(workspace, base), 'snapshots');
 const cyclesFile = (workspace: string, base?: string) => join(stateDir(workspace, base), 'stop-cycles');
 const trackedFile = (workspace: string, base?: string) => join(stateDir(workspace, base), 'tracked.json');
 
@@ -97,26 +96,35 @@ export async function recordManifest(workspace: string, file: string, base: stri
   await writeAtomic(path, JSON.stringify({ file }));
 }
 
-// Manifest hashes taken before a Bash command, keyed by its tool use id. Taken once, after the command.
-export async function saveBashSnapshot(
-  workspace: string,
-  toolUseId: string,
-  snapshot: Record<string, string | null>,
-  base: string = tmpdir(),
-): Promise<void> {
-  await mkdir(snapshotsDir(workspace, base), { recursive: true });
-  await writeAtomic(join(snapshotsDir(workspace, base), `${sha(toolUseId).slice(0, 16)}.json`), JSON.stringify(snapshot));
+// One folder per Bash command, keyed by session and tool use id only, so a `cd` inside the command does not lose it.
+// It holds the before-state and the command's private git index and objects.
+export function bashDir(sessionId: string | undefined, toolUseId: string, base: string = tmpdir()): string {
+  return join(base, `${DIR_PREFIX}bash-${sha(`${sessionId ?? 'none'}\u0000${toolUseId}`).slice(0, 16)}`);
 }
 
-export async function takeBashSnapshot(
+export async function saveBashPre(dir: string, pre: BashPre): Promise<void> {
+  await mkdir(dir, { recursive: true });
+  await writeAtomic(join(dir, 'pre.json'), JSON.stringify(pre));
+}
+
+// Null when absent or malformed. The folder is left for the caller to discard.
+export async function takeBashPre(dir: string): Promise<BashPre | null> {
+  const pre = await readJson(join(dir, 'pre.json'));
+  return typeof pre?.cwd === 'string' && (pre.tree === null || typeof pre.tree === 'string') ? pre : null;
+}
+
+// A recorded file was renamed: its ranges move to the new path. False when `from` has no record.
+export async function moveEdit(
   workspace: string,
-  toolUseId: string,
+  from: string,
+  to: string,
   base: string = tmpdir(),
-): Promise<Record<string, string | null> | null> {
-  const path = join(snapshotsDir(workspace, base), `${sha(toolUseId).slice(0, 16)}.json`);
-  const snapshot = await readJson(path);
-  await rm(path, { force: true });
-  return snapshot && typeof snapshot === 'object' ? snapshot : null;
+): Promise<boolean> {
+  const existing = await readJson(editPath(workspace, from, base));
+  if (!existing || !Array.isArray(existing.ranges)) return false;
+  await recordEdit(workspace, to, existing.ranges, base);
+  await removeEdit(workspace, from, base);
+  return true;
 }
 
 export async function clearManifests(workspace: string, base: string = tmpdir()): Promise<void> {
@@ -178,12 +186,11 @@ export async function pruneStale(maxAgeMs: number, base: string = tmpdir()): Pro
   const cutoff = Date.now() - maxAgeMs;
   for (const name of names.filter((n) => n.startsWith(DIR_PREFIX))) {
     const dir = join(base, name);
-    // Recording an edit changes edits/, manifests/ or snapshots/, not the top folder, so check all of them.
+    // Recording an edit changes edits/ or manifests/, not the top folder, so check all of them.
     const newest = Math.max(
       await mtimeMs(dir),
       await mtimeMs(join(dir, 'edits')),
       await mtimeMs(join(dir, 'manifests')),
-      await mtimeMs(join(dir, 'snapshots')),
     );
     if (newest < cutoff) await rm(dir, { recursive: true, force: true });
   }

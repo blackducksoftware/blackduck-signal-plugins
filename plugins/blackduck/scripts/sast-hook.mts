@@ -3,22 +3,23 @@
 // with the local Sigma CLI and blocks while Claude's own changes still carry findings.
 import { realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { isAbsolute, extname, relative, resolve } from 'node:path';
+import { isAbsolute, extname, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { debugLog } from './lib/debug-log.mts';
+import { changes, discard, snapshot } from './lib/git-snapshot.mts';
 import { hookLogPath, writeOutcomes } from './lib/hook-log.mts';
 import { isManifestFile } from './lib/manifests.mts';
 import { changedManifests, snapshotManifests } from './lib/manifest-snapshot.mts';
 import { rangesForEdit, rangesForWrite, overlaps } from './lib/ranges.mts';
 import { classify } from './lib/scannable.mts';
 import { runSigmaBatch as defaultRunSigmaBatch } from './lib/sigma.mts';
-import { flush, markShown, reconcileFile } from './lib/tracking.mts';
+import { flush, markShown, reconcileFile, renameFile } from './lib/tracking.mts';
 import {
-  bumpStopCycles, clearManifests, clearState, getStopCycles, listEdits, listManifests, loadTracked, markWarned,
-  pruneStale, recordEdit, recordManifest, removeEdit, saveBashSnapshot, saveTracked, scopeKey, takeBashSnapshot,
+  bashDir, bumpStopCycles, clearManifests, clearState, getStopCycles, listEdits, listManifests, loadTracked, markWarned,
+  moveEdit, pruneStale, recordEdit, recordManifest, removeEdit, saveBashPre, saveTracked, scopeKey, takeBashPre,
 } from './lib/state.mts';
 import type {
-  EditRecord, Env, HookDeps, HookInput, HookOutput, Issue, NotAnalysed, Outcome, ScanFailure, Tracked,
+  EditRecord, Env, FileChange, HookDeps, HookInput, HookOutput, Issue, NotAnalysed, Outcome, Range, ScanFailure, Tracked,
 } from './lib/types.mts';
 
 const MAX_STOP_CYCLES = 3;
@@ -72,26 +73,98 @@ async function onPostToolUse(input: HookInput, { base, env }: HookDeps): Promise
   return {};
 }
 
-// Bash can change any file, so dependency files are compared before and after each command.
-// Code files are not tracked here: a Bash command has no line ranges to report.
+// Bash can change any file. In a git workspace the working folder is snapshotted before and after each
+// command; the changed code lines are recorded like an Edit and changed dependency files are noted.
+// Outside git only dependency files are compared, by a tree walk.
 const toolUseId = (input: HookInput) => input.tool_use_id ?? 'none';
 
+// A manifest such as setup.py is noted, never scanned.
+const wantRanges = (file: string) => isCodeFile(file) && !isManifestFile(file);
+
+const spans = (ranges: Range[]) => ranges.map((r) => `${r.start}-${r.end}`).join(',');
+
 async function onBashPreToolUse(input: HookInput, { base, env }: HookDeps): Promise<HookOutput> {
-  const snapshot = await snapshotManifests(input.cwd);
-  await saveBashSnapshot(scopeKey(input.cwd, input.session_id), toolUseId(input), snapshot, base);
+  const dir = bashDir(input.session_id, toolUseId(input), base);
+  const tree = await snapshot(input.cwd, join(dir, 'git'));
+  await saveBashPre(dir, tree ? { cwd: input.cwd, tree } : { cwd: input.cwd, tree, manifests: await snapshotManifests(input.cwd) });
+  await debugLog(
+    env,
+    `PreToolUse session=${input.session_id ?? '-'} Bash ${tree ? 'pre: git snapshot' : 'pre: not a git workspace; dependency files compared by tree walk'}`,
+    base,
+  );
   return {};
 }
 
+// Also runs for PostToolUseFailure: a command that exits non-zero has still changed files.
 async function onBashPostToolUse(input: HookInput, { base, env }: HookDeps): Promise<HookOutput> {
-  const key = scopeKey(input.cwd, input.session_id);
   const log = (msg: string) => debugLog(env, `PostToolUse session=${input.session_id ?? '-'} Bash ${msg}`, base);
-  const before = await takeBashSnapshot(key, toolUseId(input), base);
-  if (!before) return log('skipped: no snapshot taken before this command').then(() => ({}));
-  const after = await snapshotManifests(input.cwd);
-  const changed = changedManifests(before, after);
-  for (const file of changed) await recordManifest(key, file, base);
-  await log(changed.length ? `changed dependency files: ${changed.join(', ')}` : 'changed no dependency files');
-  return {};
+  const dir = bashDir(input.session_id, toolUseId(input), base);
+  const pre = await takeBashPre(dir);
+  if (!pre) {
+    await discard(dir);
+    return log('skipped: no snapshot taken before this command').then(() => ({}));
+  }
+  // `cd` inside the command moves input.cwd; the workspace is where the command started.
+  const key = scopeKey(pre.cwd, input.session_id);
+  try {
+    if (pre.tree === null) {
+      const changed = changedManifests(pre.manifests ?? {}, await snapshotManifests(pre.cwd));
+      for (const file of changed) await recordManifest(key, file, base);
+      await log(changed.length ? `changed dependency files: ${changed.join(', ')}` : 'changed no dependency files');
+      return {};
+    }
+    const workDir = join(dir, 'git');
+    const after = await snapshot(pre.cwd, workDir);
+    if (!after) return log('skipped: no git snapshot after this command').then(() => ({}));
+    const list = await changes(pre.cwd, workDir, pre.tree, after, wantRanges);
+    await recordBashChanges(list, key, { sessionId: input.session_id, workspace: pre.cwd }, { base, env }, log);
+    return {};
+  } finally {
+    await discard(dir);
+  }
+}
+
+async function recordBashChanges(
+  list: FileChange[],
+  key: string,
+  { sessionId, workspace }: { sessionId?: string; workspace: string },
+  { base, env }: Pick<HookDeps, 'base' | 'env'>,
+  log: (msg: string) => Promise<void>,
+): Promise<void> {
+  const logging = hookLogPath(env) !== null;
+  let tracked: Tracked = logging ? await loadTracked(key, base) : {};
+  const original = tracked;
+  const outcomes: Outcome[] = [];
+  let code = 0;
+  let dependency = 0;
+  for (const { kind, file, oldFile, ranges } of list) {
+    if (isManifestFile(file) || (oldFile && isManifestFile(oldFile))) {
+      await recordManifest(key, file, base);
+      dependency += 1;
+    }
+    if (kind === 'renamed' && oldFile && (await moveEdit(key, oldFile, file, base))) {
+      tracked = renameFile(tracked, oldFile, file);
+      await log(`${oldFile} renamed to ${file}; record moved`);
+    }
+    if (kind === 'deleted' && (await listEdits(key, base)).some((e) => e.file === file)) {
+      // A deliberate delete is not a scan failure: drop the record so Stop reports nothing missing.
+      const settled = flush(tracked, nowIso(), { file, failed: true });
+      tracked = settled.tracked;
+      outcomes.push(...settled.outcomes);
+      await removeEdit(key, file, base);
+      await log(`${file} deleted; record dropped`);
+    }
+    if (ranges.length > 0) {
+      await recordEdit(key, file, ranges, base);
+      await log(`${file} recorded ${spans(ranges)}`);
+      code += 1;
+    }
+  }
+  if (logging) {
+    if (tracked !== original) await saveTracked(key, tracked, base);
+    await writeOutcomes(env, outcomes, { sessionId, workspace });
+  }
+  await log(`changed ${list.length} file(s): ${code} code recorded, ${dependency} dependency`);
 }
 
 async function onSessionStart(input: HookInput, { base, env }: HookDeps): Promise<HookOutput> {
@@ -369,6 +442,8 @@ export async function handle(input: HookInput, deps: Partial<HookDeps> = {}): Pr
       return input.tool_name === 'Bash' ? onBashPreToolUse(input, ctx) : {};
     case 'PostToolUse':
       return input.tool_name === 'Bash' ? onBashPostToolUse(input, ctx) : onPostToolUse(input, ctx);
+    case 'PostToolUseFailure':
+      return input.tool_name === 'Bash' ? onBashPostToolUse(input, ctx) : {};
     case 'Stop':
       return onStop(input, ctx);
     default:
