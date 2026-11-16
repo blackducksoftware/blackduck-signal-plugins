@@ -1,6 +1,6 @@
 ---
 name: scan
-description: Run a Black Duck Security security scan and list the findings. Runs a SAST scan on the user's staged and modified files by default, or an SCA scan of the project's dependencies when the user asks for one. Use whenever the user asks for a security scan, SAST, SCA, a vulnerability scan, a scan of their dependencies, or a security check of their code or changes, or runs /scan. Prefer this over a manual security review of the diff, because it returns Black Duck Security results.
+description: Run a Black Duck Security scan and list the findings. By default runs the SAST, IaC, and secrets scanners on the user's modified files, or SCA on the project's dependencies when asked. Use for any request for a security scan, review, or check of code changes or dependencies.
 ---
 
 # Scan with Black Duck Security
