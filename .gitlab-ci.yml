@@ -55,21 +55,35 @@ publish_to_artifactory:
   needs: [validate_plugin]
   variables:
     ARTIFACTORY_URL: https://artifactory.tools.duckutil.net/artifactory/bds-integrations-agentic/claude-code-plugin
+    GIT_DEPTH: 0  # Full history so the commit count is accurate
   script:
-    - apk add --no-cache zip curl jq
-    - VERSION=$(jq -r .version plugins/blackduck/.claude-plugin/plugin.json)
-    - ZIP="blackduck-marketplace-${VERSION}-${CI_COMMIT_SHORT_SHA}.zip"
+    - apk add --no-cache zip curl jq git
+    - git config --global --add safe.directory "$CI_PROJECT_DIR"
+    - BASE_VERSION=$(jq -r .version plugins/blackduck/.claude-plugin/plugin.json)
+    - COMMIT_COUNT=$(git rev-list --count --first-parent HEAD)
+    - VERSION="${BASE_VERSION}-build.${COMMIT_COUNT}"
+    - echo "🔢 Version $VERSION"
+    # Stamp the incremented version into the packaged manifest only (not committed back)
+    - jq --arg v "$VERSION" '.version=$v' plugins/blackduck/.claude-plugin/plugin.json > plugin.json.tmp
+    - mv plugin.json.tmp plugins/blackduck/.claude-plugin/plugin.json
+    - echo "$CI_COMMIT_SHORT_SHA" > lastpush
+    - ZIP="blackduck-marketplace-${VERSION}.zip"
     - echo "📦 Packaging $ZIP"
-    - zip -r "$ZIP" .claude-plugin plugins
+    - zip -r "$ZIP" .claude-plugin plugins lastpush
     - unzip -l "$ZIP"
-    - SHA256=$(sha256sum "$ZIP" | cut -d' ' -f1)
-    - echo "⬆️ Uploading to ${ARTIFACTORY_URL}/${ZIP}"
     - |
-      curl --fail --show-error --silent -X PUT \
-        -H "Authorization: Bearer ${ARTIFACTORY_AUTH_TOKEN}" \
-        -H "X-Checksum-Sha256: ${SHA256}" \
-        -T "$ZIP" "${ARTIFACTORY_URL}/${ZIP}"
-    - echo "✅ Uploaded ${ARTIFACTORY_URL}/${ZIP}"
+      upload() {
+        local file="$1"
+        local sha256
+        sha256=$(sha256sum "$file" | cut -d' ' -f1)
+        echo "⬆️ Uploading to ${ARTIFACTORY_URL}/${file}"
+        curl --fail --show-error --silent -X PUT \
+          -H "Authorization: Bearer ${ARTIFACTORY_AUTH_TOKEN}" \
+          -H "X-Checksum-Sha256: ${sha256}" \
+          -T "$file" "${ARTIFACTORY_URL}/${file}"
+        echo "✅ Uploaded ${ARTIFACTORY_URL}/${file}"
+      }
+    - upload "$ZIP"
   artifacts:
     paths:
       - "*.zip"
