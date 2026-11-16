@@ -25,6 +25,21 @@ export type ScanFailure =
 
 export type ScanResult = { status: 'ok'; issues: Issue[] } | ScanFailure;
 
+/** One hunk header: `oldLines` lines at `oldStart` became `newLines` lines at `newStart` (1-based). */
+export type Hunk = { oldStart: number; oldLines: number; newStart: number; newLines: number };
+
+/** One file changed between two snapshots. Paths are absolute. */
+export type FileChange = {
+  kind: 'added' | 'modified' | 'renamed' | 'deleted' | 'mode';
+  file: string;
+  /** Renames only: the path before the rename. */
+  oldFile?: string;
+  /** New-side changed lines; empty for deleted, mode-only and pure renames, and for files `wantRanges` rejects. */
+  ranges: Range[];
+  /** The `-U0` hunk headers the ranges came from, for shifting earlier ranges. Empty when no diff ran. */
+  hunks: Hunk[];
+};
+
 /** An edited file and the lines changed in it. */
 export type EditRecord = {
   file: string;
