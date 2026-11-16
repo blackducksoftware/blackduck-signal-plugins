@@ -1,9 +1,13 @@
 {
   "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
   "name": "blackduck",
-  "description": "A greeting plugin to learn the basics",
-  "version": "0.0.1",
+  "title": "Black Duck",
+  "description": "Black Duck plugin for Claude with SCA and SAST scanning",
+  "version": "0.1.0",
   "author": {
-    "name": "Black Duck Inc."
-  }
+    "name": "Black Duck Software, Inc.",
+    "url": "https://www.blackduck.com"
+  },
+  "license": "Apache-2.0",
+  "keywords": ["black duck", "security", "vulnerability", "sca", "sast", "remediation"]
 }
