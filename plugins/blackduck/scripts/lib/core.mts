@@ -19,8 +19,9 @@ import { isManifestFile } from './manifests.mts';
 import { changedManifests, snapshotManifests } from './manifest-snapshot.mts';
 import { addedLines, rangesForWrite, shiftRanges, mergeRanges } from './ranges.mts';
 import {
-  bashDir, lockEdit, moveEdit, readEditUnlocked, recordChangeUnlocked, recordEditUnlocked, recordFailure, recordManifest,
-  removeEdit, saveBashPre, scopeKey, storeDir, takeBashPre, updateTracked, writeEditUnlocked, listEdits,
+  bashDir, claimBashPre, listWindows, lockEdit, moveEdit, readEditUnlocked, recordChangeUnlocked, recordEditUnlocked,
+  recordFailure, recordManifest, removeEdit, saveBashPre, scopeKey, STALE_STATE_MS, storeDir, takeBashPre, updateBashPre,
+  updateTracked, writeEditUnlocked, listEdits,
 } from './state.mts';
 import { flush, renameFile } from './tracking.mts';
 import type { EditRecord, Env, FileChange, Hunk, Outcome, Range, Tracked, WindowPre } from './types.mts';
@@ -82,7 +83,7 @@ export function usesGit(ws: Workspace): Promise<boolean> {
 /** Start a command window: snapshot the root and save its before-state under `id`. */
 export async function beginWindow(ws: Workspace, id: string, meta?: Record<string, string>): Promise<void> {
   const dir = bashDir(ws.session, id, ws.base);
-  const extra = meta ? { meta } : {};
+  const extra = { id, ...(meta ? { meta } : {}) };
   if (!ws.git) {
     await saveBashPre(dir, { root: ws.root, tree: null, manifests: await snapshotManifests(ws.root), ...extra });
     await ws.log('pre: git scanning disabled; dependency files compared by file listing');
@@ -107,32 +108,143 @@ export async function beginWindow(ws: Workspace, id: string, meta?: Record<strin
 /** End a window: snapshot again, diff, record every change, then discard the window. It ends the way it was opened. */
 export async function endWindow(ws: Workspace, id: string): Promise<void> {
   const dir = bashDir(ws.session, id, ws.base);
-  const pre = await takeBashPre(dir);
+  // Whoever claims the window records it; a Stop recovering the same window finds nothing left.
+  const pre = await claimBashPre(dir);
+  if (!pre) {
+    await ws.log('skipped: no snapshot taken before this command');
+    return;
+  }
   try {
-    if (!pre) {
-      await ws.log('skipped: no snapshot taken before this command');
-      return;
-    }
-    // A cd inside the command can move the caller's root; the window belongs to where it was opened.
-    const at: Workspace = pre.root === ws.root ? ws : { ...ws, root: pre.root, key: scopeKey(pre.root, ws.session) };
-    if (pre.tree === null) {
-      await endWithoutTree(at, id, pre);
-      return;
-    }
-    const after = await snapshot(at.root, join(dir, 'git'), store(at));
-    if (after.reason !== undefined) {
-      await failWindow(at, id, after.reason === 'failed' ? after.detail : 'no longer a git repository');
-      return;
-    }
-    const diff = await changes(at.root, store(at), pre.tree, after.tree, wantRanges);
-    if ('failed' in diff) {
-      await failWindow(at, id, diff.failed);
-      return;
-    }
-    await recordFromDiff(at, diff.list);
+    await settleWindow(ws, dir, id, pre);
   } finally {
     await discard(dir);
   }
+}
+
+/** The window belongs to where it was opened: a cd inside the command can move the caller's root. */
+const windowWorkspace = (ws: Workspace, pre: WindowPre): Workspace =>
+  pre.root === ws.root ? ws : { ...ws, root: pre.root, key: scopeKey(pre.root, ws.session) };
+
+/** Diffs a claimed window's before-state against now and records it. Returns the number of changed files. */
+async function settleWindow(ws: Workspace, dir: string, id: string, pre: WindowPre): Promise<number> {
+  const at = windowWorkspace(ws, pre);
+  if (pre.tree === null) {
+    await endWithoutTree(at, id, pre);
+    return 0;
+  }
+  const after = await snapshot(at.root, join(dir, 'git'), store(at));
+  if (after.reason !== undefined) {
+    await failWindow(at, id, after.reason === 'failed' ? after.detail : 'no longer a git repository');
+    return 0;
+  }
+  const diff = await changes(at.root, store(at), pre.tree, after.tree, wantRanges);
+  if ('failed' in diff) {
+    await failWindow(at, id, diff.failed);
+    return 0;
+  }
+  await recordFromDiff(at, diff.list);
+  return diff.list.length;
+}
+
+/**
+ * A background command's Post fires at launch, so its window stays open: the folder keeps the before-tree and the
+ * changes wait for a Stop after the command ends. A window with no tree has nothing to diff later and ends at once.
+ */
+export async function markBackground(ws: Workspace, id: string, meta: Record<string, string>): Promise<void> {
+  const dir = bashDir(ws.session, id, ws.base);
+  const pre = await takeBashPre(dir);
+  if (pre && pre.tree === null) {
+    await endWindow(ws, id);
+    return;
+  }
+  const marked = await updateBashPre(dir, async (current) => ({ ...current, meta: { ...current.meta, ...meta } }));
+  await ws.log(
+    marked ? `${id} running in background; changes deferred to the Stop after it ends` : 'skipped: no snapshot taken before this command',
+  );
+}
+
+// ---- recovery at Stop ----
+
+export type RunningTask = { id: string; type: string; command?: string };
+/** `known` is false when the host did not say which tasks are running. */
+export type Running = { known: boolean; tasks: RunningTask[] };
+
+const RECOVERY_RESERVE_MS = 10_000; // recovery starts no new window with less than this left of the scan deadline
+
+const stillRunning = (pre: WindowPre, { tasks }: Running) =>
+  tasks.some(
+    (t) =>
+      (pre.meta?.background !== undefined && t.id === pre.meta.background) ||
+      (t.type === 'shell' && pre.meta?.command !== undefined && t.command === pre.meta.command),
+  );
+
+type Plan = { dir: string; pre: WindowPre; label: 'background' | 'cancelled' | 'span' };
+
+/** This session's windows in this root that need work now, and how many wait for a running background command. */
+async function planRecovery(ws: Workspace, running: Running): Promise<{ plans: Plan[]; waiting: number }> {
+  const plans: Plan[] = [];
+  let waiting = 0;
+  for (const { dir, pre, ageMs } of await listWindows(ws.base)) {
+    if (pre.root !== ws.root || pre.meta?.session !== ws.session) continue;
+    if (ageMs > STALE_STATE_MS) {
+      await discard(dir);
+      continue;
+    }
+    if (pre.meta?.background !== undefined) {
+      if (!running.known) plans.push({ dir, pre, label: 'span' });
+      else if (stillRunning(pre, running)) waiting += 1;
+      else plans.push({ dir, pre, label: 'background' });
+    } else if (pre.meta?.agent !== undefined && running.known && running.tasks.some((t) => t.type === 'subagent')) {
+      // The subagent's own Post is still to come.
+    } else {
+      plans.push({ dir, pre, label: 'cancelled' });
+    }
+  }
+  return { plans, waiting };
+}
+
+/**
+ * Records the changes of windows whose Post never came (a cancelled command) or will not come (a background command that
+ * ended), and defers a background command that is still running. Returns how many windows are waiting.
+ */
+async function recoverWindows(ws: Workspace, running: Running, { now, t0 }: { now: () => number; t0: number }): Promise<number> {
+  const { plans, waiting } = await planRecovery(ws, running);
+  for (const [i, { dir, pre, label }] of plans.entries()) {
+    if (t0 + SCAN_DEADLINE_MS - now() < RECOVERY_RESERVE_MS) {
+      await ws.log(`recovery deferred: ${plans.length - i} window(s) left for the next Stop`);
+      break;
+    }
+    const id = pre.id ?? dir;
+    if (label === 'span') {
+      // Whether the command ended is unknown: take what changed since the last Stop and move the window's start up.
+      let count = 0;
+      await updateBashPre(dir, async (current) => {
+        const at = windowWorkspace(ws, current);
+        const after = current.tree === null ? null : await snapshot(at.root, join(dir, 'git'), store(at));
+        if (!after || after.reason !== undefined || current.tree === null) return null;
+        const diff = await changes(at.root, store(at), current.tree, after.tree, wantRanges);
+        if ('failed' in diff) {
+          await failWindow(at, id, diff.failed);
+          return null;
+        }
+        await recordFromDiff(at, diff.list);
+        count = diff.list.length;
+        return { ...current, tree: after.tree };
+      });
+      await ws.log(`recovered background command ${id} so far: ${count} file(s)`);
+      continue;
+    }
+    // The first to claim the window records it: a Post arriving during this Stop finds nothing left.
+    const claimed = await claimBashPre(dir);
+    if (!claimed) continue;
+    try {
+      const count = await settleWindow(ws, dir, id, claimed);
+      await ws.log(`recovered ${label} command ${id}: ${count} file(s)`);
+    } finally {
+      await discard(dir);
+    }
+  }
+  return waiting;
 }
 
 async function endWithoutTree(ws: Workspace, id: string, pre: WindowPre): Promise<void> {
@@ -498,9 +610,14 @@ function mergeTracked(loaded: Tracked, mine: Tracked): (current: Tracked) => Tra
 }
 
 /** The Stop decision: scan the records, return a block and reason, or notes. `displayDir` only shapes paths in text. */
-export async function decide(ws: Workspace, deps: ScanDeps, displayDir: string): Promise<Decision> {
+export async function decide(ws: Workspace, deps: ScanDeps, displayDir: string, running?: Running): Promise<Decision> {
   const { key, base, env, log } = ws;
   const t0 = deps.now();
+  let waiting = 0;
+  if (ws.git) waiting = await recoverWindows(ws, running ?? { known: false, tasks: [] }, { now: deps.now, t0 });
+  else await log('recovery skipped: git scanning disabled');
+  const deferred =
+    waiting > 0 ? `Black Duck: ${waiting} background command(s) still running; their changes will be scanned when they finish.` : null;
   // Outcome tracking (BLACKDUCK_AGENTIC_HOOK_LOG) is entirely skipped when logging is off.
   const logging = hookLogPath(env) !== null;
   const loaded: Tracked = logging ? await loadTracked(key, base) : {};
@@ -530,14 +647,14 @@ export async function decide(ws: Workspace, deps: ScanDeps, displayDir: string):
   if (edits.length === 0) {
     await allow();
     await log('no edits recorded; allowing stop');
-    return { notes: notes(gitNote, dependencyNote) };
+    return { notes: notes(gitNote, dependencyNote, deferred) };
   }
 
   if ((await getStopCycles(key, base)) >= MAX_STOP_CYCLES) {
     if (!logging) {
       await allow();
       await log('round cap reached; allowing stop');
-      return { notes: notes(CAP_MESSAGE, gitNote, dependencyNote) };
+      return { notes: notes(CAP_MESSAGE, gitNote, dependencyNote, deferred) };
     }
     // One last scan, only so the third attempt can be judged fixed or unresolved.
     const scanned = await scanEdits(edits, { ...deps, t0, log });
@@ -548,7 +665,7 @@ export async function decide(ws: Workspace, deps: ScanDeps, displayDir: string):
     await allow();
     await log(`round cap reached; final check logged ${outcomes.length} outcome(s); allowing stop`);
     const capNote = outcomes.some((o) => o.outcome === 'unresolved') ? CAP_MESSAGE : null;
-    return { notes: notes(capNote, notAnalysedNote(scanned.notAnalysed, displayDir, scanned.failure), gitNote, dependencyNote) };
+    return { notes: notes(capNote, notAnalysedNote(scanned.notAnalysed, displayDir, scanned.failure), gitNote, dependencyNote, deferred) };
   }
 
   const floor = rank(minSeverity(env));
@@ -580,7 +697,7 @@ export async function decide(ws: Workspace, deps: ScanDeps, displayDir: string):
     await record();
     await allow();
     await log(`decision=allow (no findings ${all ? 'in file' : 'on changed lines'})`);
-    return { notes: notes(note, gitNote, dependencyNote) };
+    return { notes: notes(note, gitNote, dependencyNote, deferred) };
   }
   if (logging) {
     tracked = markShown(tracked, findings, nowIso());
@@ -589,7 +706,7 @@ export async function decide(ws: Workspace, deps: ScanDeps, displayDir: string):
   await record();
   const round = await bumpStopCycles(key, base);
   await log(`decision=block round ${round}/${MAX_STOP_CYCLES} findings=${findings.length}`);
-  const reason = [buildReason(findings, displayDir, all), ...notes(note, gitNote)].join('\n\n');
+  const reason = [buildReason(findings, displayDir, all), ...notes(note, gitNote, deferred)].join('\n\n');
   return { decision: 'block', reason };
 }
 

@@ -47,6 +47,8 @@ export type FileChange = {
 
 /** State saved when a command window opens: where it started, and either a git tree or the dependency-file hashes. */
 export type WindowPre = {
+  /** The window's id, as its caller named it. */
+  id?: string;
   root: string;
   /** Tree of the working folder; null outside a repository, when the snapshot failed, or with git scanning off. */
   tree: string | null;
@@ -54,7 +56,7 @@ export type WindowPre = {
   manifests?: Record<string, string | null>;
   /** Set when the snapshot failed inside a repository. */
   failed?: string;
-  /** Opaque strings from the caller. */
+  /** Strings from the caller, plus the session that opened the window. */
   meta?: Record<string, string>;
 };
 

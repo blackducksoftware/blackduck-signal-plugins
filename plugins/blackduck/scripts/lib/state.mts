@@ -10,6 +10,9 @@ const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 
 const DIR_PREFIX = 'blackduck-sigma-';
 
+/** State folders, and command windows, untouched for this long are abandoned. */
+export const STALE_STATE_MS = 7 * 24 * 3600 * 1000;
+
 // State is keyed by workspace plus session, so concurrent sessions in one directory stay apart.
 // Without a session id it falls back to the workspace alone.
 export function scopeKey(workspace: string, sessionId?: string): string {
@@ -255,10 +258,56 @@ export async function saveBashPre(dir: string, pre: WindowPre): Promise<void> {
   await writeAtomic(join(dir, 'pre.json'), JSON.stringify(pre));
 }
 
+const validPre = (pre: any): pre is WindowPre => typeof pre?.root === 'string' && (pre.tree === null || typeof pre.tree === 'string');
+
 // Null when absent or malformed. The folder is left for the caller to discard.
 export async function takeBashPre(dir: string): Promise<WindowPre | null> {
   const pre = await readJson(join(dir, 'pre.json'));
-  return typeof pre?.root === 'string' && (pre.tree === null || typeof pre.tree === 'string') ? pre : null;
+  return validPre(pre) ? pre : null;
+}
+
+// A window is consumed by whoever renames its pre.json away while holding the window's lock.
+const preLock = (dir: string) => join(dir, 'pre.json');
+
+/** Consumes the window: the one caller that gets it records it. Null for everyone else. */
+export async function claimBashPre(dir: string): Promise<WindowPre | null> {
+  // No lock without a window: locking would recreate a folder another process just discarded.
+  if (!(await takeBashPre(dir))) return null;
+  return withLock(preLock(dir), async () => {
+    const pre = await takeBashPre(dir);
+    if (!pre) return null;
+    await rename(join(dir, 'pre.json'), join(dir, 'pre.taken.json'));
+    return pre;
+  });
+}
+
+/** A locked read-modify-write of a window's pre.json. `fn` returns the new state, or null to leave it. True when written. */
+export async function updateBashPre(dir: string, fn: (pre: WindowPre) => Promise<WindowPre | null>): Promise<boolean> {
+  if (!(await takeBashPre(dir))) return false;
+  return withLock(preLock(dir), async () => {
+    const pre = await takeBashPre(dir);
+    const next = pre ? await fn(pre) : null;
+    if (!next) return false;
+    await writeAtomic(join(dir, 'pre.json'), JSON.stringify(next));
+    return true;
+  });
+}
+
+/** Every command window on disk, with the age of its before-state. Windows of any session and root. */
+export async function listWindows(base: string = tmpdir()): Promise<Array<{ dir: string; pre: WindowPre; ageMs: number }>> {
+  let names;
+  try {
+    names = await readdir(base);
+  } catch {
+    return [];
+  }
+  const windows = [];
+  for (const name of names.filter((n) => n.startsWith(`${DIR_PREFIX}bash-`)).sort()) {
+    const dir = join(base, name);
+    const pre = await takeBashPre(dir);
+    if (pre) windows.push({ dir, pre, ageMs: Date.now() - (await mtimeMs(join(dir, 'pre.json'))) });
+  }
+  return windows;
 }
 
 // ---- stop cycles and tracked issues ----

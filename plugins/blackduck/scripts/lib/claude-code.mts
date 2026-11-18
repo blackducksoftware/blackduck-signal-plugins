@@ -3,12 +3,12 @@ import { realpath, readFile } from 'node:fs/promises';
 import { isAbsolute, resolve } from 'node:path';
 import { debugLog } from './debug-log.mts';
 import {
-  beginWindow, decide, endWindow, isCodeFile, openWorkspace, recordBaseContent, recordContentChange, recordSearchedChange,
-  spans, usesGit, type Workspace,
+  beginWindow, decide, endWindow, isCodeFile, markBackground, openWorkspace, recordBaseContent, recordContentChange,
+  recordSearchedChange, spans, usesGit, type Running, type RunningTask, type Workspace,
 } from './core.mts';
 import { isManifestFile } from './manifests.mts';
 import { mergeRanges, rangesForEdit, rangesForWrite } from './ranges.mts';
-import { clearSession, pruneStale, recordManifest } from './state.mts';
+import { clearSession, pruneStale, recordManifest, STALE_STATE_MS } from './state.mts';
 import type { Env, HookDeps, Hunk, Range } from './types.mts';
 
 /** A Claude Code `structuredPatch` entry: a hunk with context lines. */
@@ -18,17 +18,19 @@ export type PatchHunk = Hunk & { lines: string[] };
 export type HookInput = {
   hook_event_name?: string;
   tool_name?: string;
-  tool_input?: { file_path?: string; content?: string; new_string?: string };
+  tool_input?: { file_path?: string; content?: string; new_string?: string; command?: string };
   cwd: string;
   session_id?: string;
   tool_use_id?: string;
-  tool_response?: { type?: string; structuredPatch?: unknown; originalFile?: unknown };
+  tool_response?: { type?: string; structuredPatch?: unknown; originalFile?: unknown; backgroundTaskId?: unknown };
   source?: string;
+  agent_id?: string;
+  /** Stop and SubagentStop: the tasks in flight, each with `id`, `type`, `status` and `command`. */
+  background_tasks?: Array<{ id?: unknown; type?: unknown; status?: unknown; command?: unknown }>;
 };
 
 export type HookOutput = { decision?: 'block'; reason?: string; systemMessage?: string };
 
-const STALE_STATE_MS = 7 * 24 * 3600 * 1000;
 export const SESSION_BANNER = 'Black Duck: this session is protected. Platform security guardrails have been injected, and your changes are scanned for security issues.';
 export const GIT_SCAN_OFF = 'Git scanning is off (BLACKDUCK_SAST_DISABLE_GIT_SCAN): changes made by shell commands are not scanned; only Edit and Write changes are.';
 
@@ -121,17 +123,47 @@ async function onSessionStart(input: HookInput, deps: HookDeps): Promise<HookOut
 
 const windowId = (input: HookInput) => input.tool_use_id ?? 'none';
 
+/** The strings a window keeps so a later Stop can tell whose it is and whether its command is still running. */
+function windowMeta(input: HookInput): Record<string, string> {
+  const meta: Record<string, string> = {};
+  if (input.session_id) meta.session = input.session_id;
+  if (input.agent_id) meta.agent = input.agent_id;
+  return meta;
+}
+
 async function onBashPre(input: HookInput, deps: HookDeps): Promise<HookOutput> {
   const ws = await workspace(input, deps, 'PreToolUse');
-  await beginWindow({ ...ws, log: (m) => ws.log(`Bash ${m}`) }, windowId(input));
+  await beginWindow({ ...ws, log: (m) => ws.log(`Bash ${m}`) }, windowId(input), windowMeta(input));
   return {};
 }
 
 // Also runs for PostToolUseFailure: a command that exits non-zero has still changed files.
 async function onBashPost(input: HookInput, deps: HookDeps): Promise<HookOutput> {
   const ws = await workspace(input, deps, 'PostToolUse');
-  await endWindow({ ...ws, log: (m) => ws.log(`Bash ${m}`) }, windowId(input));
+  const log = { ...ws, log: (m: string) => ws.log(`Bash ${m}`) };
+  const task = input.tool_response?.backgroundTaskId;
+  if (typeof task === 'string' && task !== '') {
+    const meta: Record<string, string> = { background: task };
+    if (typeof input.tool_input?.command === 'string') meta.command = input.tool_input.command;
+    await markBackground(log, windowId(input), meta);
+    return {};
+  }
+  await endWindow(log, windowId(input));
   return {};
+}
+
+/** Maps a Stop payload's `background_tasks` to the core's list of running tasks. */
+export function runningTasks(input: HookInput): Running {
+  const list = input.background_tasks;
+  if (!Array.isArray(list)) return { known: false, tasks: [] };
+  const tasks: RunningTask[] = [];
+  for (const t of list) {
+    if (!t || typeof t !== 'object' || typeof t.id !== 'string') continue;
+    // A task listed as finished is not running, whatever the host keeps listing.
+    if (typeof t.status === 'string' && t.status !== 'running') continue;
+    tasks.push({ id: t.id, type: typeof t.type === 'string' ? t.type : '', ...(typeof t.command === 'string' ? { command: t.command } : {}) });
+  }
+  return { known: true, tasks };
 }
 
 async function onEditWrite(input: HookInput, deps: HookDeps): Promise<HookOutput> {
@@ -186,7 +218,7 @@ async function onEditWrite(input: HookInput, deps: HookDeps): Promise<HookOutput
 
 async function onStop(input: HookInput, deps: HookDeps): Promise<HookOutput> {
   const ws = await workspace(input, deps, 'Stop');
-  const decision = await decide(ws, { runSigmaBatch: deps.runSigmaBatch, now: deps.now }, input.cwd);
+  const decision = await decide(ws, { runSigmaBatch: deps.runSigmaBatch, now: deps.now }, input.cwd, runningTasks(input));
   if ('decision' in decision) return { decision: 'block', reason: decision.reason };
   return decision.notes.length ? { systemMessage: decision.notes.join('\n') } : {};
 }
