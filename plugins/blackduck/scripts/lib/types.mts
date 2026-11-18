@@ -104,6 +104,18 @@ export type Outcome = {
 
 export type Env = Record<string, string | undefined>;
 
+/** The result of one Sigma install. `missing` lists paths looked at; `failures` says what failed. */
+export type InstallOutcome =
+  | { ok: true; path: string; version: string; downloaded: boolean }
+  | { ok: false; exit?: number | null; detail?: string; missing: string[]; failures: string[] };
+
+/** The Sigma a scan uses, or where the hook looked and what failed. */
+export type SigmaResolution =
+  | { path: string; source: 'override' }
+  | { path: string; version: string; source: 'installed' }
+  | { path: string; version: string; source: 'fallback'; warning: string }
+  | { missing: string[]; failures: string[] };
+
 /** Injectable dependencies of `handle`. */
 export type HookDeps = {
   /** State directory; defaults to the OS temp dir. */
@@ -112,6 +124,8 @@ export type HookDeps = {
   runSigmaBatch: typeof import('./sigma.mts').runSigmaBatch;
   /** Clock in milliseconds, for the scan deadline. */
   now: () => number;
+  /** Starts a Sigma install for the workspace root without waiting for it. */
+  startInstall: (root: string) => void;
 };
 
 export type NotScannableReason = 'missing' | 'unreadable' | 'empty';

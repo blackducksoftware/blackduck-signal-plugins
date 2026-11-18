@@ -28,7 +28,8 @@ test('the hook starts through the hooks.json command with no stderr', () => {
       cwd,
       input: JSON.stringify(input),
       encoding: 'utf8',
-      env: { ...process.env, TMPDIR: tmp, PATH: `${dirname(process.execPath)}:${process.env.PATH}` },
+      // A set override keeps SessionStart from starting a real Sigma install.
+      env: { ...process.env, TMPDIR: tmp, BLACKDUCK_SIGMA_PATH: process.execPath, PATH: `${dirname(process.execPath)}:${process.env.PATH}` },
     });
     assert.equal(run.status, 0);
     assert.equal(run.stderr, '');

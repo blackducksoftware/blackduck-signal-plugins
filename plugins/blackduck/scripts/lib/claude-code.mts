@@ -1,6 +1,7 @@
 // Claude Code adapter: maps a hook payload to core calls, and the core's decision back to hook output.
 import { realpath, readFile } from 'node:fs/promises';
 import { isAbsolute, resolve } from 'node:path';
+import { sanitize } from './bridge.mts';
 import { debugLog } from './debug-log.mts';
 import {
   beginWindow, decide, endWindow, isCodeFile, markBackground, openWorkspace, recordBaseContent, recordContentChange,
@@ -118,6 +119,13 @@ async function onSessionStart(input: HookInput, deps: HookDeps): Promise<HookOut
   if (cleared) await clearSession(ws.key, deps.base);
   await pruneStale(STALE_STATE_MS, deps.base);
   await ws.log(`source=${input.source ?? '-'} ${cleared ? 'cleared own state' : 'kept state'}, pruned stale`);
+  if (sanitize(deps.env.BLACKDUCK_SIGMA_PATH)) {
+    await ws.log('Sigma install skipped: BLACKDUCK_SIGMA_PATH is set');
+  } else {
+    // Not awaited: a cold install takes about 16 s.
+    deps.startInstall(ws.root);
+    await ws.log('Sigma install started in the background');
+  }
   return { systemMessage: ws.git ? SESSION_BANNER : `${SESSION_BANNER} ${GIT_SCAN_OFF}` };
 }
 

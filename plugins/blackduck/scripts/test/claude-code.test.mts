@@ -48,6 +48,7 @@ function setup({ repo = true, env = {} as Env, content = 'line1\nline2\nline3\nl
   const deps: Partial<HookDeps> = {
     base,
     env: { BLACKDUCK_SAST_DEBUG: '1', ...env },
+    startInstall: () => {},
     runSigmaBatch: async (paths): Promise<ScanResult> => ({ status: 'ok', issues: lines.map((l) => ({ ...issue(l), file: paths[0]! })) }),
   };
   const log = () => (existsSync(logPath(base)) ? readFileSync(logPath(base), 'utf8') : '');
@@ -253,6 +254,22 @@ test('SessionStart announces that git scanning is off', async () => {
   const out = await handle(stop(c.root), on);
   assert.equal(out.decision, 'block');
   assert.doesNotMatch(`${out.reason ?? ''}${out.systemMessage ?? ''}`, /BLACKDUCK_SAST_DISABLE_GIT_SCAN/);
+});
+
+test('SessionStart starts the Sigma install and does not wait for it', async () => {
+  const c = setup();
+  const roots: string[] = [];
+  const startInstall = (root: string) => void roots.push(root);
+  const start: HookInput = { hook_event_name: 'SessionStart', cwd: c.root, session_id: SESSION, source: 'startup' };
+  const out = await handle(start, { ...c.deps, startInstall });
+  assert.equal(out.systemMessage, SESSION_BANNER);
+  assert.deepEqual(roots, [c.root]);
+  assert.match(c.log(), /Sigma install started in the background/);
+
+  const off = await handle(start, { ...withEnv(c, { BLACKDUCK_SIGMA_PATH: '/opt/sigma' }), startInstall });
+  assert.equal(off.systemMessage, SESSION_BANNER);
+  assert.deepEqual(roots, [c.root], 'not started with BLACKDUCK_SIGMA_PATH set');
+  assert.match(c.log(), /Sigma install skipped: BLACKDUCK_SIGMA_PATH is set/);
 });
 
 test('a window ends the way its Pre opened it', async () => {

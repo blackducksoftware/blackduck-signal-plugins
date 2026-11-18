@@ -55,6 +55,7 @@ function setup(content = 'line1\nline2\nline3\nline4\n'): Harness {
   const deps: Partial<HookDeps> = {
     base,
     env: {},
+    startInstall: () => {},
     runSigmaBatch: async (paths, opts) => {
       calls.push({ paths, opts });
       scans.push(...paths);
