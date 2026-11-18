@@ -201,6 +201,30 @@ test('the git-scan switch turns off Bash code detection only', async () => {
     assert.ok(!existsSync(storeDir(key(c), c.base)), `${value}: no session object store`);
   }
 
+  // An Edit whose original content is not the recorded base spawns no git process with the switch on.
+  const insertTop: PatchHunk[] = [
+    { oldStart: 1, oldLines: 3, newStart: 1, newLines: 4, lines: ['+top', ' line1', ' changed', ' line3'] },
+  ];
+  const unseen = 'line1\nchanged!\nline3\nline4\n';
+  for (const storeWritten of [false, true]) {
+    const c = setup();
+    const on = withEnv(c, { BLACKDUCK_SAST_DISABLE_GIT_SCAN: '1' });
+    const file = join(c.root, 'app.js');
+    writeFileSync(file, 'line1\nchanged\nline3\nline4\n');
+    await handle(
+      edit(c.root, file, 'changed', { structuredPatch: replaceLine2, originalFile: 'line1\nline2\nline3\nline4\n' }),
+      storeWritten ? c.deps : on,
+    );
+    assert.equal(existsSync(storeDir(key(c), c.base)), storeWritten, `store written: ${storeWritten}`);
+    assert.deepEqual(await rangesOf(c, file), [{ start: 2, end: 2 }]);
+
+    writeFileSync(file, 'top\nline1\nchanged\nline3\nline4\n');
+    const spawned = await countGit(() => handle(edit(c.root, file, 'top', { structuredPatch: insertTop, originalFile: unseen }), on));
+    assert.deepEqual(spawned, [], `store written ${storeWritten}: no git process`);
+    assert.match(c.log(), /base version unchecked \(not a git workspace\)/);
+    assert.deepEqual(await rangesOf(c, file), [{ start: 1, end: 1 }, { start: 3, end: 3 }]);
+  }
+
   for (const value of [undefined, '', '0', 'false']) {
     const c = setup({ env: value === undefined ? {} : { BLACKDUCK_SAST_DISABLE_GIT_SCAN: value } });
     const file = join(c.root, 'app.js');

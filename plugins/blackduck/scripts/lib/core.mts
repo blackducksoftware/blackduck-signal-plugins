@@ -387,14 +387,8 @@ export async function recordContentChange(
       } else if (git) {
         earlier = await shiftFromBase(ws, existing, afterId);
       } else {
-        const content = existing.base ? await readBlob(ws.root, store(ws), existing.base) : null;
-        const hunks = content === null ? null : await diffTexts(content, after);
-        if (hunks) {
-          earlier = shiftRanges(existing.ranges, hunks);
-        } else {
-          await ws.log(`${file} base version unchecked (not a git workspace)`);
-          earlier = shiftRanges(existing.ranges, change.hunks);
-        }
+        await ws.log(`${file} base version unchecked (not a git workspace)`);
+        earlier = shiftRanges(existing.ranges, change.hunks);
       }
       await writeEditUnlocked(key, { file, ranges: mergeRanges([...earlier, ...change.added]), base: afterId }, base);
     },
