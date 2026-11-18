@@ -958,3 +958,62 @@ test('Edit and Write without a patch fall back to content search', async () => {
   }
   assert.deepEqual(stderr, []);
 });
+
+// ---- the default scan: Sigma through a fake Bridge ----
+import { recordKey, recordPath, scanLinkPath } from '../lib/sigma-install.mts';
+import { scanFixture } from './fake-bridge.mts';
+
+const CONSOLE = '"${sigma.execution.path}" analyze\nSigma version : 2026.9.1\n\nIdentified\n\n│File Type │Occurrences│\n├──────────┼───────────┤\n│JavaScript│          1│\n\n\nFound 1 issues in 1 second\n';
+
+/** The default runSigmaBatch, scanning `t.file` through a fake Bridge that reports one finding on line 2. */
+function bridged(t: Harness) {
+  const result = JSON.stringify({
+    issues: {
+      issues: [{
+        check_id: 'os_cmd_injection_core_javascript', fingerprint: 'fp1', summary: 'OS Command Injection',
+        severity: { level: 'CRITICAL' }, taxonomies: { cwe: ['78'] }, filepath: t.file,
+        location: { start: { line: 2 }, end: { line: 2 } }, desc: 'Tainted data reaches an OS command.', remediation: 'Sanitize the input.',
+      }],
+    },
+  });
+  const fx = scanFixture({ result, console: CONSOLE });
+  const { runSigmaBatch: _, ...deps } = t.deps;
+  return { fx, deps };
+}
+
+test('hook: a fallback Sigma adds the unconfirmed-version note', async () => {
+  const t = setup();
+  const { fx, deps } = bridged(t);
+  // Linked workspace whose recorded Sigma had a failed reinstall: resolveSigma falls back to it.
+  const env = { BLACKDUCK_HOME: fx.home, POLARIS_SERVER_URL: 'https://polaris.example' };
+  const link = await scanLinkPath(env, t.cwd);
+  mkdirSync(dirname(link), { recursive: true });
+  writeFileSync(link, JSON.stringify({ applicationName: 'app', projectName: 'proj', username: 'jdoe' }));
+  const key = recordKey(env.POLARIS_SERVER_URL, { applicationName: 'app', projectName: 'proj', branchName: 'bdagent_jdoe' });
+  mkdirSync(dirname(recordPath(env)), { recursive: true });
+  writeFileSync(recordPath(env), JSON.stringify({ [key]: { path: fx.sigma, version: '2026.9.1', failed: { at: 'x', detail: 'offline' } } }));
+  const live = { ...deps, env };
+  await handle(post(t.cwd, 'Edit', { file_path: t.file, new_string: 'line2' }), live);
+  const out = await handle(stop(t.cwd), live);
+  assert.equal(out.decision, 'block', 'the finding still blocks');
+  assert.match(out.reason!, /os_cmd_injection_core_javascript/);
+  assert.match(
+    out.reason!,
+    /Black Duck: the Sigma version could not be confirmed with Polaris \(offline\); scanned with the last installed Sigma 2026\.9\.1\./,
+  );
+});
+
+test('hook: the debug log holds the Sigma path, console output and result JSON', async () => {
+  const t = setup();
+  const { fx, deps } = bridged(t);
+  const live = { ...deps, env: { ...fx.env, BLACKDUCK_SAST_DEBUG: '1', POLARIS_ACCESS_TOKEN: 'tok-SECRET-789' } };
+  await handle(post(t.cwd, 'Edit', { file_path: t.file, new_string: 'line2' }), live);
+  const out = await handle(stop(t.cwd), live);
+  assert.equal(out.decision, 'block');
+  const log = logged(t).split('\n');
+  const line = (re: RegExp) => log.filter((l) => re.test(l));
+  assert.equal(line(new RegExp(`Sigma sigma ${fx.sigma.replaceAll('.', '\\.')} source override stage sigma-execution@0\\.0\\.13 requested 1`)).length, 1);
+  assert.equal(line(/Sigma console .*Identified .*│JavaScript│ +1│.*Found 1 issues in 1 second/).length, 1, 'console on one line');
+  assert.equal(line(/Sigma result \{"issues":\{"issues":\[\{"check_id":"os_cmd_injection_core_javascript"/).length, 1, 'result JSON on one line');
+  assert.doesNotMatch(logged(t), /tok-SECRET-789/);
+});

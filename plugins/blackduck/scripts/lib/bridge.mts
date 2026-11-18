@@ -77,6 +77,8 @@ export type StageOptions = {
   /** Variables only the child sees, such as `BRIDGE_polaris_accessToken`. Never written to a file or argv. */
   secretEnv?: Record<string, string>;
   log?: (msg: string) => Promise<void>;
+  /** Reads what the run left in its Bridge home, before the home is removed. */
+  readHome?: (home: string) => Promise<void>;
 };
 
 /** Token variables removed from every child, so a secret reaches Bridge only through `secretEnv`. */
@@ -106,6 +108,7 @@ export async function runStage(bridge: string, stage: string, data: unknown, opt
       });
     });
     const out = await readFile(outFile, 'utf8').then((s) => JSON.parse(s), () => null);
+    await opts.readHome?.(join(tmp, 'home')).catch(() => {});
     return { ...run, out };
   } finally {
     await rm(tmp, { recursive: true, force: true });

@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // Black Duck Sigma SAST hook. PostToolUse records what Claude changed; Stop scans those files
-// with the local Sigma CLI and blocks while Claude's own changes still carry findings.
+// with Sigma through Bridge and blocks while Claude's own changes still carry findings.
 import { spawn } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { dispatch, type HookInput, type HookOutput } from './lib/claude-code.mts';
+import { dispatch, workspaceRoot, type HookInput, type HookOutput } from './lib/claude-code.mts';
 import { debugLog } from './lib/debug-log.mts';
 import { runSigmaBatch as defaultRunSigmaBatch } from './lib/sigma.mts';
 import { installSigma } from './lib/sigma-install.mts';
@@ -28,10 +28,18 @@ export function startInstall(root: string): void {
 }
 
 export async function handle(input: HookInput, deps: Partial<HookDeps> = {}): Promise<HookOutput> {
+  const env = deps.env ?? process.env;
+  const scan: HookDeps['runSigmaBatch'] = async (paths, opts) =>
+    defaultRunSigmaBatch(paths, {
+      ...opts,
+      env,
+      workspaceRoot: await workspaceRoot(input, env),
+      log: (msg) => debugLog(env, `Sigma ${msg}`, deps.base),
+    });
   return dispatch(input, {
     base: deps.base,
-    env: deps.env ?? process.env,
-    runSigmaBatch: deps.runSigmaBatch ?? defaultRunSigmaBatch,
+    env,
+    runSigmaBatch: deps.runSigmaBatch ?? scan,
     now: deps.now ?? Date.now,
     startInstall: deps.startInstall ?? startInstall,
   });

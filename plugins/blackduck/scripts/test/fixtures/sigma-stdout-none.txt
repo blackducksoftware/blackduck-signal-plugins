@@ -1,0 +1,13 @@
+"${sigma.execution.path}" analyze
+Copyright (c) 2026 Black Duck Software, Inc.
+Sigma version : 2026.9.1
+For documentation and support, visit https://docs.blackduck.com/r/sigma/latest/sigma-documentation/sigma-user-guide.html
+By using this software, the user accepts the terms of Black Duck Software's end user software license and maintenance agreement found at: https://www.blackduck.com/company/legal.html
+
+[2026-11-18 21:59:53 (ThreadId(001)|RayonId(None))] WARNING: No such file or directory (os error 2): /work/src/gone.js
+2026-11-18 21:59:53 INFO Analysis done in 1 second
+2026-11-18 21:59:53 INFO Found 0 defects
+!! No file identified in the directory
+
+
+No issues found after 1 second
