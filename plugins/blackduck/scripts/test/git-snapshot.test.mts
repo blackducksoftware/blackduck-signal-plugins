@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { MAX_DIFFED_FILES, changes, discard, snapshot } from '../lib/git-snapshot.mts';
@@ -40,22 +40,30 @@ async function around(
   cwd: string,
   mutate: () => void,
   want: (file: string) => boolean = any,
-  opts?: { maxDiffed?: number },
+  opts?: { maxDiffed?: number; maxBuffer?: number },
 ): Promise<FileChange[]> {
   const workDir = join(temp(), 'work');
   try {
     const before = await snapshot(cwd, workDir);
-    assert.ok(before, 'before snapshot');
+    assert.ok(before.tree, 'before snapshot');
     mutate();
     const after = await snapshot(cwd, workDir);
-    assert.ok(after, 'after snapshot');
-    return await changes(cwd, workDir, before, after, want, opts);
+    assert.ok(after.tree, 'after snapshot');
+    const result = await changes(cwd, join(workDir, 'objects'), before.tree, after.tree, want, opts);
+    assert.ok('list' in result, 'changes listed');
+    return result.list;
   } finally {
     await discard(workDir);
   }
 }
 
 const byFile = (all: FileChange[], file: string) => all.find((c) => c.file === file);
+// A change without its blob ids, for comparing the rest.
+const shape = (c: FileChange | undefined) => {
+  if (!c) return c;
+  const { oldSha: _o, newSha: _n, ...rest } = c;
+  return rest;
+};
 
 const objectFiles = (repo: string) => {
   const root = join(repo, '.git', 'objects');
@@ -83,7 +91,7 @@ test('snapshot returns null outside a git repository', async () => {
     { encoding: 'utf8', env: { ...process.env, GIT_CEILING_DIRECTORIES: join(dir, '..') } },
   );
   assert.equal(child.status, 0);
-  assert.equal(child.stdout.trim(), 'null');
+  assert.equal(child.stdout.trim(), '{"tree":null,"reason":"not-git"}');
   assert.equal(child.stderr, '');
 });
 
@@ -207,8 +215,8 @@ test('deleted and mode-only changes carry no ranges', async () => {
     chmodSync(join(repo, 'Run.sh'), 0o755);
   });
 
-  assert.deepEqual(byFile(all, join(repo, 'Gone.java')), { kind: 'deleted', file: join(repo, 'Gone.java'), ranges: [], hunks: [] });
-  assert.deepEqual(byFile(all, join(repo, 'Run.sh')), { kind: 'mode', file: join(repo, 'Run.sh'), ranges: [], hunks: [] });
+  assert.deepEqual(shape(byFile(all, join(repo, 'Gone.java'))), { kind: 'deleted', file: join(repo, 'Gone.java'), ranges: [], hunks: [] });
+  assert.deepEqual(shape(byFile(all, join(repo, 'Run.sh'))), { kind: 'mode', file: join(repo, 'Run.sh'), ranges: [], hunks: [] });
 });
 
 test('a subfolder snapshot ignores sibling folders', async () => {
@@ -304,7 +312,7 @@ test('wantRanges limits which files are diffed', async () => {
     (file) => file.endsWith('.java'),
   );
 
-  assert.deepEqual(byFile(all, join(repo, 'notes.md')), { kind: 'modified', file: join(repo, 'notes.md'), ranges: [], hunks: [] });
+  assert.deepEqual(shape(byFile(all, join(repo, 'notes.md'))), { kind: 'modified', file: join(repo, 'notes.md'), ranges: [], hunks: [] });
   const link = byFile(all, join(repo, 'Link.java'))!;
   assert.equal(link.kind, 'added');
   assert.deepEqual(link.ranges, []);
@@ -320,7 +328,7 @@ test('the alternate object directories are joined with the platform delimiter', 
   process.env.GIT_ALTERNATE_OBJECT_DIRECTORIES = extra;
   try {
     const workDir = join(temp(), 'work');
-    const tree = await snapshot(repo, workDir);
+    const { tree } = await snapshot(repo, workDir);
     assert.ok(tree, 'snapshot works with a caller-provided alternates list');
     const info = join(repo, '.git', 'objects');
     const lookup = execFileSync('git', ['cat-file', '-t', tree], {
@@ -338,4 +346,36 @@ test('the alternate object directories are joined with the platform delimiter', 
     if (previous === undefined) delete process.env.GIT_ALTERNATE_OBJECT_DIRECTORIES;
     else process.env.GIT_ALTERNATE_OBJECT_DIRECTORIES = previous;
   }
+});
+
+test('a failed per-file diff gives a whole-file range', async () => {
+  const repo = newRepo();
+  write(repo, 'A.java', lines(10));
+  commitAll(repo);
+  const modified = await around(repo, () => write(repo, 'A.java', lines(10).replace('line 4', 'edit')), any, { maxBuffer: 16 });
+  assert.deepEqual(byFile(modified, join(repo, 'A.java'))!.ranges, [{ start: 1, end: Number.MAX_SAFE_INTEGER }]);
+
+  const added = await around(repo, () => write(repo, 'New.java', lines(10)), any, { maxBuffer: 16 });
+  assert.deepEqual(byFile(added, join(repo, 'New.java'))!.ranges, [{ start: 1, end: Number.MAX_SAFE_INTEGER }]);
+});
+
+test('an LFS-filtered file is snapshotted without running the filter', async () => {
+  const repo = newRepo();
+  const marker = join(temp(), 'marker');
+  const filter = join(temp(), 'clean.sh');
+  writeFileSync(filter, `#!/bin/sh\necho ran >> ${JSON.stringify(marker)}\ncat\n`);
+  chmodSync(filter, 0o755);
+  write(repo, '.gitattributes', '*.bin filter=lfs\n');
+  write(repo, 'a.bin', 'one\n');
+  git(repo, '-c', 'filter.lfs.clean=cat', 'add', '-A');
+  git(repo, 'commit', '-q', '-m', 'c');
+  git(repo, 'config', 'filter.lfs.clean', filter);
+  git(repo, 'config', 'filter.lfs.required', 'true');
+  const objectsBefore = objectFiles(repo);
+
+  const all = await around(repo, () => write(repo, 'a.bin', 'two\n'));
+
+  assert.deepEqual(all.map((c) => [c.kind, c.file]), [['modified', join(repo, 'a.bin')]]);
+  assert.equal(existsSync(marker), false, 'the LFS clean filter did not run');
+  assert.equal(objectFiles(repo), objectsBefore);
 });

@@ -1,5 +1,5 @@
 // Line ranges are 1-based and inclusive: { start, end }.
-import type { Hunk, PatchHunk, Range } from './types.mts';
+import type { Hunk, Range } from './types.mts';
 
 const lineOf = (content: string, index: number) => content.slice(0, index).split('\n').length;
 
@@ -38,45 +38,9 @@ export function mergeRanges(ranges: Range[]): Range[] {
   return merged;
 }
 
-/** Splits context-bearing hunks into zero-context hunks, plus the new-side lines they wrote. */
-export function hunksFromPatch(patch: PatchHunk[]): { hunks: Hunk[]; ranges: Range[] } {
-  const hunks: Hunk[] = [];
-  const written: Range[] = [];
-  for (const { oldStart, newStart, lines } of patch) {
-    let o = oldStart;
-    let n = newStart;
-    let run: Hunk | null = null;
-    // git's convention for an empty side: the start is the line before the gap.
-    const close = () => {
-      if (!run) return;
-      if (run.oldLines === 0) run.oldStart -= 1;
-      if (run.newLines === 0) run.newStart -= 1;
-      hunks.push(run);
-      run = null;
-    };
-    for (const line of lines) {
-      const mark = line[0];
-      if (mark === '\\') continue;
-      if (mark === '-' || mark === '+') {
-        run ??= { oldStart: o, oldLines: 0, newStart: n, newLines: 0 };
-        if (mark === '-') {
-          run.oldLines += 1;
-          o += 1;
-        } else {
-          run.newLines += 1;
-          written.push({ start: n, end: n });
-          n += 1;
-        }
-      } else {
-        close();
-        o += 1;
-        n += 1;
-      }
-    }
-    close();
-  }
-  return { hunks, ranges: mergeRanges(written) };
-}
+/** New-side lines written by zero-context hunks. */
+export const addedLines = (hunks: Hunk[]): Range[] =>
+  mergeRanges(hunks.filter((h) => h.newLines > 0).map((h) => ({ start: h.newStart, end: h.newStart + h.newLines - 1 })));
 
 /** Moves 1-based ranges recorded on the old file onto the new file. `hunks` are zero-context, old-side ascending, non-overlapping. */
 export function shiftRanges(ranges: Range[], hunks: Hunk[]): Range[] {

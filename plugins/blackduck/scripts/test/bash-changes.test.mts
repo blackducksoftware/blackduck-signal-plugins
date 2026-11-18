@@ -6,8 +6,12 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { handle } from '../sast-hook.mts';
-import { bashDir, listEdits, listManifests, scopeKey, takeBashPre } from '../lib/state.mts';
-import type { HookDeps, HookInput, Issue, ScanResult } from '../lib/types.mts';
+import { bashDir, listEdits as listRecords, listManifests, scopeKey, takeBashPre } from '../lib/state.mts';
+
+// Records without their base version, which most tests here do not compare.
+const listEdits = async (key: string, base: string) => (await listRecords(key, base)).map(({ base: _, ...rest }) => rest);
+import type { HookInput } from '../lib/claude-code.mts';
+import type { HookDeps, Issue, ScanResult } from '../lib/types.mts';
 
 const SESSION = 'S1';
 
@@ -213,7 +217,115 @@ test('a cd inside the command keeps the before-state', async () => {
   writeFileSync(file, 'line1\nchanged\nline3\nline4\n');
   await handle(post(sub), c.deps);
   assert.deepEqual(await ranges(c, file), [{ start: 2, end: 2 }]);
-  assert.deepEqual(await listEdits(key(sub), c.base), []);
+  // The Stop arrives with the moved cwd and still finds the change.
+  c.setResult({ status: 'ok', issues: [issue({ startLine: 2, endLine: 2 })] });
+  const out = await handle(stop(sub), { ...c.deps, env: { CLAUDE_PROJECT_DIR: c.root } });
+  assert.equal(out.decision, 'block');
+});
+
+test('a cd keeps the workspace and the Stop finds the change', async () => {
+  const c = setup();
+  const env = { CLAUDE_PROJECT_DIR: c.root };
+  const deps = { ...c.deps, env };
+  const sub = join(c.root, 'sub');
+  const lib = join(c.root, 'lib');
+  mkdirSync(sub);
+  mkdirSync(lib);
+  writeFileSync(join(sub, 'a.js'), lines(4));
+  writeFileSync(join(lib, 'b.js'), lines(4));
+  git(c.root, 'add', '-A');
+  git(c.root, 'commit', '-q', '-m', 'dirs');
+
+  await handle(pre(c.root), deps);
+  writeFileSync(join(sub, 'a.js'), 'line1\nchanged\nline3\nline4\n');
+  await handle(post(sub), deps);
+  c.setResult({ status: 'ok', issues: [issue({ startLine: 2, endLine: 2 })] });
+  assert.equal((await handle(stop(sub), deps)).decision, 'block');
+
+  c.setResult({ status: 'ok', issues: [] });
+  await handle(stop(sub), deps);
+  await handle(pre(sub, 'T2'), deps);
+  writeFileSync(join(lib, 'b.js'), 'line1\nline2\nchanged\nline4\n');
+  await handle(post(sub, 'T2'), deps);
+  assert.deepEqual(await ranges(c, join(lib, 'b.js')), [{ start: 3, end: 3 }]);
+
+  // Without the variable, the key falls back to cwd.
+  const d = setup();
+  await handle(pre(join(d.root)), d.deps);
+  writeFileSync(join(d.root, 'app.js'), 'line1\nchanged\nline3\nline4\n');
+  await handle(post(d.root), d.deps);
+  assert.equal((await listEdits(key(d.root), d.base)).length, 1);
+});
+
+test('overlapping Bash windows shift once', async () => {
+  const c = setup();
+  const file = join(c.root, 'app.js');
+  writeFileSync(file, lines(10));
+  git(c.root, 'commit', '-qam', 'ten');
+  const tenEdited = lines(10).replace('line5\n', 'edited5\n');
+  writeFileSync(file, tenEdited);
+  const patch = [{ oldStart: 2, oldLines: 7, newStart: 2, newLines: 7, lines: [' line2', ' line3', ' line4', '-line5', '+edited5', ' line6', ' line7', ' line8'] }];
+  await handle({ ...edit(c.root, file, 'edited5'), tool_response: { structuredPatch: patch, originalFile: lines(10) } }, c.deps);
+  assert.deepEqual(await ranges(c, file), [{ start: 5, end: 5 }]);
+
+  await handle(pre(c.root, 'A'), c.deps);
+  await handle(pre(c.root, 'B'), c.deps);
+  writeFileSync(file, `n1\nn2\nn3\n${tenEdited}`);
+  await handle(post(c.root, 'B'), c.deps);
+  await handle(post(c.root, 'A'), c.deps);
+  assert.deepEqual(await ranges(c, file), [{ start: 1, end: 3 }, { start: 8, end: 8 }]);
+});
+
+test('an Edit inside an open Bash window shifts once', async () => {
+  const c = setup();
+  const file = join(c.root, 'app.js');
+  await handle(pre(c.root), c.deps);
+  const original = lines(4);
+  writeFileSync(file, `n1\nn2\n${original}`);
+  const patch = [{ oldStart: 1, oldLines: 3, newStart: 1, newLines: 5, lines: ['+n1', '+n2', ' line1', ' line2', ' line3'] }];
+  await handle({ ...edit(c.root, file, 'n1\nn2'), tool_response: { structuredPatch: patch, originalFile: original } }, c.deps);
+  await handle(post(c.root), c.deps);
+  assert.deepEqual(await ranges(c, file), [{ start: 1, end: 2 }]);
+});
+
+test('in-repo git failures are reported at Stop', async () => {
+  const c = setup();
+  const index = join(c.root, '.git', 'index');
+  const good = readFileSync(index);
+  writeFileSync(index, 'junk bytes, not an index');
+  try {
+    await handle(pre(c.root), c.deps);
+  } finally {
+    writeFileSync(index, good);
+  }
+  writeFileSync(join(c.root, 'app.js'), 'line1\nchanged\nline3\nline4\n');
+  await handle(post(c.root), c.deps);
+  assert.match((await handle(stop(c.root), c.deps)).systemMessage ?? '', /git snapshot failed/);
+  assert.doesNotMatch((await handle(stop(c.root), c.deps)).systemMessage ?? '', /git snapshot failed/, 'reported once');
+
+  // A diff-tree failure: the window's before-tree is replaced by an id that does not exist.
+  const d = setup();
+  await handle(pre(d.root), d.deps);
+  const dir = bashDir(SESSION, 'T1', d.base);
+  const saved = JSON.parse(readFileSync(join(dir, 'pre.json'), 'utf8'));
+  writeFileSync(join(dir, 'pre.json'), JSON.stringify({ ...saved, tree: '0123456789abcdef0123456789abcdef01234567' }));
+  writeFileSync(join(d.root, 'app.js'), 'line1\nchanged\nline3\nline4\n');
+  await handle(post(d.root), d.deps);
+  assert.match((await handle(stop(d.root), d.deps)).systemMessage ?? '', /git snapshot failed/);
+
+  const n = setup({ repo: false });
+  const stderr: string[] = [];
+  const write = process.stderr.write;
+  process.stderr.write = ((chunk: string | Uint8Array) => (stderr.push(String(chunk)), true)) as typeof process.stderr.write;
+  try {
+    await handle(pre(n.root), n.deps);
+    writeFileSync(join(n.root, 'app.js'), 'line1\nchanged\nline3\nline4\n');
+    await handle(post(n.root), n.deps);
+    assert.doesNotMatch((await handle(stop(n.root), n.deps)).systemMessage ?? '', /git snapshot failed/);
+  } finally {
+    process.stderr.write = write;
+  }
+  assert.deepEqual(stderr, []);
 });
 
 test('a rename moves the record and its tracked issue', async () => {

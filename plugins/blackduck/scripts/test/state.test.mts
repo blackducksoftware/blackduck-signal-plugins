@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { stateDir, recordEdit, listEdits, clearState, bumpStopCycles, getStopCycles } from '../lib/state.mts';
+import { stateDir, storeDir, recordEdit, listEdits, clearSession, bumpStopCycles, getStopCycles } from '../lib/state.mts';
 
 const base = () => mkdtempSync(join(tmpdir(), 'bd-state-test-'));
 
@@ -62,18 +62,20 @@ test('stop cycles start at 0 and count up', async () => {
   assert.equal(await getStopCycles('/work/a', b), 2);
 });
 
-test('clearState removes edits and resets stop cycles', async () => {
+test('clearSession removes edits and resets stop cycles but keeps the object store', async () => {
+  const { mkdirSync } = await import('node:fs');
   const b = base();
   await recordEdit('/work/a', '/work/a/x.js', [{ start: 1, end: 1 }], b);
   await bumpStopCycles('/work/a', b);
-  await clearState('/work/a', b);
+  mkdirSync(storeDir('/work/a', b), { recursive: true });
+  await clearSession('/work/a', b);
   assert.deepEqual(await listEdits('/work/a', b), []);
   assert.equal(await getStopCycles('/work/a', b), 0);
-  assert.equal(existsSync(stateDir('/work/a', b)), false);
+  assert.equal(existsSync(storeDir('/work/a', b)), true);
 });
 
-test('clearState on a workspace with no state does not throw', async () => {
-  await clearState('/work/never', base());
+test('clearSession on a workspace with no state does not throw', async () => {
+  await clearSession('/work/never', base());
 });
 
 test('listEdits skips a corrupt state file instead of throwing', async () => {
@@ -171,11 +173,11 @@ test('tracked issues are isolated per scope key', async () => {
   assert.deepEqual(await loadTracked(scopeKey('/work/a', 's2'), b), {});
 });
 
-test('clearState also removes tracked issues', async () => {
+test('clearSession also removes tracked issues', async () => {
   const b = base();
-  // @ts-expect-error a partial record: only removal by clearState matters here
+  // @ts-expect-error a partial record: only removal by clearSession matters here
   await saveTracked('/work/a', { fp1: { tries: 1 } }, b);
-  await clearState('/work/a', b);
+  await clearSession('/work/a', b);
   assert.deepEqual(await loadTracked('/work/a', b), {});
 });
 
@@ -215,4 +217,88 @@ test('moveEdit returns false and writes nothing when the old path has no record'
   const b = base();
   assert.equal(await moveEdit('/work/a', '/work/a/old.js', '/work/a/new.js', b), false);
   assert.deepEqual(await listEdits('/work/a', b), []);
+});
+
+// ---- locks ----
+import { spawn } from 'node:child_process';
+import { readFileSync as readText, statSync, writeFileSync as writeText, mkdirSync as makeDir } from 'node:fs';
+import { withLock } from '../lib/lock.mts';
+import { editPath, moveEdit as moveRecord, recordChange, updateTracked } from '../lib/state.mts';
+
+const stateModule = new URL('../lib/state.mts', import.meta.url).href;
+
+// Runs `body` in a separate Node process with `state` bound to the state module.
+const child = (body: string) =>
+  new Promise<void>((done, fail) => {
+    const p = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e',
+      `const state = await import(${JSON.stringify(stateModule)}); ${body}`], { stdio: ['ignore', 'ignore', 'pipe'] });
+    let err = '';
+    p.stderr.on('data', (d) => (err += d));
+    p.on('exit', (code) => (code === 0 ? done() : fail(new Error(`child exited ${code}: ${err}`))));
+  });
+
+test('parallel recording keeps every range', async () => {
+  const b = base();
+  const file = '/work/a/x.js';
+  await Promise.all(
+    Array.from({ length: 20 }, (_, i) =>
+      child(`await state.recordChange('/work/a', ${JSON.stringify(file)}, [], [{ start: ${i * 2 + 1}, end: ${i * 2 + 1} }], ${JSON.stringify(b)});`),
+    ),
+  );
+  const [record] = await listEdits('/work/a', b);
+  assert.equal(record!.ranges.length, 20);
+
+  for (let round = 0; round < 5; round++) {
+    const m = base();
+    await recordEdit('/work/a', '/work/a/from.js', [{ start: 1, end: 1 }], m);
+    await Promise.all([
+      child(`await state.moveEdit('/work/a', '/work/a/from.js', '/work/a/to.js', ${JSON.stringify(m)});`),
+      child(`await state.recordEdit('/work/a', '/work/a/from.js', [{ start: 9, end: 9 }], ${JSON.stringify(m)});`),
+    ]);
+    const kept = (await listEdits('/work/a', m)).flatMap((e) => e.ranges.map((r) => r.start)).sort((x, y) => x - y);
+    assert.deepEqual(kept, [1, 9], `round ${round}: no range lost`);
+  }
+
+  const t = base();
+  await Promise.all([
+    child(`await state.updateTracked('/work/a', (t) => ({ ...t, one: { file: 'x' } }), ${JSON.stringify(t)});`),
+    child(`await state.updateTracked('/work/a', (t) => ({ ...t, two: { file: 'y' } }), ${JSON.stringify(t)});`),
+  ]);
+  assert.deepEqual(Object.keys(await loadTracked('/work/a', t)).sort(), ['one', 'two']);
+});
+
+test('a stale lock is taken over and a held lock times out', async () => {
+  const b = base();
+  const path = editPath('/work/a', '/work/a/x.js', b);
+  makeDir(join(path, '..'), { recursive: true });
+  writeText(`${path}.lock`, '');
+  const old = new Date(Date.now() - 11_000);
+  utimesSync(`${path}.lock`, old, old);
+  await recordChange('/work/a', '/work/a/x.js', [], [{ start: 1, end: 1 }], b);
+  assert.equal((await listEdits('/work/a', b)).length, 1);
+  assert.equal(existsSync(`${path}.lock`), false);
+
+  const logged: string[] = [];
+  writeText(`${path}.lock`, '');
+  const started = Date.now();
+  await withLock(path, async () => {}, { timeoutMs: 200, log: async (m) => void logged.push(m) });
+  assert.ok(Date.now() - started >= 200);
+  assert.match(logged.join('\n'), /lock timeout/);
+  assert.ok(statSync(`${path}.lock`), 'a lock it did not take is left in place');
+
+  // moveEdit holds both locks and calls only unlocked bodies, so it never waits on itself.
+  const m = base();
+  await recordEdit('/work/a', '/work/a/from.js', [{ start: 3, end: 3 }], m);
+  const t0 = Date.now();
+  await moveRecord('/work/a', '/work/a/from.js', '/work/a/to.js', m);
+  assert.ok(Date.now() - t0 < 1000, `moveEdit took ${Date.now() - t0} ms`);
+  const log = join(m, 'blackduck-sigma.log');
+  assert.ok(!existsSync(log) || !/lock timeout/.test(readText(log, 'utf8')));
+  assert.deepEqual((await listEdits('/work/a', m)).map((e) => e.file), ['/work/a/to.js']);
+});
+
+test('updateTracked is a locked load-modify-save', async () => {
+  const b = base();
+  await updateTracked('/work/a', () => ({ fp: { file: 'f' } }) as never, b);
+  assert.deepEqual(Object.keys(await loadTracked('/work/a', b)), ['fp']);
 });

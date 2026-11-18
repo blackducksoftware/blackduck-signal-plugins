@@ -4,8 +4,12 @@ import { mkdtempSync, mkdirSync, realpathSync, symlinkSync, writeFileSync, rmSyn
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { handle } from '../sast-hook.mts';
-import { listEdits, getStopCycles, scopeKey } from '../lib/state.mts';
-import type { HookDeps, HookInput, HookOutput, Issue, PatchHunk, ScanResult } from '../lib/types.mts';
+import { listEdits as listRecords, getStopCycles, scopeKey } from '../lib/state.mts';
+
+// Records without their base version, which these tests do not compare.
+const listEdits = async (key: string, base: string) => (await listRecords(key, base)).map(({ base: _, ...rest }) => rest);
+import type { HookInput, HookOutput, PatchHunk } from '../lib/claude-code.mts';
+import type { HookDeps, Issue, ScanResult } from '../lib/types.mts';
 
 type SigmaOpts = Parameters<HookDeps['runSigmaBatch']>[1];
 type Batch = (paths: string[], opts?: SigmaOpts) => ScanResult | Promise<ScanResult>;
@@ -847,7 +851,7 @@ test('the round-cap final check scans in one call and reconciles per file', asyn
   assert.deepEqual(outcomes(d.path).map((o) => [o.file, o.outcome]).sort(), [['a.js', 'fixed'], ['b.js', 'unresolved']]);
 });
 
-test('a file recorded through a symlink is scanned and reported under its recorded path', async () => {
+test('a file edited through a symlink is recorded, scanned and reported under its real path', async () => {
   const t = setup();
   const real = join(t.cwd, 'real', 'a.js');
   mkdirSync(dirname(real));
@@ -855,11 +859,12 @@ test('a file recorded through a symlink is scanned and reported under its record
   symlinkSync(join(t.cwd, 'real'), join(t.cwd, 'link'));
   const viaLink = join(t.cwd, 'link', 'a.js');
   await handle(post(t.cwd, 'Edit', { file_path: viaLink, new_string: 'line2' }), t.deps);
+  assert.deepEqual((await listEdits(t.cwd, t.base)).map((e) => e.file), [real]);
   t.setBatch((paths) => ok(paths.includes(real) ? [at(real)] : []));
   const out = await handle(stop(t.cwd), t.deps);
   assert.deepEqual(t.calls[0].paths, [real]);
   assert.equal(out.decision, 'block');
-  assert.match(out.reason!, /link\/a\.js:2/);
+  assert.match(out.reason!, /real\/a\.js:2/);
 });
 
 // ---- ranges follow later changes ----
@@ -931,4 +936,24 @@ test('Edit and Write without a patch fall back to content search', async () => {
   };
   await handle(create, t.deps);
   assert.deepEqual((await listEdits(t.cwd, t.base)).find((e) => e.file === created)?.ranges, [{ start: 1, end: 3 }]);
+
+  // A reshaped patch takes the same fallback, logs why, and never throws or writes to stderr.
+  const stderr: string[] = [];
+  const write = process.stderr.write;
+  process.stderr.write = ((chunk: string | Uint8Array) => (stderr.push(String(chunk)), true)) as typeof process.stderr.write;
+  try {
+    for (const structuredPatch of [[{ oldStart: 1, newStart: 1 }], [{ oldStart: '1', newStart: 1, lines: ['+x = 1'] }]]) {
+      const m = setup('l1\nx = 1\nl3\nx = 1\n');
+      const out = await handle(
+        { ...post(m.cwd, 'Edit', { file_path: m.file, new_string: 'x = 1' }), tool_response: { structuredPatch } },
+        debugDeps(m),
+      );
+      assert.deepEqual(out, {});
+      assert.deepEqual(await listEdits(m.cwd, m.base), [{ file: m.file, ranges: [{ start: 2, end: 2 }, { start: 4, end: 4 }] }]);
+      assert.match(logged(m), /patch shape not recognised/);
+    }
+  } finally {
+    process.stderr.write = write;
+  }
+  assert.deepEqual(stderr, []);
 });
