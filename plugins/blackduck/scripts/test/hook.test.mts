@@ -4,8 +4,12 @@ import { mkdtempSync, mkdirSync, realpathSync, symlinkSync, writeFileSync, rmSyn
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { handle } from '../sast-hook.mts';
-import { listEdits, getStopCycles, scopeKey } from '../lib/state.mts';
-import type { HookDeps, HookInput, HookOutput, Issue, ScanResult } from '../lib/types.mts';
+import { listEdits as listRecords, getStopCycles, scopeKey } from '../lib/state.mts';
+
+// Records without their base version, which these tests do not compare.
+const listEdits = async (key: string, base: string) => (await listRecords(key, base)).map(({ base: _, ...rest }) => rest);
+import type { HookInput, HookOutput, PatchHunk } from '../lib/claude-code.mts';
+import type { HookDeps, Issue, ScanResult } from '../lib/types.mts';
 
 type SigmaOpts = Parameters<HookDeps['runSigmaBatch']>[1];
 type Batch = (paths: string[], opts?: SigmaOpts) => ScanResult | Promise<ScanResult>;
@@ -847,7 +851,7 @@ test('the round-cap final check scans in one call and reconciles per file', asyn
   assert.deepEqual(outcomes(d.path).map((o) => [o.file, o.outcome]).sort(), [['a.js', 'fixed'], ['b.js', 'unresolved']]);
 });
 
-test('a file recorded through a symlink is scanned and reported under its recorded path', async () => {
+test('a file edited through a symlink is recorded, scanned and reported under its real path', async () => {
   const t = setup();
   const real = join(t.cwd, 'real', 'a.js');
   mkdirSync(dirname(real));
@@ -855,9 +859,101 @@ test('a file recorded through a symlink is scanned and reported under its record
   symlinkSync(join(t.cwd, 'real'), join(t.cwd, 'link'));
   const viaLink = join(t.cwd, 'link', 'a.js');
   await handle(post(t.cwd, 'Edit', { file_path: viaLink, new_string: 'line2' }), t.deps);
+  assert.deepEqual((await listEdits(t.cwd, t.base)).map((e) => e.file), [real]);
   t.setBatch((paths) => ok(paths.includes(real) ? [at(real)] : []));
   const out = await handle(stop(t.cwd), t.deps);
   assert.deepEqual(t.calls[0].paths, [real]);
   assert.equal(out.decision, 'block');
-  assert.match(out.reason!, /link\/a\.js:2/);
+  assert.match(out.reason!, /real\/a\.js:2/);
+});
+
+// ---- ranges follow later changes ----
+const numbered = (n: number) => Array.from({ length: n }, (_, i) => `l${i + 1}\n`).join('');
+
+// An Edit result as Claude Code reports it: `structuredPatch` with context lines around the change.
+const patched = (cwd: string, file: string, patch: PatchHunk[], newString = 'x'): HookInput => ({
+  ...post(cwd, 'Edit', { file_path: file, new_string: newString }),
+  tool_response: { structuredPatch: patch },
+});
+const replaceLine = (line: number, text: string): PatchHunk[] => [
+  {
+    oldStart: line - 3, oldLines: 7, newStart: line - 3, newLines: 7,
+    lines: [` l${line - 3}`, ` l${line - 2}`, ` l${line - 1}`, `-l${line}`, `+${text}`, ` l${line + 1}`, ` l${line + 2}`, ` l${line + 3}`],
+  },
+];
+const insertAfter = (line: number, count: number): PatchHunk[] => [
+  {
+    oldStart: line - 2, oldLines: 6, newStart: line - 2, newLines: 6 + count,
+    lines: [
+      ` l${line - 2}`, ` l${line - 1}`, ` l${line}`,
+      ...Array.from({ length: count }, (_, i) => `+new${i + 1}`),
+      ` l${line + 1}`, ` l${line + 2}`, ` l${line + 3}`,
+    ],
+  },
+];
+
+test('an Edit above an earlier Edit shifts its range', async () => {
+  const t = setup(numbered(70));
+  await handle(patched(t.cwd, t.file, replaceLine(50, 'changed50')), t.deps);
+  await handle(patched(t.cwd, t.file, insertAfter(9, 10)), t.deps);
+  assert.deepEqual(await listEdits(t.cwd, t.base), [{ file: t.file, ranges: [{ start: 10, end: 19 }, { start: 60, end: 60 }] }]);
+
+  t.setResult({
+    status: 'ok',
+    issues: [issue({ fingerprint: 'at50', id: 'old_one', startLine: 50, endLine: 50 }), issue({ fingerprint: 'at60', id: 'new_one', startLine: 60, endLine: 60 })],
+  });
+  const out = await handle(stop(t.cwd), t.deps);
+  assert.equal(out.decision, 'block');
+  assert.match(out.reason!, /new_one/);
+  assert.doesNotMatch(out.reason!, /old_one/);
+});
+
+test('an Edit records only its changed lines, not other matches', async () => {
+  const t = setup('l1\nx = 1\nl3\nl4\nl5\nl6\nx = 1\nl8\nl9\nl10\n');
+  await handle(patched(t.cwd, t.file, replaceLine(7, 'x = 1'), 'x = 1'), t.deps);
+  assert.deepEqual(await listEdits(t.cwd, t.base), [{ file: t.file, ranges: [{ start: 7, end: 7 }] }]);
+});
+
+test('a deletion-only Edit shifts earlier ranges', async () => {
+  const t = setup(numbered(30));
+  await handle(patched(t.cwd, t.file, replaceLine(20, 'changed20')), t.deps);
+  const removeTwo: PatchHunk[] = [
+    { oldStart: 1, oldLines: 7, newStart: 1, newLines: 5, lines: [' l1', ' l2', '-l3', '-l4', ' l5', ' l6', ' l7'] },
+  ];
+  await handle(patched(t.cwd, t.file, removeTwo, ''), t.deps);
+  assert.deepEqual(await listEdits(t.cwd, t.base), [{ file: t.file, ranges: [{ start: 18, end: 18 }] }]);
+});
+
+test('Edit and Write without a patch fall back to content search', async () => {
+  const t = setup('l1\nx = 1\nl3\nx = 1\n');
+  await handle(post(t.cwd, 'Edit', { file_path: t.file, new_string: 'x = 1' }), t.deps);
+  assert.deepEqual(await listEdits(t.cwd, t.base), [{ file: t.file, ranges: [{ start: 2, end: 2 }, { start: 4, end: 4 }] }]);
+
+  const created = join(t.cwd, 'new.js');
+  const create: HookInput = {
+    ...post(t.cwd, 'Write', { file_path: created, content: 'a\nb\nc\n' }),
+    tool_response: { type: 'create', structuredPatch: [] },
+  };
+  await handle(create, t.deps);
+  assert.deepEqual((await listEdits(t.cwd, t.base)).find((e) => e.file === created)?.ranges, [{ start: 1, end: 3 }]);
+
+  // A reshaped patch takes the same fallback, logs why, and never throws or writes to stderr.
+  const stderr: string[] = [];
+  const write = process.stderr.write;
+  process.stderr.write = ((chunk: string | Uint8Array) => (stderr.push(String(chunk)), true)) as typeof process.stderr.write;
+  try {
+    for (const structuredPatch of [[{ oldStart: 1, newStart: 1 }], [{ oldStart: '1', newStart: 1, lines: ['+x = 1'] }]]) {
+      const m = setup('l1\nx = 1\nl3\nx = 1\n');
+      const out = await handle(
+        { ...post(m.cwd, 'Edit', { file_path: m.file, new_string: 'x = 1' }), tool_response: { structuredPatch } },
+        debugDeps(m),
+      );
+      assert.deepEqual(out, {});
+      assert.deepEqual(await listEdits(m.cwd, m.base), [{ file: m.file, ranges: [{ start: 2, end: 2 }, { start: 4, end: 4 }] }]);
+      assert.match(logged(m), /patch shape not recognised/);
+    }
+  } finally {
+    process.stderr.write = write;
+  }
+  assert.deepEqual(stderr, []);
 });

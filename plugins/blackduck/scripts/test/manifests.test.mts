@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import { handle } from '../sast-hook.mts';
 import { isManifestFile } from '../lib/manifests.mts';
 import { listManifests } from '../lib/state.mts';
-import type { HookDeps, HookInput, Issue, ScanResult } from '../lib/types.mts';
+import type { HookInput } from '../lib/claude-code.mts';
+import type { HookDeps, Issue, ScanResult } from '../lib/types.mts';
 
 const issue = (over: Partial<Issue> = {}): Issue => ({
   id: 'os_cmd_injection_core_javascript',

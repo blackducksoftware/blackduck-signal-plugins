@@ -19,7 +19,7 @@
           {
             "type": "command",
             "command": "node --disable-warning=ExperimentalWarning \"${CLAUDE_PLUGIN_ROOT}/scripts/sast-hook.mts\"",
-            "statusMessage": "Snapshotting dependency files..."
+            "statusMessage": "Snapshotting workspace for Black Duck SAST..."
           }
         ]
       }
@@ -27,6 +27,18 @@
     "PostToolUse": [
       {
         "matcher": "Edit|Write|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node --disable-warning=ExperimentalWarning \"${CLAUDE_PLUGIN_ROOT}/scripts/sast-hook.mts\"",
+            "statusMessage": "Tracking code changes for Black Duck SAST..."
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "Bash",
         "hooks": [
           {
             "type": "command",

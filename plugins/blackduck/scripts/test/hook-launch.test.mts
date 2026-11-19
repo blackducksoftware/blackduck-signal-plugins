@@ -15,8 +15,8 @@ test('the hook starts through the hooks.json command with no stderr', () => {
   const commands = Object.values(hooks)
     .flat()
     .flatMap((entry) => entry.hooks.map((h) => h.command));
-  assert.equal(commands.length, 4);
-  assert.equal(new Set(commands).size, 1, 'all four hook events use the same command');
+  assert.equal(commands.length, 5);
+  assert.equal(new Set(commands).size, 1, 'all five hook entries use the same command');
 
   const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'bd-launch-cwd-')));
   const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'bd-launch-tmp-')));

@@ -25,13 +25,53 @@ export type ScanFailure =
 
 export type ScanResult = { status: 'ok'; issues: Issue[] } | ScanFailure;
 
+/** One hunk header: `oldLines` lines at `oldStart` became `newLines` lines at `newStart` (1-based). */
+export type Hunk = { oldStart: number; oldLines: number; newStart: number; newLines: number };
+
+/** One file changed between two snapshots. Paths are absolute. */
+export type FileChange = {
+  kind: 'added' | 'modified' | 'renamed' | 'deleted' | 'mode';
+  file: string;
+  /** Renames only: the path before the rename. */
+  oldFile?: string;
+  /** New-side changed lines; empty for deleted, mode-only and pure renames, and for files `wantRanges` rejects. */
+  ranges: Range[];
+  /** The `-U0` hunk headers the ranges came from, for shifting earlier ranges. Empty when no diff ran. */
+  hunks: Hunk[];
+  /** Blob ids of the two sides, as `diff-tree` reports them (all zeros for a missing side). */
+  oldSha: string;
+  newSha: string;
+  /** Set when the per-file diff or read failed and `ranges` is the whole file. */
+  diffFailed?: boolean;
+};
+
+/** State saved when a command window opens: where it started, and either a git tree or the dependency-file hashes. */
+export type WindowPre = {
+  /** The window's id, as its caller named it. */
+  id?: string;
+  root: string;
+  /** Tree of the working folder; null outside a repository, when the snapshot failed, or with git scanning off. */
+  tree: string | null;
+  /** Set only when `tree` is null. */
+  manifests?: Record<string, string | null>;
+  /** Set when the snapshot failed inside a repository. */
+  failed?: string;
+  /** Strings from the caller, plus the session that opened the window. */
+  meta?: Record<string, string>;
+};
+
 /** An edited file and the lines changed in it. */
 export type EditRecord = {
   file: string;
   ranges: Range[];
+  /** Git blob id of the content `ranges` refer to. Absent on records written by older builds. */
+  base?: string;
   /** Set once the file was reported as not analysed; a new edit clears it. */
   warned?: NotAnalysedReason;
 };
+
+/** A command window whose changes could not be checked because git failed inside the repository. */
+export type WorkspaceFailure = { name: string; root: string; detail: string };
 
 /** An issue shown to Claude and awaiting an outcome. */
 export type TrackedRecord = {
@@ -61,19 +101,6 @@ export type Outcome = {
   firstReportedAt: string;
   resolvedAt: string;
 };
-
-/** Hook payload from Claude Code. */
-export type HookInput = {
-  hook_event_name?: string;
-  tool_name?: string;
-  tool_input?: { file_path?: string; content?: string; new_string?: string };
-  cwd: string;
-  session_id?: string;
-  tool_use_id?: string;
-  source?: string;
-};
-
-export type HookOutput = { decision?: 'block'; reason?: string; systemMessage?: string };
 
 export type Env = Record<string, string | undefined>;
 
