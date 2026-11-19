@@ -17,7 +17,7 @@ export type FakeBridgeOptions = {
   consoleErr?: string;
 };
 
-/** Writes `bridge-cli` into `dir`: it records argv, token variables, cache dir and input, writes `out` to `--out`, and exits `code`. */
+/** Writes `bridge-cli` into `dir`: it records argv, token variables, every BRIDGE_* key, cache dir and input, writes `out` to `--out`, and exits `code`. */
 export function fakeBridge(dir: string, opts: FakeBridgeOptions = {}) {
   const { code = 0, out = '{"data":{}}', stdout = '', sleepMs = 0 } = opts;
   const calls = join(dir, 'calls.jsonl');
@@ -35,6 +35,7 @@ setTimeout(() => {
   fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ argv: a, start, end: Date.now(),
     token: process.env.BRIDGE_polaris_accessToken ?? null, polarisToken: process.env.POLARIS_ACCESS_TOKEN ?? null,
     cache: process.env.BRIDGE_CACHE_DIR ?? null, input,
+    bridgeKeys: Object.keys(process.env).filter((k) => /^BRIDGE_/i.test(k)).sort(),
     inputMode: fs.statSync(at('--input')).mode & 0o777, home: at('--home') }) + '\\n');
   const result = ${JSON.stringify(opts.result ?? null)};
   if (result !== null) fs.writeFileSync(JSON.parse(input).data.sigma.result.filePath, result);

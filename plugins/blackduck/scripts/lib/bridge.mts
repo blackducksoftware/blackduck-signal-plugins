@@ -81,8 +81,12 @@ export type StageOptions = {
   readHome?: (home: string) => Promise<void>;
 };
 
-/** Token variables removed from every child, so a secret reaches Bridge only through `secretEnv`. */
-const TOKEN_VARS = ['POLARIS_ACCESS_TOKEN', 'BRIDGE_polaris_accessToken'];
+/**
+ * Removed from every child, so a secret reaches Bridge only through `secretEnv`. Every inherited `BRIDGE_*`
+ * key goes too, in any letter case: Bridge reads them case-insensitively and each one is an input.
+ */
+const TOKEN_VARS = ['POLARIS_ACCESS_TOKEN'];
+const BRIDGE_KEY = /^BRIDGE_/i;
 
 /** Runs one Bridge stage in a private home that is removed afterwards. Always resolves. */
 export async function runStage(bridge: string, stage: string, data: unknown, opts: StageOptions): Promise<StageRun> {
@@ -91,8 +95,10 @@ export async function runStage(bridge: string, stage: string, data: unknown, opt
     const input = join(tmp, 'input.json');
     const outFile = join(tmp, 'out.json');
     await writeFile(input, JSON.stringify({ data }), { mode: 0o600 });
-    const env: Record<string, string | undefined> = { ...opts.env, BRIDGE_CACHE_DIR: cacheDir(opts.env) };
+    const env: Record<string, string | undefined> = { ...opts.env };
+    for (const k of Object.keys(env)) if (BRIDGE_KEY.test(k)) delete env[k];
     for (const v of TOKEN_VARS) delete env[v];
+    env.BRIDGE_CACHE_DIR = cacheDir(opts.env);
     Object.assign(env, opts.secretEnv);
     const args = ['--stage', stage, '--home', join(tmp, 'home'), '--input', input, '--out', outFile];
     await opts.log?.(`run ${bridge} --stage ${stage}`);

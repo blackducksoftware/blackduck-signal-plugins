@@ -2,11 +2,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { platformSuffix } from '../lib/bridge.mts';
-import { withInstallLock } from '../lib/install-lock.mts';
+import { snapshot, takeOverStale, withInstallLock } from '../lib/install-lock.mts';
 import { defaultKey, installLockPath, installSigma, readScanLink, recordKey, recordPath, resolveSigma, scanLinkPath } from '../lib/sigma-install.mts';
 import type { Env } from '../lib/types.mts';
 import { startInstall } from '../sast-hook.mts';
@@ -153,6 +153,20 @@ test('sigma-install: two concurrent installs serialise on the install lock', asy
   } finally {
     live.kill();
   }
+
+  // Three installs started together over a dead-PID lock never overlap, and leave no lock, guard or aside file.
+  const crowd = setup({ sleepMs: 300 });
+  const crowdLock = `${installLockPath(crowd.env)}.lock`;
+  const gone = spawn(process.execPath, ['-e', '']);
+  await new Promise((r) => gone.on('exit', r));
+  mkdirSync(join(crowd.home, 'hook'), { recursive: true });
+  writeFileSync(crowdLock, JSON.stringify({ pid: gone.pid, startedAt: new Date().toISOString() }));
+  const all = await Promise.all([1, 2, 3].map(() => installSigma(crowd.env, crowd.root, undefined, { lock: { pollMs: 20, timeoutMs: 10_000 } })));
+  assert.deepEqual(all.map((r) => r.ok), [true, true, true]);
+  const runs = readCalls(crowd.bridge.calls).sort((p, q) => p.start - q.start);
+  assert.equal(runs.length, 3);
+  for (let i = 1; i < runs.length; i++) assert.ok(runs[i - 1].end <= runs[i].start, `runs overlap: ${JSON.stringify(runs)}`);
+  assert.deepEqual(hookFiles(crowd).filter((f) => /\.lock|\.takeover|\.stale-/.test(f)), []);
 });
 
 test('sigma-install: withInstallLock removes only its own lock', async () => {
@@ -389,4 +403,89 @@ test('sigma-install: resolveSigma scans an unlinked workspace with the default S
   assert.ok(Date.now() - t < 500);
   assert.equal(readCalls(fx.bridge.calls).length, calls, 'no Bridge call');
   assert.ok(records(fx.env)[defaultKey('https://polaris.example')].path, 'the default entry remains');
+});
+
+// ---- install record, marker age, redaction and takeover ----
+
+test('sigma-install: an unreadable install record counts as no record and the next install rewrites it', async () => {
+  for (const bad of ['{"a":', '[]', '"x"', 'null']) {
+    const fx = setup();
+    mkdirSync(join(fx.home, 'hook'), { recursive: true });
+    writeFileSync(recordPath(fx.env), bad);
+    const got = await resolveSigma(fx.env, fx.root, fx.logger, FAST);
+    assert.deepEqual(got, { pending: 'not_installed', waitedMs: (got as { waitedMs: number }).waitedMs }, bad);
+    assert.ok(fx.log.includes('install record unreadable, ignored'));
+    assert.equal((await installSigma(fx.env, fx.root, fx.logger)).ok, true);
+    const rec = records(fx.env)[recordKey('https://polaris.example', { applicationName: 'app', projectName: 'proj', branchName: 'bdagent_jdoe' })];
+    assert.equal(rec.path, fx.sigma);
+  }
+});
+
+test("sigma-install: the install marker's age starts when the install lock is taken", async () => {
+  const fx = setup({ sleepMs: 200 });
+  const lock = `${installLockPath(fx.env)}.lock`;
+  mkdirSync(join(fx.home, 'hook'), { recursive: true });
+  const helper = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 10000)']);
+  try {
+    writeFileSync(lock, JSON.stringify({ pid: helper.pid, startedAt: new Date().toISOString() }));
+    const markerFile = () => join(fx.home, 'hook', hookFiles(fx).find((f) => f.endsWith('.pending'))!);
+    const startedAt = () => Date.parse(JSON.parse(readFileSync(markerFile(), 'utf8')).startedAt);
+    const running = installSigma(fx.env, fx.root, undefined, { lock: { pollMs: 20, timeoutMs: 5_000 } });
+    await until(() => hasMarker(fx));
+    const queued = startedAt();
+    await new Promise((r) => setTimeout(r, 300));
+    const released = Date.now();
+    unlinkSync(lock);
+    await until(() => readCalls(fx.bridge.calls).length > 0 || startedAt() > queued);
+    assert.ok(startedAt() > queued, 'refreshed after the lock was taken');
+    assert.ok(startedAt() >= released - 5, 'no earlier than the release');
+    assert.equal((await running).ok, true);
+    assert.equal(hasMarker(fx), false);
+  } finally {
+    helper.kill();
+  }
+});
+
+test('sigma-install: a failed install redacts signed URLs and masked tokens', async () => {
+  const stdout = 'GET https://tool-download.example/sigma?Expires=1&KeyName=k&Signature=abcDEF123_-\npolaris.accessToken = ****wxyz\n';
+  const fx = setup({ code: 2, stdout, sigmaExit: 1, noFile: true });
+  const result = await installSigma(fx.env, fx.root, fx.logger);
+  assert.equal(result.ok, false);
+  const key = recordKey('https://polaris.example', { applicationName: 'app', projectName: 'proj', branchName: 'bdagent_jdoe' });
+  const resolved = await resolveSigma(fx.env, fx.root, fx.logger, FAST);
+  const texts = [fx.log.join('\n'), records(fx.env)[key].failed.detail, JSON.stringify(resolved)];
+  for (const t of texts) {
+    assert.ok(!t.includes('abcDEF123'), t);
+    assert.ok(!t.includes('wxyz'), t);
+  }
+  assert.match(texts[0], /Signature=<redacted>/);
+  assert.match(texts[2], /the last Sigma install failed/);
+});
+
+test('sigma-install: a stale-lock takeover never removes a lock it did not check', async () => {
+  const dir = scratch('bd-takeover-');
+  const lock = join(dir, 'l.lock');
+  const dead = spawn(process.execPath, ['-e', '']);
+  await new Promise((r) => dead.on('exit', r));
+  writeFileSync(lock, JSON.stringify({ pid: dead.pid, startedAt: new Date().toISOString() }));
+  const old = (await snapshot(lock))!;
+
+  // Replaced by a live holder's new file (a new inode): not ours to take.
+  const live = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 10000)']);
+  try {
+    const liveContent = JSON.stringify({ pid: live.pid, startedAt: new Date().toISOString() });
+    unlinkSync(lock);
+    writeFileSync(lock, liveContent);
+    assert.equal(await takeOverStale(lock, old), 'not-stale');
+    assert.equal(readFileSync(lock, 'utf8'), liveContent);
+    assert.deepEqual(readdirSync(dir), ['l.lock']);
+  } finally {
+    live.kill();
+  }
+
+  // Still the stale file: taken, and the path is free.
+  unlinkSync(lock);
+  writeFileSync(lock, JSON.stringify({ pid: dead.pid, startedAt: new Date().toISOString() }));
+  assert.equal(await takeOverStale(lock, (await snapshot(lock))!), 'taken');
+  assert.deepEqual(readdirSync(dir), []);
 });

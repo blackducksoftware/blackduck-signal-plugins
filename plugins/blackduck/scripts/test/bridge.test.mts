@@ -79,6 +79,30 @@ test('bridge: runStage passes the token only in the environment and removes its 
   }
 });
 
+test('bridge: runStage drops every inherited BRIDGE_ key, in any letter case', async () => {
+  const bridge = fakeBridge(scratch('bd-bridge-keys-'), { out: '{"data":{}}' });
+  const inherited = {
+    BRIDGE_POLARIS_ONBOARDING: 'true',
+    BRIDGE_PROJECT_DIRECTORY: '/',
+    BRIDGE_POLARIS_ACCESSTOKEN: 'inherited-secret',
+    bridge_polaris_accesstoken: 'inherited-secret',
+    BRIDGE_polaris_accessToken: 'inherited-secret',
+    POLARIS_ACCESS_TOKEN: 'inherited-secret',
+    PATH: process.env.PATH,
+  };
+  const token = 'tok-SECRET-123';
+  await runStage(bridge.path, 's@1', {}, { env: inherited, timeoutMs: 10_000, secretEnv: { BRIDGE_polaris_accessToken: token } });
+  const install = readCalls(bridge.calls).at(-1);
+  assert.deepEqual(install.bridgeKeys, ['BRIDGE_CACHE_DIR', 'BRIDGE_polaris_accessToken']);
+  assert.equal(install.token, token);
+  assert.equal(install.polarisToken, null);
+
+  await runStage(bridge.path, 's@1', {}, { env: inherited, timeoutMs: 10_000 });
+  const scan = readCalls(bridge.calls).at(-1);
+  assert.deepEqual(scan.bridgeKeys, ['BRIDGE_CACHE_DIR']);
+  assert.equal(scan.token, null);
+});
+
 test('bridge: runStage reports a timeout', async () => {
   const bridge = fakeBridge(scratch('bd-bridge-slow-'), { sleepMs: 5_000 });
   const run = await runStage(bridge.path, 's@1', {}, { env: {}, timeoutMs: 200 });

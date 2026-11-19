@@ -63,13 +63,24 @@ type InstallRecord = {
   failed?: { at: string; detail: string };
 };
 
-const readRecords = (env: Env): Promise<Record<string, InstallRecord>> =>
-  readFile(recordPath(env), 'utf8').then((s) => JSON.parse(s) ?? {}, () => ({}));
+/** A missing, truncated or non-object record file is no record; `log` is told when the file exists but is unusable. */
+const readRecords = async (env: Env, log: Log = noLog): Promise<Record<string, InstallRecord>> => {
+  const text = await readFile(recordPath(env), 'utf8').catch(() => null);
+  if (text === null) return {};
+  try {
+    const v = JSON.parse(text);
+    if (v && typeof v === 'object' && !Array.isArray(v)) return v;
+  } catch {
+    // Falls through to the log line below.
+  }
+  await log('install record unreadable, ignored');
+  return {};
+};
 
 /** Not locked against other writers: callers hold the install lock. */
-async function writeRecord(env: Env, key: string, update: (old: InstallRecord) => InstallRecord): Promise<void> {
+async function writeRecord(env: Env, key: string, update: (old: InstallRecord) => InstallRecord, log: Log = noLog): Promise<void> {
   await mkdir(hookDir(env), { recursive: true });
-  const all = await readRecords(env);
+  const all = await readRecords(env, log);
   all[key] = update(all[key] ?? {});
   const tmp = `${recordPath(env)}.${randomUUID()}.tmp`;
   try {
@@ -81,7 +92,10 @@ async function writeRecord(env: Env, key: string, update: (old: InstallRecord) =
   }
 }
 
-const tail = (text: string, n = 20) => text.trimEnd().split('\n').slice(-n).join('\n');
+/** Signed download URLs and the masked token tails Bridge prints must not reach the log, the record or a Stop note. */
+const redact = (text: string) => text.replace(/Signature=[^&\s"'<>]*/g, 'Signature=<redacted>').replace(/\*{3,}\S*/g, '****');
+
+const tail = (text: string, n = 20) => redact(text).trimEnd().split('\n').slice(-n).join('\n');
 
 
 type Prerequisites = {
@@ -173,6 +187,8 @@ export async function installSigma(env: Env, workspaceRoot: string, log: Log = n
     const locked = await withInstallLock(
       installLockPath(env),
       async (): Promise<InstallOutcome> => {
+        // The marker's age should measure this install, not the wait for the lock.
+        await writeMarker(env, key);
         await log(`bridge ${bridge.path} (${bridge.version}) stage ${stage} server ${serverUrl}`);
         await log(link ? `install mode linked ${link.applicationName}/${link.projectName}` : 'install mode default (no /scan link)');
         const timeoutMs = opts.timeoutMs ?? INSTALL_TIMEOUT_MS;
@@ -181,13 +197,13 @@ export async function installSigma(env: Env, workspaceRoot: string, log: Log = n
         if (found) {
           const { path, version } = found;
           const downloaded = run.stdout.includes(DOWNLOAD_MARK);
-          await writeRecord(env, key, () => ({ path, version, installedAt: new Date().toISOString(), ...(link ? {} : { default: true }) }));
+          await writeRecord(env, key, () => ({ path, version, installedAt: new Date().toISOString(), ...(link ? {} : { default: true }) }), log);
           const accepted = run.exit === 2 ? ' (exit 2 accepted: no /scan link, sigma.exitCode 0)' : '';
           await log(`installed ${path} version ${version} (${downloaded ? 'downloaded' : 'already installed'}) in ${Date.now() - started} ms${accepted}`);
           return { ok: true, path, version, downloaded };
         }
         const detail = run.timedOut ? `timed out after ${timeoutMs} ms` : tail(run.stdout || run.stderr);
-        await writeRecord(env, key, (old) => ({ ...old, failed: { at: new Date().toISOString(), detail: tail(detail, 1) } }));
+        await writeRecord(env, key, (old) => ({ ...old, failed: { at: new Date().toISOString(), detail: tail(detail, 1) } }), log);
         await log(`install failed exit ${run.exit ?? '-'}: ${detail}`);
         const sigmaExit = run.exit === 2 ? ` (Sigma exit ${run.out?.data?.sigma?.exitCode ?? '-'})` : '';
         return { ok: false, exit: run.exit, detail, missing, failures: [`polaris-install-tools exited ${run.exit ?? '-'}${run.timedOut ? ' (timeout)' : ''}${sigmaExit}`] };
@@ -204,8 +220,8 @@ export async function installSigma(env: Env, workspaceRoot: string, log: Log = n
 
 type Usable = InstallRecord & { path: string };
 
-async function usableRecord(env: Env, key: string): Promise<Usable | null> {
-  const rec = (await readRecords(env))[key];
+async function usableRecord(env: Env, key: string, log: Log = noLog): Promise<Usable | null> {
+  const rec = (await readRecords(env, log))[key];
   return rec && typeof rec.path === 'string' && (await isFile(rec.path)) ? (rec as Usable) : null;
 }
 
@@ -232,7 +248,7 @@ export async function resolveSigma(env: Env, workspaceRoot: string, log: Log = n
   const pre = await prerequisites(env, workspaceRoot);
   const key = pre.key;
   const fromRecord = async (): Promise<SigmaResolution | null> => {
-    const rec = key ? await usableRecord(env, key) : null;
+    const rec = key ? await usableRecord(env, key, log) : null;
     if (!rec) return null;
     if (!rec.failed) return { path: rec.path, version: rec.version ?? 'unknown', source: 'installed' };
     await log(`using last installed Sigma ${rec.path}`);
@@ -265,8 +281,11 @@ export async function resolveSigma(env: Env, workspaceRoot: string, log: Log = n
     await log(`waited ${waitedMs} ms for the Sigma install`);
     if (timedOut) return { pending: 'installing', waitedMs };
   }
+  // An install may have written its record and removed its marker since the reads above.
+  const late = await fromRecord();
+  if (late) return late;
   const waitedMs = Date.now() - started;
-  const failed = (await readRecords(env))[key]?.failed;
+  const failed = (await readRecords(env, log))[key]?.failed;
   if (failed) return { missing: [], failures: [`the last Sigma install failed: ${failed.detail}`] };
   await log('Sigma not installed for this workspace');
   return { pending: 'not_installed', waitedMs };
