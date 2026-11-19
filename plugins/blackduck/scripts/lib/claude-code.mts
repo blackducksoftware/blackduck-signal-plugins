@@ -126,7 +126,11 @@ async function onSessionStart(input: HookInput, deps: HookDeps): Promise<HookOut
     deps.startInstall(ws.root);
     await ws.log('Sigma install started in the background');
   }
-  return { systemMessage: ws.git ? SESSION_BANNER : `${SESSION_BANNER} ${GIT_SCAN_OFF}` };
+  const note = await deps.sigmaNote(ws.root).catch(async (err) => {
+    await ws.log(`sigma note failed: ${err instanceof Error ? err.message : err}`);
+    return null;
+  });
+  return { systemMessage: [SESSION_BANNER, note, ws.git ? null : GIT_SCAN_OFF].filter(Boolean).join(' ') };
 }
 
 const windowId = (input: HookInput) => input.tool_use_id ?? 'none';

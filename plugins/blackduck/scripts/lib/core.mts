@@ -10,7 +10,7 @@ import {
 } from './state.mts';
 import type { Coverage, Issue, NotAnalysed, NotAnalysedReason, ScanFailure, ScanResult, WorkspaceFailure } from './types.mts';
 
-export type RunSigmaBatch = (paths: string[], opts?: { timeoutMs?: number }) => Promise<ScanResult>;
+export type RunSigmaBatch = (paths: string[], opts?: { timeoutMs?: number; installWaitMs?: number }) => Promise<ScanResult>;
 import {
   blobId, changes, diffBlobs, diffTexts, discard, hasBlob, hashBlob, isGitWorkspace, readBlob, snapshot, WHOLE_FILE,
 } from './git-snapshot.mts';
@@ -408,6 +408,8 @@ export async function recordSearchedChange(ws: Workspace, file: string, ranges: 
 const MAX_STOP_CYCLES = 3;
 const BATCH_TIMEOUT_MS = 120_000; // per Sigma call; worst measured batch 71.9 s
 const SCAN_DEADLINE_MS = 150_000; // all Sigma calls in one Stop; below the 180 s Stop timeout in hooks.json
+const INSTALL_WAIT_MS = 30_000; // longest a Stop waits for a running Sigma install
+const INSTALL_RESERVE_MS = 90_000; // the wait never reaches into this much of the scan deadline: a batch needs it (worst measured 71.9 s)
 const MIN_CALL_MS = 1_000; // do not start a call with less left (Sigma start-up ~0.55 s)
 const NOT_ANALYSED_SHOWN = 5;
 const DEFAULT_MIN_SEVERITY = 'low';
@@ -465,6 +467,10 @@ function failureNote(scan: ScanFailure): string {
       return 'Black Duck Sigma crashed; the edited files were not checked.';
     case 'error':
       return `Black Duck Sigma failed: ${scan.detail ?? 'unknown error'}`;
+    case 'installing':
+      return 'Black Duck Sigma is still installing; edited files will be scanned at the next stop.';
+    case 'not_installed':
+      return 'Black Duck Sigma is not installed for this workspace yet, so edited code was not scanned. Start a new session, or run /clear or /compact, to install it.';
     case 'no_sigma':
       return [
         'Black Duck Sigma is not available, so edited code was not scanned.',
@@ -495,6 +501,10 @@ function reasonLabel({ reason, detail }: NotAnalysed): string {
       return detail ? `Sigma error: ${detail}` : 'Sigma error';
     case 'no_sigma':
       return 'Sigma not available';
+    case 'installing':
+      return 'Sigma still installing';
+    case 'not_installed':
+      return 'Sigma not installed';
     case 'not scanned':
       return 'Sigma did not scan it';
     case 'coverage unconfirmed':
@@ -509,6 +519,8 @@ function reasonLabel({ reason, detail }: NotAnalysed): string {
 // `failure` is a failure of the first call, which left every file unscanned.
 function notAnalysedNote(notAnalysed: NotAnalysed[], cwd: string, failure: ScanFailure | null): string | null {
   if (notAnalysed.length === 0) return null;
+  // The files are scanned at the next Stop, so there is nothing to list.
+  if (failure?.status === 'installing') return failureNote(failure);
   const names = notAnalysed.slice(0, NOT_ANALYSED_SHOWN).map((n) => `${relative(cwd, n.file) || n.file} (${reasonLabel(n)})`);
   const more = notAnalysed.length > NOT_ANALYSED_SHOWN ? `, … +${notAnalysed.length - NOT_ANALYSED_SHOWN} more` : '';
   const list = `Black Duck Sigma did not analyse ${notAnalysed.length} edited file(s), so they were not checked for security issues: ${names.join(', ')}${more}.`;
@@ -520,6 +532,8 @@ function snapshotFailureNote(failures: WorkspaceFailure[]): string | null {
   const details = [...new Set(failures.map((f) => f.detail))].join('; ');
   return `Black Duck: changes made by ${failures.length} shell command(s) could not be checked (git snapshot failed: ${details}).`;
 }
+
+const installing = (notAnalysed: NotAnalysed[]) => new Set(notAnalysed.filter((n) => n.reason === 'installing').map((n) => n.file));
 
 type ScanDeps = { runSigmaBatch: RunSigmaBatch; now: () => number };
 
@@ -567,7 +581,9 @@ async function scanEdits(
     }
     call += 1;
     const started = now();
-    const scan = await runSigmaBatch(group, { timeoutMs: Math.min(BATCH_TIMEOUT_MS, left) });
+    // Only the first call waits for an install, and never into the reserve the scan itself needs.
+    const installWaitMs = call === 1 ? Math.max(0, Math.min(INSTALL_WAIT_MS, left - INSTALL_RESERVE_MS)) : 0;
+    const scan = await runSigmaBatch(group, { timeoutMs: Math.min(BATCH_TIMEOUT_MS, left), installWaitMs });
     await log(`sigma call ${call}: ${group.length} file(s) -> ${scan.status} in ${now() - started} ms`);
     if (scan.status === 'ok') {
       if (scan.warning) extra.add(scan.warning);
@@ -681,8 +697,9 @@ export async function decide(ws: Workspace, deps: ScanDeps, displayDir: string, 
   const gitNote = snapshotFailureNote(failures);
 
   // Every allowing path removes only what it listed and reported; anything written meanwhile is for the next Stop.
-  const allow = async () => {
-    for (const edit of edits) await removeIfUnchanged(key, edit, base);
+  // `keep` are files left unscanned only because Sigma is still installing: the next Stop scans them.
+  const allow = async (keep: Set<string> = new Set()) => {
+    for (const edit of edits) if (!keep.has(edit.file)) await removeIfUnchanged(key, edit, base);
     await removeFailures(key, failures, base);
     await removeManifests(key, manifests, base);
     if (logging) await updateTracked(key, mergeTracked(loaded, tracked), base);
@@ -704,10 +721,11 @@ export async function decide(ws: Workspace, deps: ScanDeps, displayDir: string, 
     // One last scan, only so the third attempt can be judged fixed or unresolved.
     const scanned = await scanEdits(edits, { ...deps, t0, log });
     for (const [file, issues] of scanned.results) settle(reconcileFile(tracked, file, issues, nowIso()));
-    for (const { file } of scanned.notAnalysed) settle(flush(tracked, nowIso(), { file, failed: true }));
+    const keep = installing(scanned.notAnalysed);
+    for (const { file } of scanned.notAnalysed) if (!keep.has(file)) settle(flush(tracked, nowIso(), { file, failed: true }));
     settle(flush(tracked, nowIso()));
     await record();
-    await allow();
+    await allow(keep);
     await log(`round cap reached; final check logged ${outcomes.length} outcome(s); allowing stop`);
     const capNote = outcomes.some((o) => o.outcome === 'unresolved') ? CAP_MESSAGE : null;
     return {
@@ -733,7 +751,9 @@ export async function decide(ws: Workspace, deps: ScanDeps, displayDir: string, 
     else findings.push(...mine.map((issue) => ({ file, issue })));
   }
   // A file that was not analysed stays recorded but is marked, so it is not reported again until edited again.
+  const keep = installing(scanned.notAnalysed);
   for (const { file, reason } of scanned.notAnalysed) {
+    if (reason === 'installing') continue;
     if (logging) settle(flush(tracked, nowIso(), { file, failed: true }));
     await markWarned(key, file, reason, base);
   }
@@ -742,7 +762,7 @@ export async function decide(ws: Workspace, deps: ScanDeps, displayDir: string, 
   if (findings.length === 0) {
     if (logging) settle(flush(tracked, nowIso()));
     await record();
-    await allow();
+    await allow(keep);
     await log(`decision=allow (no findings ${all ? 'in file' : 'on changed lines'})`);
     return { notes: notes(note, ...scanned.extra, gitNote, dependencyNote, deferred) };
   }

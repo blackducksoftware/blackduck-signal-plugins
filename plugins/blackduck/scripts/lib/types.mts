@@ -23,7 +23,11 @@ export type ScanFailure =
   | { status: 'crash'; detail?: string }
   | { status: 'error'; detail?: string }
   /** No Sigma could be found or installed: the paths looked at and what failed. */
-  | { status: 'no_sigma'; missing: string[]; failures: string[] };
+  | { status: 'no_sigma'; missing: string[]; failures: string[] }
+  /** An install for this workspace is still running past the wait the Stop allowed. */
+  | { status: 'installing' }
+  /** Nothing is installed or installing for this workspace, although an install could run. */
+  | { status: 'not_installed' };
 
 /**
  * What one Sigma call covered. `requested` counts the paths passed; `identified` is Sigma's own count of
@@ -124,7 +128,8 @@ export type SigmaResolution =
   | { path: string; source: 'override' }
   | { path: string; version: string; source: 'installed' }
   | { path: string; version: string; source: 'fallback'; warning: string }
-  | { missing: string[]; failures: string[] };
+  | { missing: string[]; failures: string[] }
+  | { pending: 'installing' | 'not_installed'; waitedMs: number };
 
 /** Injectable dependencies of `handle`. */
 export type HookDeps = {
@@ -136,6 +141,8 @@ export type HookDeps = {
   now: () => number;
   /** Starts a Sigma install for the workspace root without waiting for it. */
   startInstall: (root: string) => void;
+  /** The SessionStart sentence about the Polaris default Sigma for an unlinked workspace, or null. */
+  sigmaNote: (root: string) => Promise<string | null>;
 };
 
 export type NotScannableReason = 'missing' | 'unreadable' | 'empty';

@@ -1,10 +1,11 @@
-// Obtains Sigma through Bridge's polaris-install-tools for the Polaris project /scan linked, and
-// records where it went so each Stop can scan with it.
+// Obtains Sigma through Bridge's polaris-install-tools, for the Polaris project /scan linked or, before
+// that, the Polaris default recommended Sigma, and records where it went so each Stop can scan with it.
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { basename, join, resolve } from 'node:path';
-import { blackduckHome, cacheDir, findBridge, findWorkflow, mcpHome, runStage, sanitize } from './bridge.mts';
-import { waitForInstallLock, withInstallLock, type InstallLockOptions } from './install-lock.mts';
+import { blackduckHome, cacheDir, findBridge, findWorkflow, mcpHome, runStage, sanitize, type BridgeLookup, type StageRun } from './bridge.mts';
+import { isStale, withInstallLock, type InstallLockOptions } from './install-lock.mts';
 import type { Env, InstallOutcome, SigmaResolution } from './types.mts';
 
 type Log = (msg: string) => Promise<void>;
@@ -14,7 +15,6 @@ export type ScanLink = { applicationName: string; projectName: string; branchNam
 export type InstallOptions = { timeoutMs?: number; lock?: InstallLockOptions };
 
 const INSTALL_TIMEOUT_MS = 300_000;
-const STOP_WAIT_MS = 60_000;
 const DOWNLOAD_MARK = 'Beginning download for sigma';
 
 const sha16 = (s: string) => createHash('sha256').update(s).digest('hex').slice(0, 16);
@@ -42,8 +42,26 @@ export const installLockPath = (env: Env) => join(hookDir(env), 'sigma-install')
 export const recordKey = (serverUrl: string, link: ScanLink) =>
   sha16(`${serverUrl}\n${link.applicationName}\n${link.projectName}`);
 
+export const DEFAULT_KEY_TOKEN = '(polaris-default)';
+/** One record entry per server, shared by every workspace with no /scan link. */
+export const defaultKey = (serverUrl: string) => sha16(`${serverUrl}\n${DEFAULT_KEY_TOKEN}`);
+
+// Bridge exits 2 for the unlinked input although the controller installs Sigma.
+// Set to [0] once Bridge exits 0 for it.
+const DEFAULT_INSTALL_EXITS: readonly number[] = [0, 2];
+
+/** Written while an install for one record key runs, so a Stop can tell whose install it would wait for. */
+const markerPath = (env: Env, key: string) => join(hookDir(env), `sigma-install-${key}.pending`);
+
 /** `failed` is set by an install that failed after this Sigma was installed; the path is kept for the fallback. */
-type InstallRecord = { path?: string; version?: string; installedAt?: string; failed?: { at: string; detail: string } };
+type InstallRecord = {
+  path?: string;
+  version?: string;
+  installedAt?: string;
+  /** Set on the entry shared by workspaces with no /scan link. */
+  default?: boolean;
+  failed?: { at: string; detail: string };
+};
 
 const readRecords = (env: Env): Promise<Record<string, InstallRecord>> =>
   readFile(recordPath(env), 'utf8').then((s) => JSON.parse(s) ?? {}, () => ({}));
@@ -65,24 +83,29 @@ async function writeRecord(env: Env, key: string, update: (old: InstallRecord) =
 
 const tail = (text: string, n = 20) => text.trimEnd().split('\n').slice(-n).join('\n');
 
-/** The record key for this workspace, or why there is none. */
-async function target(env: Env, workspaceRoot: string) {
+
+type Prerequisites = {
+  serverUrl: string | undefined;
+  token: string | undefined;
+  /** Null before /scan has linked the workspace: the Polaris default Sigma is then installed. */
+  link: ScanLink | null;
+  /** Null only when the URL is missing, which is itself a failure. */
+  key: string | null;
+  bridge: BridgeLookup;
+  stage: string | null;
+  missing: string[];
+  failures: string[];
+};
+
+/** What an install needs and what the workspace's record key is. A missing /scan link is not a failure. */
+async function prerequisites(env: Env, workspaceRoot: string): Promise<Prerequisites> {
   const serverUrl = sanitize(env.POLARIS_SERVER_URL);
   const token = sanitize(env.POLARIS_ACCESS_TOKEN);
   const link = await readScanLink(env, workspaceRoot);
-  return { serverUrl, token, link, key: serverUrl && link ? recordKey(serverUrl, link) : null };
-}
-
-export async function installSigma(env: Env, workspaceRoot: string, log: Log = noLog, opts: InstallOptions = {}): Promise<InstallOutcome> {
-  const { serverUrl, token, link, key } = await target(env, workspaceRoot);
   const missing: string[] = [];
   const failures: string[] = [];
   if (!serverUrl) failures.push('POLARIS_SERVER_URL is not set');
   if (!token) failures.push('POLARIS_ACCESS_TOKEN is not set');
-  if (!link) {
-    missing.push(await scanLinkPath(env, workspaceRoot));
-    failures.push('this workspace is not linked to a Polaris project (run /scan)');
-  }
   const bridge = await findBridge(env);
   if ('missing' in bridge) {
     missing.push(...bridge.missing);
@@ -93,85 +116,172 @@ export async function installSigma(env: Env, workspaceRoot: string, log: Log = n
     missing.push(join(cacheDir(env), 'workflows', 'polaris-install-tools'));
     failures.push('polaris-install-tools workflow not installed by the Black Duck MCP');
   }
-  if (!serverUrl || !token || !link || !key || 'missing' in bridge || !stage) {
+  const key = serverUrl ? (link ? recordKey(serverUrl, link) : defaultKey(serverUrl)) : null;
+  return { serverUrl, token, link, key, bridge, stage, missing, failures };
+}
+
+function installInput(serverUrl: string, link: ScanLink | null) {
+  if (link) {
+    return {
+      polaris: {
+        serverUrl,
+        application: { name: link.applicationName },
+        project: { name: link.projectName },
+        branch: { name: link.branchName },
+        onboarding: true,
+        core: { install: { tools: ['sigma'] } },
+      },
+    };
+  }
+  // No names: nothing in Polaris can be created. `requested` is what makes the controller install the recommended Sigma.
+  return { polaris: { serverUrl, onboarding: false, core: { install: { tools: ['sigma'] } }, test: { SAST: { tests: { sastRapid: { requested: true } } } } } };
+}
+
+/** The Sigma a finished run installed, or null. A linked install needs exit 0; the default one may exit 2. */
+async function installedSigma(run: StageRun, linked: boolean): Promise<{ path: string; version: string } | null> {
+  const sigma = run.out?.data?.sigma;
+  const path = sigma?.execution?.path;
+  const exitOk = linked ? run.exit === 0 : !run.timedOut && DEFAULT_INSTALL_EXITS.includes(run.exit ?? -1) && sigma?.exitCode === 0;
+  if (!exitOk || typeof path !== 'string' || !(await isFile(path))) return null;
+  return { path, version: typeof sigma.id === 'string' ? sigma.id.replace(/^sigma:/, '') : 'unknown' };
+}
+
+async function writeMarker(env: Env, key: string): Promise<string> {
+  const path = markerPath(env, key);
+  await mkdir(hookDir(env), { recursive: true });
+  await writeFile(path, JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() })).catch(() => {});
+  return path;
+}
+
+async function removeMarker(path: string): Promise<void> {
+  // Remove only our own marker, as the lock does.
+  const doc = await readFile(path, 'utf8').then((s) => JSON.parse(s), () => null);
+  if (doc?.pid === process.pid) await rm(path, { force: true }).catch(() => {});
+}
+
+export async function installSigma(env: Env, workspaceRoot: string, log: Log = noLog, opts: InstallOptions = {}): Promise<InstallOutcome> {
+  const { serverUrl, token, link, key, bridge, stage, missing, failures } = await prerequisites(env, workspaceRoot);
+  if (!serverUrl || !token || !key || 'missing' in bridge || !stage) {
     await log(`install skipped: ${failures.join('; ')}`);
     return { ok: false, missing, failures };
   }
 
-  const data = {
-    polaris: {
-      serverUrl,
-      application: { name: link.applicationName },
-      project: { name: link.projectName },
-      branch: { name: link.branchName },
-      onboarding: true,
-      core: { install: { tools: ['sigma'] } },
-    },
-  };
+  const data = installInput(serverUrl, link);
   const started = Date.now();
-  const locked = await withInstallLock(
-    installLockPath(env),
-    async (): Promise<InstallOutcome> => {
-      await log(`bridge ${bridge.path} (${bridge.version}) stage ${stage} server ${serverUrl}`);
-      const timeoutMs = opts.timeoutMs ?? INSTALL_TIMEOUT_MS;
-      const run = await runStage(bridge.path, stage, data, { env, timeoutMs, secretEnv: { BRIDGE_polaris_accessToken: token } });
-      const sigma = run.out?.data?.sigma;
-      const path = sigma?.execution?.path;
-      if (run.exit === 0 && typeof path === 'string' && (await isFile(path))) {
-        const version = typeof sigma.id === 'string' ? sigma.id.replace(/^sigma:/, '') : 'unknown';
-        const downloaded = run.stdout.includes(DOWNLOAD_MARK);
-        await writeRecord(env, key, () => ({ path, version, installedAt: new Date().toISOString() }));
-        await log(`installed ${path} version ${version} (${downloaded ? 'downloaded' : 'already installed'}) in ${Date.now() - started} ms`);
-        return { ok: true, path, version, downloaded };
-      }
-      const detail = run.timedOut ? `timed out after ${timeoutMs} ms` : tail(run.stdout || run.stderr);
-      await writeRecord(env, key, (old) => ({ ...old, failed: { at: new Date().toISOString(), detail: tail(detail, 1) } }));
-      await log(`install failed exit ${run.exit ?? '-'}: ${detail}`);
-      return { ok: false, exit: run.exit, detail, missing, failures: [`polaris-install-tools exited ${run.exit ?? '-'}${run.timedOut ? ' (timeout)' : ''}`] };
-    },
-    opts.lock,
-  );
-  if (locked.locked) return locked.value;
-  await log(`install failed: ${locked.reason}`);
-  return { ok: false, missing, failures: [locked.reason] };
+  const marker = await writeMarker(env, key);
+  try {
+    const locked = await withInstallLock(
+      installLockPath(env),
+      async (): Promise<InstallOutcome> => {
+        await log(`bridge ${bridge.path} (${bridge.version}) stage ${stage} server ${serverUrl}`);
+        await log(link ? `install mode linked ${link.applicationName}/${link.projectName}` : 'install mode default (no /scan link)');
+        const timeoutMs = opts.timeoutMs ?? INSTALL_TIMEOUT_MS;
+        const run = await runStage(bridge.path, stage, data, { env, timeoutMs, secretEnv: { BRIDGE_polaris_accessToken: token } });
+        const found = await installedSigma(run, link !== null);
+        if (found) {
+          const { path, version } = found;
+          const downloaded = run.stdout.includes(DOWNLOAD_MARK);
+          await writeRecord(env, key, () => ({ path, version, installedAt: new Date().toISOString(), ...(link ? {} : { default: true }) }));
+          const accepted = run.exit === 2 ? ' (exit 2 accepted: no /scan link, sigma.exitCode 0)' : '';
+          await log(`installed ${path} version ${version} (${downloaded ? 'downloaded' : 'already installed'}) in ${Date.now() - started} ms${accepted}`);
+          return { ok: true, path, version, downloaded };
+        }
+        const detail = run.timedOut ? `timed out after ${timeoutMs} ms` : tail(run.stdout || run.stderr);
+        await writeRecord(env, key, (old) => ({ ...old, failed: { at: new Date().toISOString(), detail: tail(detail, 1) } }));
+        await log(`install failed exit ${run.exit ?? '-'}: ${detail}`);
+        const sigmaExit = run.exit === 2 ? ` (Sigma exit ${run.out?.data?.sigma?.exitCode ?? '-'})` : '';
+        return { ok: false, exit: run.exit, detail, missing, failures: [`polaris-install-tools exited ${run.exit ?? '-'}${run.timedOut ? ' (timeout)' : ''}${sigmaExit}`] };
+      },
+      opts.lock,
+    );
+    if (locked.locked) return locked.value;
+    await log(`install failed: ${locked.reason}`);
+    return { ok: false, missing, failures: [locked.reason] };
+  } finally {
+    await removeMarker(marker);
+  }
 }
 
-async function recorded(env: Env, workspaceRoot: string): Promise<(InstallRecord & { path: string }) | null> {
-  const { key } = await target(env, workspaceRoot);
-  if (!key) return null;
+type Usable = InstallRecord & { path: string };
+
+async function usableRecord(env: Env, key: string): Promise<Usable | null> {
   const rec = (await readRecords(env))[key];
-  return rec && typeof rec.path === 'string' && (await isFile(rec.path)) ? (rec as InstallRecord & { path: string }) : null;
+  return rec && typeof rec.path === 'string' && (await isFile(rec.path)) ? (rec as Usable) : null;
 }
 
-const fallback = (rec: InstallRecord & { path: string }, why: string): SigmaResolution => ({
+const fallback = (rec: Usable, why: string): SigmaResolution => ({
   path: rec.path,
   version: rec.version ?? 'unknown',
   source: 'fallback',
   warning: `Black Duck: the Sigma version could not be confirmed with Polaris (${why}); scanned with the last installed Sigma ${rec.version ?? 'unknown'}.`,
 });
 
-/** The Sigma a Stop scans with: the override, the recorded install, a fresh install, or the last good one. */
-export async function resolveSigma(env: Env, workspaceRoot: string, log: Log = noLog, opts: InstallOptions & { waitMs?: number } = {}): Promise<SigmaResolution> {
+export type ResolveOptions = { waitMs?: number; pollMs?: number; maxAgeMs?: number };
+
+/**
+ * The Sigma a Stop scans with: the override or the recorded install (the last good one when the latest install
+ * failed). It never installs: a SessionStart install still running is waited for at most `waitMs`.
+ */
+export async function resolveSigma(env: Env, workspaceRoot: string, log: Log = noLog, opts: ResolveOptions = {}): Promise<SigmaResolution> {
   const override = sanitize(env.BLACKDUCK_SIGMA_PATH);
   if (override) {
     if (await isFile(override)) return { path: override, source: 'override' };
     return { missing: [override], failures: ['BLACKDUCK_SIGMA_PATH does not name a file'] };
   }
-  // A SessionStart install still running finishes first.
-  await waitForInstallLock(installLockPath(env), opts.waitMs ?? STOP_WAIT_MS, opts.lock);
-  const rec = await recorded(env, workspaceRoot);
-  if (rec && !rec.failed) return { path: rec.path, version: rec.version ?? 'unknown', source: 'installed' };
-  if (rec?.failed) {
+  const { waitMs = 0, pollMs = 500, maxAgeMs } = opts;
+  const pre = await prerequisites(env, workspaceRoot);
+  const key = pre.key;
+  const fromRecord = async (): Promise<SigmaResolution | null> => {
+    const rec = key ? await usableRecord(env, key) : null;
+    if (!rec) return null;
+    if (!rec.failed) return { path: rec.path, version: rec.version ?? 'unknown', source: 'installed' };
     await log(`using last installed Sigma ${rec.path}`);
     return fallback(rec, rec.failed.detail);
-  }
+  };
+  const first = await fromRecord();
+  if (first) return first;
+  if (pre.failures.length > 0 || !key) return { missing: pre.missing, failures: pre.failures };
 
-  const outcome = await installSigma(env, workspaceRoot, log, opts);
-  if (outcome.ok) return { path: outcome.path, version: outcome.version, source: 'installed' };
-  const last = await recorded(env, workspaceRoot);
-  if (last) {
-    await log(`using last installed Sigma ${last.path}`);
-    return fallback(last, outcome.detail ? tail(outcome.detail, 1) : outcome.failures.join('; '));
+  const marker = markerPath(env, key);
+  const running = async () => (await stat(marker).then(() => true, () => false)) && !(await isStale(marker, maxAgeMs));
+  const started = Date.now();
+  if (await running()) {
+    let timedOut = false;
+    for (;;) {
+      const rec = await fromRecord();
+      if (rec) {
+        await log(`waited ${Date.now() - started} ms for the Sigma install`);
+        return rec;
+      }
+      if (!(await running())) break;
+      const left = waitMs - (Date.now() - started);
+      if (left <= 0) {
+        timedOut = true;
+        break;
+      }
+      await sleep(Math.min(pollMs, left));
+    }
+    const waitedMs = Date.now() - started;
+    await log(`waited ${waitedMs} ms for the Sigma install`);
+    if (timedOut) return { pending: 'installing', waitedMs };
   }
-  return { missing: outcome.missing, failures: outcome.failures };
+  const waitedMs = Date.now() - started;
+  const failed = (await readRecords(env))[key]?.failed;
+  if (failed) return { missing: [], failures: [`the last Sigma install failed: ${failed.detail}`] };
+  await log('Sigma not installed for this workspace');
+  return { pending: 'not_installed', waitedMs };
+}
+
+/**
+ * The SessionStart sentence for a workspace with no /scan link and the credentials an install needs: the hook
+ * is using the Polaris default recommended Sigma. Reads files only; null when it does not apply.
+ */
+export async function defaultSigmaNote(env: Env, workspaceRoot: string): Promise<string | null> {
+  if (sanitize(env.BLACKDUCK_SIGMA_PATH)) return null;
+  const serverUrl = sanitize(env.POLARIS_SERVER_URL);
+  if (!serverUrl || !sanitize(env.POLARIS_ACCESS_TOKEN)) return null;
+  if (await readScanLink(env, workspaceRoot)) return null;
+  const rec = await usableRecord(env, defaultKey(serverUrl));
+  const version = rec?.default && rec.version ? ` ${rec.version}` : '';
+  return `This workspace is not linked to a Polaris project, so the hook is using the Polaris default recommended Sigma${version}. Run /scan to link it.`;
 }

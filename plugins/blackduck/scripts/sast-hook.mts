@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dispatch, workspaceRoot, type HookInput, type HookOutput } from './lib/claude-code.mts';
 import { debugLog } from './lib/debug-log.mts';
 import { runSigmaBatch as defaultRunSigmaBatch } from './lib/sigma.mts';
-import { installSigma } from './lib/sigma-install.mts';
+import { defaultSigmaNote, installSigma } from './lib/sigma-install.mts';
 import type { HookDeps } from './lib/types.mts';
 
 export const INSTALL_FLAG = '--install-sigma';
@@ -23,7 +23,7 @@ export function startInstall(root: string): void {
     child.on('error', () => {});
     child.unref();
   } catch {
-    // Stop installs in the foreground when this never ran.
+    // The install is then missing; Stop reports it.
   }
 }
 
@@ -42,6 +42,7 @@ export async function handle(input: HookInput, deps: Partial<HookDeps> = {}): Pr
     runSigmaBatch: deps.runSigmaBatch ?? scan,
     now: deps.now ?? Date.now,
     startInstall: deps.startInstall ?? startInstall,
+    sigmaNote: deps.sigmaNote ?? ((root) => defaultSigmaNote(env, root)),
   });
 }
 

@@ -18,7 +18,8 @@ const alive = (pid: number) => {
   }
 };
 
-async function isStale(lock: string, maxAgeMs: number): Promise<boolean> {
+/** A lock or marker file is stale when its process is dead or it is older than `maxAgeMs`; a missing file is not stale. */
+export async function isStale(lock: string, maxAgeMs: number = MAX_AGE_MS): Promise<boolean> {
   const [content, mtime] = await Promise.all([
     readFile(lock, 'utf8').catch(() => null),
     stat(lock).then((s) => s.mtimeMs, () => null),
@@ -74,17 +75,5 @@ export async function withInstallLock<T>(
     // Remove only our own lock: a waiter may have taken it over as stale.
     const doc = await readFile(lock, 'utf8').then((s) => JSON.parse(s), () => null);
     if (doc?.pid === process.pid) await rm(lock, { force: true }).catch(() => {});
-  }
-}
-
-/** Waits until no live install holds `<path>.lock`, or `timeoutMs` passes. True when free. */
-export async function waitForInstallLock(path: string, timeoutMs: number, opts: InstallLockOptions = {}): Promise<boolean> {
-  const lock = `${path}.lock`;
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    const present = await stat(lock).then(() => true, () => false);
-    if (!present || (await isStale(lock, opts.maxAgeMs ?? MAX_AGE_MS))) return true;
-    if (Date.now() >= deadline) return false;
-    await sleep(opts.pollMs ?? POLL_MS);
   }
 }

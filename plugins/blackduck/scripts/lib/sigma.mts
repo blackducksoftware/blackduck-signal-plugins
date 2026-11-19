@@ -1,4 +1,4 @@
-// Scans through Bridge's sigma-execution workflow, with the Sigma that resolveSigma finds or installs.
+// Scans through Bridge's sigma-execution workflow, with the Sigma that resolveSigma finds.
 import { access, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -86,21 +86,26 @@ export type SigmaBatchOptions = {
   env?: Env;
   workspaceRoot?: string;
   log?: Log;
+  /** How long to wait for an install for this workspace that is still running; the wait comes out of `timeoutMs`. */
+  installWaitMs?: number;
 };
 
 /**
  * Scans many files in one sigma-execution run. Always resolves: { status: 'ok', issues, coverage } |
- * 'no_sigma' | 'crash' | 'not_found' | 'timeout' | 'error'. Issue paths are Sigma's absolute real paths.
+ * 'no_sigma' | 'installing' | 'not_installed' | 'crash' | 'not_found' | 'timeout' | 'error'. Issue paths are Sigma's absolute real paths.
  */
 export async function runSigmaBatch(paths: string[], opts: SigmaBatchOptions = {}): Promise<ScanResult> {
-  const { timeoutMs = DEFAULT_TIMEOUT_MS, env = process.env, workspaceRoot = process.cwd(), log = noLog } = opts;
+  const { timeoutMs = DEFAULT_TIMEOUT_MS, env = process.env, workspaceRoot = process.cwd(), log = noLog, installWaitMs = 0 } = opts;
   const unsafe = paths.filter((p) => UNSAFE.test(p));
   const safe = paths.filter((p) => !UNSAFE.test(p));
   const coverage: Coverage = { requested: safe.length, identified: null, missing: [], unsafe };
   // With no paths Sigma scans its working directory, so an empty list is never passed.
   if (safe.length === 0) return { status: 'ok', issues: [], coverage: { ...coverage, identified: 0 } };
 
-  const sigma = await resolveSigma(env, workspaceRoot, log);
+  const resolveStart = Date.now();
+  const sigma = await resolveSigma(env, workspaceRoot, log, { waitMs: installWaitMs });
+  const waitedMs = Date.now() - resolveStart;
+  if ('pending' in sigma) return { status: sigma.pending };
   if ('missing' in sigma) return { status: 'no_sigma', missing: sigma.missing, failures: sigma.failures };
   const bridge = await findBridge(env);
   const stage = await findWorkflow(env, STAGE);
@@ -126,11 +131,12 @@ export async function runSigmaBatch(paths: string[], opts: SigmaBatchOptions = {
         args: ['--make-paths-absolute', ...safe.map((p) => `"${p}"`)].join(' '),
       },
     };
-    await log(`sigma ${sigma.path} source ${sigma.source} stage ${stage} requested ${safe.length}`);
+    const scanTimeoutMs = Math.max(1, timeoutMs - waitedMs);
+    await log(`sigma ${sigma.path} source ${sigma.source} stage ${stage} requested ${safe.length} timeout ${scanTimeoutMs}`);
     let output = { stdout: '', stderr: '' };
     const run = await runStage(bridge.path, stage, data, {
       env,
-      timeoutMs,
+      timeoutMs: scanTimeoutMs,
       log,
       readHome: async (home) => void (output = await readConsole(home)),
     });

@@ -75,7 +75,7 @@ test('sigma: parseConsole reads missing paths and the Identified total from real
 });
 
 // ---- runSigmaBatch through sigma-execution ----
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { recordKey, recordPath, scanLinkPath } from '../lib/sigma-install.mts';
 import { readCalls, scanFixture } from './fake-bridge.mts';
@@ -168,6 +168,15 @@ test('sigma: runSigmaBatch maps Bridge results to scan statuses', async () => {
 
   const enoent = scanFixture({ code: 2, out: failed(), stdout: 'ERROR: Adapter failed: error running command: fork/exec /x/sigma: no such file or directory\n' });
   assert.deepEqual(await runSigmaBatch(['/work/a.js'], { env: enoent.env }), { status: 'not_found' });
+
+  // No override and nothing recorded: not installed, with no sigma-execution call.
+  const bare = scanFixture();
+  const env = { BLACKDUCK_HOME: bare.home, POLARIS_SERVER_URL: 'https://polaris.example', POLARIS_ACCESS_TOKEN: 'tok' };
+  const wf = join(bare.home, 'mcp', 'innerloop', 'workflows', 'polaris-install-tools', 'versions', '0.0.17');
+  mkdirSync(wf, { recursive: true });
+  writeFileSync(join(wf, 'workflow.json'), '{}');
+  assert.deepEqual(await runSigmaBatch(['/work/a.js'], { env, workspaceRoot: bare.home }), { status: 'not_installed' });
+  assert.equal(readCalls(bare.bridge.calls).length, 0);
 });
 
 test('sigma: runSigmaBatch carries the fallback warning and removes its temporary folders', async () => {
@@ -196,4 +205,56 @@ test('sigma: runSigmaBatch carries the fallback warning and removes its temporar
     assert.ok(!existsSync(dirname(JSON.parse(call.input).data.sigma.result.filePath)), 'result folder removed');
     assert.ok(!existsSync(dirname(call.home)), 'Bridge home removed');
   }
+});
+
+// ---- Sigma still installing, or not installed ----
+import { defaultKey } from '../lib/sigma-install.mts';
+
+const URL = 'https://polaris.example';
+
+/** A fixture with no override: Sigma is resolved from the install record, so the install workflow must exist. */
+function installFixture(opts: Parameters<typeof scanFixture>[0] = {}) {
+  const fx = scanFixture(opts);
+  const wf = join(fx.home, 'mcp', 'innerloop', 'workflows', 'polaris-install-tools', 'versions', '0.0.17');
+  mkdirSync(wf, { recursive: true });
+  writeFileSync(join(wf, 'workflow.json'), '{}');
+  const env = { BLACKDUCK_HOME: fx.home, POLARIS_SERVER_URL: URL, POLARIS_ACCESS_TOKEN: 'tok' };
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'bd-scan-ws-')));
+  const hook = join(fx.home, 'hook');
+  const marker = join(hook, `sigma-install-${defaultKey(URL)}.pending`);
+  const record = () => {
+    mkdirSync(hook, { recursive: true });
+    writeFileSync(recordPath(env), JSON.stringify({ [defaultKey(URL)]: { path: fx.sigma, version: '2026.9.1', default: true } }));
+  };
+  const running = () => {
+    mkdirSync(hook, { recursive: true });
+    writeFileSync(marker, JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() }));
+  };
+  return { ...fx, env, root, marker, record, running };
+}
+
+test('sigma: runSigmaBatch maps a pending Sigma and takes the wait out of the scan timeout', async () => {
+  const none = installFixture();
+  const notInstalled = await runSigmaBatch(['/work/a.js'], { env: none.env, workspaceRoot: none.root, installWaitMs: 5_000 });
+  assert.deepEqual(notInstalled, { status: 'not_installed' });
+
+  const slow = installFixture({ result: RESULT, console: fixtureText('sigma-stdout-clean.txt') });
+  slow.running();
+  const started = Date.now();
+  const installing = await runSigmaBatch(['/work/a.js'], { env: slow.env, workspaceRoot: slow.root, installWaitMs: 300 });
+  assert.deepEqual(installing, { status: 'installing' });
+  assert.ok(Date.now() - started < 1_500);
+  assert.equal(readCalls(slow.bridge.calls).length, 0, 'no sigma-execution call');
+
+  const fast = installFixture({ result: RESULT, console: fixtureText('sigma-stdout-clean.txt') });
+  fast.running();
+  setTimeout(() => {
+    fast.record();
+    rmSync(fast.marker, { force: true });
+  }, 300);
+  const lines: string[] = [];
+  const res = await runSigmaBatch(['/work/a.js'], { env: fast.env, workspaceRoot: fast.root, installWaitMs: 1_000, timeoutMs: 10_000, log: async (m) => void lines.push(m) });
+  assert.equal(res.status, 'ok');
+  const timeout = Number(lines.join('\n').match(/requested 1 timeout (\d+)/)?.[1]);
+  assert.ok(timeout <= 9_800 && timeout >= 9_000, `timeout ${timeout} is timeoutMs minus the wait`);
 });
