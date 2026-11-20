@@ -1,12 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { handle } from '../sast-hook.mts';
-import { bashDir, listEdits, scopeKey, storeDir, writeEditUnlocked } from '../lib/state.mts';
+import { bashDir, listEdits, listFailures, scopeKey, storeDir, writeEditUnlocked } from '../lib/state.mts';
 import { logPath } from '../lib/debug-log.mts';
 import type { HookInput } from '../lib/claude-code.mts';
 import type { HookDeps, Issue, ScanResult } from '../lib/types.mts';
@@ -247,6 +247,43 @@ test('recovery takes only this session\'s windows in this root', async () => {
   assert.ok(existsSync(folder(c, 'T3')), 'another root is untouched');
 });
 
+const RECORDED = / changed 1 file\(s\): 1 code recorded/g;
+
+test('a Post and a Stop record a racing window once in every order', async () => {
+  for (const order of ['stop first', 'post first', 'post claims, stop runs, post records']) {
+    const c = setup({ BLACKDUCK_SAST_DEBUG: '1' });
+    c.findings.add(`${join(c.root, 'app.js')}:5`);
+    await handle(pre(c, 'T1'), c.deps);
+    append(c, 'app.js', 'r1\nr2\n');
+
+    let out;
+    if (order === 'stop first') {
+      out = await handle(stop(c), c.deps);
+      await handle(post(c, 'T1'), c.deps);
+    } else if (order === 'post first') {
+      await handle(post(c, 'T1'), c.deps);
+      out = await handle(stop(c), c.deps);
+    } else {
+      // The state a Post's claim leaves on disk before it records the window.
+      const claimed = join(folder(c, 'T1'), 'pre.json');
+      const taken = join(folder(c, 'T1'), 'pre.taken.json');
+      renameSync(claimed, taken);
+      out = await handle(stop(c), c.deps);
+      assert.deepEqual(out, {}, `${order}: nothing is recorded yet`);
+      renameSync(taken, claimed);
+      await handle(post(c, 'T1'), c.deps);
+      out = await handle(stop(c), c.deps);
+    }
+
+    assert.equal(out.decision, 'block', order);
+    assert.match(out.reason!, /app\.js:5/, order);
+    assert.deepEqual(await ranges(c, 'app.js'), [{ start: 5, end: 6 }], order);
+    assert.equal(readFileSync(logPath(c.base), 'utf8').match(RECORDED)?.length, 1, order);
+    assert.equal(existsSync(folder(c, 'T1')), false, order);
+    assert.deepEqual(await listFailures(key(c), c.base), [], order);
+  }
+});
+
 test('a Post and a Stop racing on one window record it once', async () => {
   const c = setup();
   await handle(pre(c, 'T1'), c.deps);
@@ -256,12 +293,25 @@ test('a Post and a Stop racing on one window record it once', async () => {
     script,
     `import { handle } from ${JSON.stringify(hookModule)};
 const [input, base] = process.argv.slice(2);
-await handle(JSON.parse(input), { base, env: {}, now: Date.now, runSigmaBatch: async () => ({ status: 'not_found' }) });
+const finding = {
+  id: 'rule',
+  fingerprint: 'fp-app-5',
+  title: 'Finding',
+  severity: 'critical',
+  cwe: ['78'],
+  file: process.argv[4],
+  startLine: 5,
+  endLine: 5,
+  message: 'Bad.',
+  remediation: 'Fix.',
+};
+const runSigmaBatch = async (paths) => ({ status: 'ok', issues: paths.includes(finding.file) ? [finding] : [] });
+await handle(JSON.parse(input), { base, env: { BLACKDUCK_SAST_DEBUG: '1' }, now: Date.now, runSigmaBatch });
 `,
   );
   const run = (input: HookInput) =>
     new Promise<string>((done, fail) => {
-      const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', script, JSON.stringify(input), c.base]);
+      const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', script, JSON.stringify(input), c.base, join(c.root, 'app.js')]);
       let err = '';
       child.stderr.on('data', (d) => (err += d));
       child.on('exit', (code) => (code === 0 ? done(err) : fail(new Error(`exit ${code}: ${err}`))));
@@ -269,7 +319,9 @@ await handle(JSON.parse(input), { base, env: {}, now: Date.now, runSigmaBatch: a
   const errors = await Promise.all([run(post(c, 'T1')), run(stop(c))]);
   assert.deepEqual(errors, ['', '']);
   assert.deepEqual(await ranges(c, 'app.js'), [{ start: 5, end: 6 }]);
+  assert.equal(readFileSync(logPath(c.base), 'utf8').match(RECORDED)?.length, 1);
   assert.equal(existsSync(folder(c, 'T1')), false);
+  assert.deepEqual(await listFailures(key(c), c.base), []);
 });
 
 test('a background window survives an allowing Stop', async () => {
