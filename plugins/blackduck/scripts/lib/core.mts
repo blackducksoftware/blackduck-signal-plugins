@@ -470,13 +470,13 @@ function failureNote(scan: ScanFailure): string {
     case 'installing':
       return 'Black Duck Sigma is still installing; edited files will be scanned at the next stop.';
     case 'not_installed':
-      return 'Black Duck Sigma is not installed for this workspace yet, so edited code was not scanned. Start a new session, or run /clear or /compact, to install it.';
+      return 'Black Duck Sigma is not installed for this workspace yet, so edited code was not scanned. Start a new session to install it.';
     case 'no_sigma':
       return [
         'Black Duck Sigma is not available, so edited code was not scanned.',
         `Looked in: ${scan.missing.join(', ') || 'nothing'}.`,
         `Failed: ${scan.failures.join('; ') || 'unknown'}.`,
-        'To fix: run /scan once in this workspace so the Black Duck server can link it and install its Bridge workflows, and keep POLARIS_SERVER_URL and POLARIS_ACCESS_TOKEN set; or install Sigma yourself and set BLACKDUCK_SIGMA_PATH to the binary.',
+        'To fix: run scan once in this workspace so the Black Duck server can link it and install its Bridge workflows, and keep POLARIS_SERVER_URL and POLARIS_ACCESS_TOKEN set; or install Sigma yourself and set BLACKDUCK_SIGMA_PATH to the binary.',
       ].join('\n');
     default:
       return unreachable(scan);

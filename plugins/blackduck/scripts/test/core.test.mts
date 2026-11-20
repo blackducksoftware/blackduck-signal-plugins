@@ -210,7 +210,8 @@ test('core: the no-Sigma note names where the hook looked, what failed and how t
   assert.match(text, /Black Duck Sigma is not available, so edited code was not scanned\./);
   assert.match(text, /Looked in: \/h\/\.blackduck\/mcp\/bridge\/\.bridge-version, \/h\/\.blackduck\/mcp\/innerloop\/workflows\/sigma-execution\./);
   assert.match(text, /Failed: Black Duck MCP Bridge CLI not found\./);
-  assert.match(text, /run \/scan once in this workspace/);
+  assert.match(text, /run scan once in this workspace/);
+  assert.doesNotMatch(text, /\/scan/);
   assert.match(text, /set BLACKDUCK_SIGMA_PATH to the binary/);
   assert.match(text, /a\.js \(Sigma not available\)/);
 });

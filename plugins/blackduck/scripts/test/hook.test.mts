@@ -1077,8 +1077,8 @@ test('hook: a workspace with no Sigma installed gets the restart note and its fi
   t.setBatch(() => ({ status: 'not_installed' }));
   const out = await handle(stop(t.cwd), t.deps);
   assert.equal(out.decision, undefined);
-  assert.match(out.systemMessage!, /Start a new session/);
-  assert.match(out.systemMessage!, /\/clear/);
+  assert.match(out.systemMessage!, /Start a new session to install it\./);
+  assert.doesNotMatch(out.systemMessage!, /\/clear|\/compact/);
   assert.match(out.systemMessage!, /a\.js \(Sigma not installed\)/);
   assert.deepEqual(await listEdits(t.cwd, t.base), []);
   t.calls.length = 0;
