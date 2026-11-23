@@ -85,8 +85,9 @@ export async function beginWindow(ws: Workspace, id: string, meta?: Record<strin
   const dir = bashDir(ws.session, id, ws.base);
   const extra = { id, ...(meta ? { meta } : {}) };
   if (!ws.git) {
-    await saveBashPre(dir, { root: ws.root, tree: null, manifests: await snapshotManifests(ws.root), ...extra });
-    await ws.log('pre: git scanning disabled; dependency files compared by file listing');
+    const { manifests, listing } = await snapshotManifests(ws.root, { git: false });
+    await saveBashPre(dir, { root: ws.root, tree: null, manifests, listing, ...extra });
+    await ws.log('pre: git scanning disabled; dependency files compared by tree walk');
     return;
   }
   const snap = await snapshot(ws.root, join(dir, 'git'), store(ws));
@@ -97,7 +98,8 @@ export async function beginWindow(ws: Workspace, id: string, meta?: Record<strin
   }
   const detail = snap.reason === 'failed' ? snap.detail : null;
   const failed = detail === null ? {} : { failed: detail };
-  await saveBashPre(dir, { root: ws.root, tree: null, manifests: await snapshotManifests(ws.root), ...failed, ...extra });
+  const { manifests, listing } = await snapshotManifests(ws.root);
+  await saveBashPre(dir, { root: ws.root, tree: null, manifests, listing, ...failed, ...extra });
   await ws.log(
     detail !== null
       ? `pre: git snapshot failed (${detail}); dependency files compared by file listing`
@@ -105,7 +107,7 @@ export async function beginWindow(ws: Workspace, id: string, meta?: Record<strin
   );
 }
 
-/** End a window: snapshot again, diff, record every change, then discard the window. It ends the way it was opened. */
+/** End a window: snapshot again, diff, record every change, then discard the window. Each event follows the git-scan switch as it is when it runs. */
 export async function endWindow(ws: Workspace, id: string): Promise<void> {
   const dir = bashDir(ws.session, id, ws.base);
   // Whoever claims the window records it; a Stop recovering the same window finds nothing left.
@@ -128,6 +130,11 @@ const windowWorkspace = (ws: Workspace, pre: WindowPre): Workspace =>
 /** Diffs a claimed window's before-state against now and records it. Returns the number of changed files. */
 async function settleWindow(ws: Workspace, dir: string, id: string, pre: WindowPre): Promise<number> {
   const at = windowWorkspace(ws, pre);
+  // Each event follows the switch as it is now: with it on, no git process runs, so a git-opened window is dropped.
+  if (!at.git && (pre.tree !== null || pre.listing !== 'walk')) {
+    await at.log(`git scanning disabled; window ${id} discarded unchecked`);
+    return 0;
+  }
   if (pre.tree === null) {
     await endWithoutTree(at, id, pre);
     return 0;
@@ -248,7 +255,9 @@ async function recoverWindows(ws: Workspace, running: Running, { now, t0 }: { no
 }
 
 async function endWithoutTree(ws: Workspace, id: string, pre: WindowPre): Promise<void> {
-  const changed = changedManifests(pre.manifests ?? {}, await snapshotManifests(pre.root));
+  // Both sides come from the same listing, so a file deeper than the walk never reads as created or deleted.
+  const { manifests } = await snapshotManifests(pre.root, { git: pre.listing !== 'walk' });
+  const changed = changedManifests(pre.manifests ?? {}, manifests);
   for (const file of changed) await recordManifest(ws.key, file, ws.base);
   if (pre.failed) await failWindow(ws, id, pre.failed);
   await ws.log(changed.length ? `changed dependency files: ${changed.join(', ')}` : 'changed no dependency files');

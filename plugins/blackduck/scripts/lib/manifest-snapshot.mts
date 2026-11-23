@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
+import { noteGitSpawn } from './git-snapshot.mts';
 import { isManifestFile } from './manifests.mts';
 
 const run = promisify(execFile);
@@ -11,9 +12,13 @@ const MAX_WALK_DEPTH = 6;
 
 // Tracked and untracked files that git does not ignore, across the whole repository.
 async function gitFiles(cwd: string): Promise<string[]> {
-  const { stdout: top } = await run('git', ['-C', cwd, 'rev-parse', '--show-toplevel']);
+  const topArgs = ['-C', cwd, 'rev-parse', '--show-toplevel'];
+  noteGitSpawn(topArgs);
+  const { stdout: top } = await run('git', topArgs);
   const root = top.trim();
-  const { stdout } = await run('git', ['-C', root, 'ls-files', '-co', '--exclude-standard', '-z'], {
+  const listArgs = ['-C', root, 'ls-files', '-co', '--exclude-standard', '-z'];
+  noteGitSpawn(listArgs);
+  const { stdout } = await run('git', listArgs, {
     maxBuffer: 64 * 1024 * 1024,
   });
   return stdout.split('\0').filter(Boolean).map((f) => join(root, f));
@@ -35,17 +40,30 @@ async function walk(dir: string, depth = 0): Promise<string[]> {
   return files;
 }
 
-const listFiles = (cwd: string) => gitFiles(cwd).catch(() => walk(cwd));
+export type Listing = 'git' | 'walk';
+
+// With `git: false` the tree walk alone lists the files and no git process runs.
+async function listFiles(cwd: string, useGit: boolean): Promise<{ files: string[]; listing: Listing }> {
+  if (useGit) {
+    const files = await gitFiles(cwd).catch(() => null);
+    if (files) return { files, listing: 'git' };
+  }
+  return { files: await walk(cwd), listing: 'walk' };
+}
 
 // A missing or unreadable file hashes to null, so creating or deleting one counts as a change.
 const hash = (path: string) =>
   readFile(path).then((bytes) => createHash('sha256').update(bytes).digest('hex'), () => null);
 
-// Maps each manifest path under cwd to a hash of its contents.
-export async function snapshotManifests(cwd: string): Promise<Record<string, string | null>> {
-  const manifests = (await listFiles(cwd)).filter(isManifestFile);
-  const entries = await Promise.all(manifests.map(async (path) => [path, await hash(path)] as const));
-  return Object.fromEntries(entries);
+// Maps each manifest path under cwd to a hash of its contents, and says which listing found them.
+export async function snapshotManifests(
+  cwd: string,
+  opts: { git?: boolean } = {},
+): Promise<{ manifests: Record<string, string | null>; listing: Listing }> {
+  const { files, listing } = await listFiles(cwd, opts.git ?? true);
+  const found = files.filter(isManifestFile);
+  const entries = await Promise.all(found.map(async (path) => [path, await hash(path)] as const));
+  return { manifests: Object.fromEntries(entries), listing };
 }
 
 // Paths whose contents were created, changed, or deleted between two snapshots.
