@@ -7,7 +7,11 @@ import { noteGitSpawn } from './git-snapshot.mts';
 import { isManifestFile } from './manifests.mts';
 
 const run = promisify(execFile);
-const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', 'target', 'vendor']);
+// Python virtualenvs and caches hold thousands of packaged files that read as dependency changes.
+const SKIP_DIRS = new Set([
+  'node_modules', '.git', 'dist', 'build', 'target', 'vendor',
+  'venv', '.venv', 'site-packages', '__pycache__', '.tox', '.mypy_cache',
+]);
 const MAX_WALK_DEPTH = 6;
 
 // Tracked and untracked files that git does not ignore, across the whole repository.
