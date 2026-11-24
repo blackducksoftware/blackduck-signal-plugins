@@ -14,7 +14,7 @@ export type RunSigmaBatch = (paths: string[], opts?: { timeoutMs?: number; insta
 import {
   blobId, changes, diffBlobs, diffTexts, discard, hasBlob, hashBlob, isGitWorkspace, readBlob, snapshot, WHOLE_FILE,
 } from './git-snapshot.mts';
-import { hookLogPath, writeOutcomes } from './hook-log.mts';
+import { outcomesPath, writeOutcomes } from './outcomes.mts';
 import { isManifestFile } from './manifests.mts';
 import { changedManifests, snapshotManifests } from './manifest-snapshot.mts';
 import { addedLines, rangesForWrite, shiftRanges, mergeRanges } from './ranges.mts';
@@ -285,7 +285,7 @@ async function shiftFromBase(ws: Workspace, existing: EditRecord, newSha: string
 /** Records the changes between two snapshots: dependency files, renames, deletes and code ranges. */
 async function recordFromDiff(ws: Workspace, list: FileChange[]): Promise<void> {
   const { key, base, env } = ws;
-  const logging = hookLogPath(env) !== null;
+  const tracking = outcomesPath(env) !== null;
   const renames: Array<[string, string]> = [];
   const outcomes: Outcome[] = [];
   const deleted: string[] = [];
@@ -332,7 +332,7 @@ async function recordFromDiff(ws: Workspace, list: FileChange[]): Promise<void> 
       code += 1;
     }
   }
-  if (logging && (renames.length || deleted.length)) {
+  if (tracking && (renames.length || deleted.length)) {
     await updateTracked(
       key,
       (tracked: Tracked) => {
@@ -688,9 +688,9 @@ export async function decide(ws: Workspace, deps: ScanDeps, displayDir: string, 
   else await log('recovery skipped: git scanning disabled');
   const deferred =
     waiting > 0 ? `Black Duck: ${waiting} background command(s) still running; their changes will be scanned when they finish.` : null;
-  // Outcome tracking (BLACKDUCK_AGENTIC_HOOK_LOG) is entirely skipped when logging is off.
-  const logging = hookLogPath(env) !== null;
-  const loaded: Tracked = logging ? await loadTracked(key, base) : {};
+  // Outcome tracking (BLACKDUCK_SAST_OUTCOMES_FILE) is entirely skipped when the feed is off.
+  const tracking = outcomesPath(env) !== null;
+  const loaded: Tracked = tracking ? await loadTracked(key, base) : {};
   let tracked = loaded;
   const outcomes: Outcome[] = [];
   const settle = (result: { tracked: Tracked; outcomes: Outcome[] }) => {
@@ -711,7 +711,7 @@ export async function decide(ws: Workspace, deps: ScanDeps, displayDir: string, 
     for (const edit of edits) if (!keep.has(edit.file)) await removeIfUnchanged(key, edit, base);
     await removeFailures(key, failures, base);
     await removeManifests(key, manifests, base);
-    if (logging) await updateTracked(key, mergeTracked(loaded, tracked), base);
+    if (tracking) await updateTracked(key, mergeTracked(loaded, tracked), base);
     await resetStopCycles(key, base);
   };
 
@@ -722,7 +722,7 @@ export async function decide(ws: Workspace, deps: ScanDeps, displayDir: string, 
   }
 
   if ((await getStopCycles(key, base)) >= MAX_STOP_CYCLES) {
-    if (!logging) {
+    if (!tracking) {
       await allow();
       await log('round cap reached; allowing stop');
       return { notes: notes(CAP_MESSAGE, gitNote, dependencyNote, deferred) };
@@ -751,7 +751,7 @@ export async function decide(ws: Workspace, deps: ScanDeps, displayDir: string, 
     const issues = scanned.results.get(file);
     if (!issues) continue;
     // "Fixed" is judged on everything Sigma returned, before any line or severity filtering.
-    if (logging) settle(reconcileFile(tracked, file, issues, nowIso()));
+    if (tracking) settle(reconcileFile(tracked, file, issues, nowIso()));
     const mine = issues.filter((i) => rank(i.severity) >= floor && (all || overlaps(i, ranges)));
     await log(`${file}: ${issues.length} issues from sigma, ${mine.length} reported (${all ? 'anywhere in file' : 'on changed lines'}, severity >= ${minSeverity(env)})`);
     // A file with a tracked issue that merely moved stays on the list so it is rescanned.
@@ -763,19 +763,19 @@ export async function decide(ws: Workspace, deps: ScanDeps, displayDir: string, 
   const keep = installing(scanned.notAnalysed);
   for (const { file, reason } of scanned.notAnalysed) {
     if (reason === 'installing') continue;
-    if (logging) settle(flush(tracked, nowIso(), { file, failed: true }));
+    if (tracking) settle(flush(tracked, nowIso(), { file, failed: true }));
     await markWarned(key, file, reason, base);
   }
   const note = notAnalysedNote(scanned.notAnalysed, displayDir, scanned.failure);
 
   if (findings.length === 0) {
-    if (logging) settle(flush(tracked, nowIso()));
+    if (tracking) settle(flush(tracked, nowIso()));
     await record();
     await allow(keep);
     await log(`decision=allow (no findings ${all ? 'in file' : 'on changed lines'})`);
     return { notes: notes(note, ...scanned.extra, gitNote, dependencyNote, deferred) };
   }
-  if (logging) {
+  if (tracking) {
     tracked = markShown(tracked, findings, nowIso());
     await updateTracked(key, mergeTracked(loaded, tracked), base);
   }

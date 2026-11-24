@@ -2,9 +2,9 @@ import { appendFile, mkdir } from 'node:fs/promises';
 import { dirname, isAbsolute, relative, sep } from 'node:path';
 import type { Env, Outcome } from './types.mts';
 
-// BLACKDUCK_AGENTIC_HOOK_LOG must be an absolute path; anything else disables the log.
-export function hookLogPath(env: Env | undefined): string | null {
-  const value = String(env?.BLACKDUCK_AGENTIC_HOOK_LOG ?? '').trim();
+// BLACKDUCK_SAST_OUTCOMES_FILE must be an absolute path; anything else turns the outcome feed off.
+export function outcomesPath(env: Env | undefined): string | null {
+  const value = String(env?.BLACKDUCK_SAST_OUTCOMES_FILE ?? '').trim();
   return value && isAbsolute(value) ? value : null;
 }
 
@@ -19,7 +19,7 @@ export async function writeOutcomes(
   outcomes: Outcome[],
   { sessionId, workspace }: { sessionId?: string; workspace: string },
 ): Promise<void> {
-  const path = hookLogPath(env);
+  const path = outcomesPath(env);
   if (!path || outcomes.length === 0) return;
   try {
     const ts = new Date().toISOString();
