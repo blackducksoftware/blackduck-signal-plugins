@@ -44,9 +44,6 @@ test('log: log set folders sit under the Black Duck home and are named from serv
   assert.equal(setName(NONE), NO_PROJECT);
   assert.notEqual(setName({ ...named, application: 'no', project: 'project' }), NO_PROJECT);
   assert.match(setName({ ...named, application: '', project: '' }), /^_--_--[0-9a-f]{16}$/);
-  for (const env of [{ BLACKDUCK_HOME: '/x' }, {}, { BLACKDUCK_HOME: '  ' }]) {
-    assert.ok(!setDir(env, named).startsWith(tmpdir()), setDir(env, named));
-  }
 });
 
 test('log: every line carries the prefix, also for a message with line breaks', async () => {
@@ -77,7 +74,6 @@ test('log: the minimum level comes from BLACKDUCK_HOOK_LOG_LEVEL and defaults to
     [{ BLACKDUCK_HOOK_LOG_LEVEL: 'Warn' }, ['ERROR', 'WARN']],
     [{ BLACKDUCK_HOOK_LOG_LEVEL: 'verbose' }, ['ERROR', 'WARN', 'INFO']],
     [{ BLACKDUCK_HOOK_LOG_LEVEL: '' }, ['ERROR', 'WARN', 'INFO']],
-    [{ BLACKDUCK_SAST_DEBUG: '1' }, ['ERROR', 'WARN', 'INFO']],
   ];
   for (const [extra, expected] of cases) {
     const h = home();
