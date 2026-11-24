@@ -70,7 +70,7 @@ function setup({ repo = true }: { repo?: boolean } = {}): Ctx {
   const withLog = () => {
     const path = join(mkdtempSync(join(tmpdir(), 'bd-bash-out-')), 'out.jsonl');
     return {
-      deps: { ...deps, env: { BLACKDUCK_AGENTIC_HOOK_LOG: path } },
+      deps: { ...deps, env: { BLACKDUCK_SAST_OUTCOMES_FILE: path } },
       outcomes: () =>
         existsSync(path)
           ? readFileSync(path, 'utf8').trim().split('\n').map((l) => JSON.parse(l))

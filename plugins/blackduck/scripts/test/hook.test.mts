@@ -417,7 +417,7 @@ test('debug log records SessionStart cleanup', async () => {
   assert.match(logged(t), /source=startup/);
 });
 
-// ---- outcome log (BLACKDUCK_AGENTIC_HOOK_LOG) ----
+// ---- outcome feed (BLACKDUCK_SAST_OUTCOMES_FILE) ----
 type OutcomeDeps = { deps: Partial<HookDeps> };
 type LoggedOutcome = {
   ts: string;
@@ -436,7 +436,7 @@ type LoggedOutcome = {
 };
 const outcomeDeps = (t: Harness): OutcomeDeps & { path: string } => {
   const path = join(mkdtempSync(join(tmpdir(), 'bd-outcome-')), 'out.jsonl');
-  return { path, deps: { ...t.deps, env: { BLACKDUCK_AGENTIC_HOOK_LOG: path } } };
+  return { path, deps: { ...t.deps, env: { BLACKDUCK_SAST_OUTCOMES_FILE: path } } };
 };
 const outcomes = (path: string): LoggedOutcome[] =>
   logExists(path) ? readLog(path, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
@@ -613,9 +613,9 @@ test('outcome log: off, unusable, or unwritable never changes what the hook retu
     return { out, t };
   };
   const off = await run((t) => ({ deps: t.deps }));
-  const relative = await run((t) => ({ deps: { ...t.deps, env: { BLACKDUCK_AGENTIC_HOOK_LOG: 'rel/out.jsonl' } } }));
+  const relative = await run((t) => ({ deps: { ...t.deps, env: { BLACKDUCK_SAST_OUTCOMES_FILE: 'rel/out.jsonl' } } }));
   const dir = mkdtempSync(join(tmpdir(), 'bd-outcome-dir-'));
-  const unwritable = await run((t) => ({ deps: { ...t.deps, env: { BLACKDUCK_AGENTIC_HOOK_LOG: dir } } }));
+  const unwritable = await run((t) => ({ deps: { ...t.deps, env: { BLACKDUCK_SAST_OUTCOMES_FILE: dir } } }));
   const strip = ({ out }: { out: HookOutput }) => out.reason!.replaceAll(/\/[^ |]*bd-hook-ws-\w+/g, '<ws>');
   assert.equal(strip(relative), strip(off));
   assert.equal(strip(unwritable), strip(off));
