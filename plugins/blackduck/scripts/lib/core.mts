@@ -25,6 +25,7 @@ import {
 } from './state.mts';
 import { flush, renameFile } from './tracking.mts';
 import type { EditRecord, Env, FileChange, Hunk, Outcome, Range, Tracked, WindowPre } from './types.mts';
+import { noLogger, type Logger } from './log.mts';
 
 export type Workspace = {
   /** The project folder: snapshots are rooted here and state is keyed on it. */
@@ -36,14 +37,18 @@ export type Workspace = {
   env: Env;
   /** False: treat the root as a non-git folder (no snapshot, no blob store, no recovery). */
   git: boolean;
+  /** The event's logger. */
+  logger: Logger;
+  /** DEBUG entries through `logger`, until each call is given its level. */
   log: (msg: string) => Promise<void>;
 };
 
 export function openWorkspace(
   root: string,
   session: string | undefined,
-  opts: { base?: string; env: Env; git?: boolean; log?: (msg: string) => Promise<void> },
+  opts: { base?: string; env: Env; git?: boolean; logger?: Logger; log?: (msg: string) => Promise<void> },
 ): Workspace {
+  const logger = opts.logger ?? noLogger;
   return {
     root,
     key: scopeKey(root, session),
@@ -51,7 +56,8 @@ export function openWorkspace(
     base: opts.base,
     env: opts.env,
     git: opts.git ?? true,
-    log: opts.log ?? (async () => {}),
+    logger,
+    log: opts.log ?? ((msg) => logger.debug(msg)),
   };
 }
 
@@ -667,7 +673,10 @@ function manifestNotice(files: string[], cwd: string): string | null {
 
 const notes = (...parts: Array<string | null | undefined>) => parts.filter(Boolean) as string[];
 
-export type Decision = { decision: 'block'; reason: string } | { notes: string[] };
+/** The counts a Stop reports for its turn. */
+export type StopSummary = { scanned: number; findings: number; notAnalysed: number; deferred: number };
+
+export type Decision = ({ decision: 'block'; reason: string } | { notes: string[] }) & { summary?: StopSummary };
 
 // Applies decide's own changes to the tracked issues on top of whatever was written since it loaded them.
 function mergeTracked(loaded: Tracked, mine: Tracked): (current: Tracked) => Tracked {
@@ -688,6 +697,7 @@ export async function decide(ws: Workspace, deps: ScanDeps, displayDir: string, 
   else await log('recovery skipped: git scanning disabled');
   const deferred =
     waiting > 0 ? `Black Duck: ${waiting} background command(s) still running; their changes will be scanned when they finish.` : null;
+  const summary = (scanned: number, findings: number, notAnalysed: number): StopSummary => ({ scanned, findings, notAnalysed, deferred: waiting });
   // Outcome tracking (BLACKDUCK_SAST_OUTCOMES_FILE) is entirely skipped when the feed is off.
   const tracking = outcomesPath(env) !== null;
   const loaded: Tracked = tracking ? await loadTracked(key, base) : {};
@@ -718,14 +728,14 @@ export async function decide(ws: Workspace, deps: ScanDeps, displayDir: string, 
   if (edits.length === 0) {
     await allow();
     await log('no edits recorded; allowing stop');
-    return { notes: notes(gitNote, dependencyNote, deferred) };
+    return { notes: notes(gitNote, dependencyNote, deferred), summary: summary(0, 0, 0) };
   }
 
   if ((await getStopCycles(key, base)) >= MAX_STOP_CYCLES) {
     if (!tracking) {
       await allow();
       await log('round cap reached; allowing stop');
-      return { notes: notes(CAP_MESSAGE, gitNote, dependencyNote, deferred) };
+      return { notes: notes(CAP_MESSAGE, gitNote, dependencyNote, deferred), summary: summary(0, 0, 0) };
     }
     // One last scan, only so the third attempt can be judged fixed or unresolved.
     const scanned = await scanEdits(edits, { ...deps, t0, log });
@@ -739,6 +749,7 @@ export async function decide(ws: Workspace, deps: ScanDeps, displayDir: string, 
     const capNote = outcomes.some((o) => o.outcome === 'unresolved') ? CAP_MESSAGE : null;
     return {
       notes: notes(capNote, notAnalysedNote(scanned.notAnalysed, displayDir, scanned.failure), ...scanned.extra, gitNote, dependencyNote, deferred),
+      summary: summary(edits.length, 0, scanned.notAnalysed.length),
     };
   }
 
@@ -773,7 +784,7 @@ export async function decide(ws: Workspace, deps: ScanDeps, displayDir: string, 
     await record();
     await allow(keep);
     await log(`decision=allow (no findings ${all ? 'in file' : 'on changed lines'})`);
-    return { notes: notes(note, ...scanned.extra, gitNote, dependencyNote, deferred) };
+    return { notes: notes(note, ...scanned.extra, gitNote, dependencyNote, deferred), summary: summary(edits.length, 0, scanned.notAnalysed.length) };
   }
   if (tracking) {
     tracked = markShown(tracked, findings, nowIso());
@@ -783,7 +794,7 @@ export async function decide(ws: Workspace, deps: ScanDeps, displayDir: string, 
   const round = await bumpStopCycles(key, base);
   await log(`decision=block round ${round}/${MAX_STOP_CYCLES} findings=${findings.length}`);
   const reason = [buildReason(findings, displayDir, all), ...notes(note, ...scanned.extra, gitNote, deferred)].join('\n\n');
-  return { decision: 'block', reason };
+  return { decision: 'block', reason, summary: summary(edits.length, findings.length, scanned.notAnalysed.length) };
 }
 
 /** The content of the record's base version, when it is readable from the session store. */

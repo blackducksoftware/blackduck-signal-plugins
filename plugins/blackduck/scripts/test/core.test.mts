@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beginWindow, decide, endWindow, openWorkspace, recordContentChange, type Workspace } from '../lib/core.mts';
 import { listEdits, recordEdit, storeDir } from '../lib/state.mts';
+import { logEnv } from './helpers/log-env.mts';
 import type { Issue, ScanResult } from '../lib/types.mts';
 
 const scripts = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -40,7 +41,7 @@ function repo(content = lines(10)): { root: string; base: string; file: string; 
   git(root, 'config', 'commit.gpgsign', 'false');
   git(root, 'add', '-A');
   git(root, 'commit', '-q', '-m', 'init');
-  return { root, base, file, ws: openWorkspace(root, 'S1', { base, env: {} }) };
+  return { root, base, file, ws: openWorkspace(root, 'S1', { base, env: logEnv().env }) };
 }
 
 const sigma = (found: (path: string) => number[]) => ({
@@ -138,7 +139,7 @@ import type { Coverage } from '../lib/types.mts';
 async function covered(names: string[], found: (path: string) => number[], coverage: (paths: string[]) => Partial<Coverage>) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'bd-cov-ws-')));
   const base = mkdtempSync(join(tmpdir(), 'bd-cov-state-'));
-  const ws = openWorkspace(root, 'S1', { base, env: {}, git: false });
+  const ws = openWorkspace(root, 'S1', { base, env: logEnv().env, git: false });
   const files = names.map((n) => join(root, n));
   for (const f of files) {
     writeFileSync(f, lines(4));
@@ -184,14 +185,14 @@ test('core: coverage marks missing and unconfirmed files as not analysed', async
 test('core: a full count confirms clean files', async () => {
   const c = await covered(['a.js', 'b.js', 'c.js'], () => [], () => ({ identified: 3 }));
   const out = await decide(c.ws, c.deps, c.root);
-  assert.deepEqual(out, { notes: [] });
+  assert.deepEqual('notes' in out ? out.notes : out, []);
   assert.deepEqual(await listEdits(c.ws.key, c.ws.base), [], 'records removed as for any clean scan');
 });
 
 test('core: a count above the request adds the extra-files note', async () => {
   const c = await covered(['a.js', 'b.js', 'c.js'], () => [], () => ({ identified: 7 }));
   const out = await decide(c.ws, c.deps, c.root);
-  assert.deepEqual(out, { notes: ['Black Duck Sigma analysed 7 files for 3 requested.'] });
+  assert.deepEqual('notes' in out ? out.notes : out, ['Black Duck Sigma analysed 7 files for 3 requested.']);
 });
 
 test('core: the no-Sigma note names where the hook looked, what failed and how to install', async () => {

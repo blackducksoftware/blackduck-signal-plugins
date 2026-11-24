@@ -292,8 +292,6 @@ test('a stale lock is taken over and a held lock times out', async () => {
   const t0 = Date.now();
   await moveRecord('/work/a', '/work/a/from.js', '/work/a/to.js', m);
   assert.ok(Date.now() - t0 < 1000, `moveEdit took ${Date.now() - t0} ms`);
-  const log = join(m, 'blackduck-sigma.log');
-  assert.ok(!existsSync(log) || !/lock timeout/.test(readText(log, 'utf8')));
   assert.deepEqual((await listEdits('/work/a', m)).map((e) => e.file), ['/work/a/to.js']);
 });
 

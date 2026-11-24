@@ -8,6 +8,7 @@ import { handle } from '../sast-hook.mts';
 import { platformSuffix } from '../lib/bridge.mts';
 import { installSigma } from '../lib/sigma-install.mts';
 import { fakeBridge } from './fake-bridge.mts';
+import { logEnv, readLogs } from './helpers/log-env.mts';
 import { listEdits as listRecords, getStopCycles, scopeKey } from '../lib/state.mts';
 
 // Records without their base version, which these tests do not compare.
@@ -21,6 +22,8 @@ type PerFile = (path: string) => ScanResult;
 type Harness = {
   cwd: string;
   base: string;
+  /** The temp Black Duck home the hook logs to. */
+  home: string;
   file: string;
   deps: Partial<HookDeps>;
   scans: string[];
@@ -56,9 +59,10 @@ function setup(content = 'line1\nline2\nline3\nline4\n'): Harness {
   const calls: Harness['calls'] = [];
   let result: ScanResult | PerFile = { status: 'ok', issues: [] };
   let batch: Batch | null = null;
+  const { env, home } = logEnv();
   const deps: Partial<HookDeps> = {
     base,
-    env: {},
+    env,
     startInstall: () => {},
     sigmaNote: async () => null,
     runSigmaBatch: async (paths, opts) => {
@@ -78,7 +82,7 @@ function setup(content = 'line1\nline2\nline3\nline4\n'): Harness {
       return { status: 'ok', issues: result.issues.map((i) => (i.file ? i : { ...i, file: paths[0] })) };
     },
   };
-  return { cwd, base, file, deps, scans, calls, setResult: (r) => (result = r), setBatch: (fn) => (batch = fn) };
+  return { cwd, base, home, file, deps, scans, calls, setResult: (r) => (result = r), setBatch: (fn) => (batch = fn) };
 }
 
 // Writes a file on disk and records it through PostToolUse Write (every line counts as changed).
@@ -177,7 +181,7 @@ test('BLACKDUCK_SAST_SCAN_WHOLE_FILE reports findings outside the changed lines'
   const t = setup();
   await handle(post(t.cwd, 'Edit', { file_path: t.file, new_string: 'line2' }), t.deps);
   t.setResult({ status: 'ok', issues });
-  const out = await handle(stop(t.cwd), { ...t.deps, env: { BLACKDUCK_SAST_SCAN_WHOLE_FILE: '1' } });
+  const out = await handle(stop(t.cwd), { ...t.deps, env: { ...t.deps.env, BLACKDUCK_SAST_SCAN_WHOLE_FILE: '1' } });
   assert.match(out.reason!, /new_one/);
   assert.match(out.reason!, /old_one/);
   assert.match(out.reason!, /outside the lines you changed/);
@@ -185,7 +189,7 @@ test('BLACKDUCK_SAST_SCAN_WHOLE_FILE reports findings outside the changed lines'
   const u = setup();
   await handle(post(u.cwd, 'Edit', { file_path: u.file, new_string: 'line2' }), u.deps);
   u.setResult({ status: 'ok', issues });
-  const off = await handle(stop(u.cwd), { ...u.deps, env: { BLACKDUCK_SAST_SCAN_WHOLE_FILE: '0' } });
+  const off = await handle(stop(u.cwd), { ...u.deps, env: { ...u.deps.env, BLACKDUCK_SAST_SCAN_WHOLE_FILE: '0' } });
   assert.doesNotMatch(off.reason!, /old_one/);
 });
 
@@ -193,7 +197,7 @@ test('whole-file mode blocks when the only finding is pre-existing', async () =>
   const t = setup();
   await handle(post(t.cwd, 'Edit', { file_path: t.file, new_string: 'line2' }), t.deps);
   t.setResult({ status: 'ok', issues: [issue({ startLine: 4, endLine: 4 })] });
-  const out = await handle(stop(t.cwd), { ...t.deps, env: { BLACKDUCK_SAST_SCAN_WHOLE_FILE: 'true' } });
+  const out = await handle(stop(t.cwd), { ...t.deps, env: { ...t.deps.env, BLACKDUCK_SAST_SCAN_WHOLE_FILE: 'true' } });
   assert.equal(out.decision, 'block');
 });
 
@@ -216,12 +220,12 @@ test('BLACKDUCK_SAST_MIN_SEVERITY raises or lowers the floor', async () => {
   const t = setup();
   await handle(post(t.cwd, 'Edit', { file_path: t.file, new_string: 'line2' }), t.deps);
   t.setResult({ status: 'ok', issues: [issue({ severity: 'medium' })] });
-  assert.deepEqual(await handle(stop(t.cwd), { ...t.deps, env: { BLACKDUCK_SAST_MIN_SEVERITY: 'high' } }), {});
+  assert.deepEqual(await handle(stop(t.cwd), { ...t.deps, env: { ...t.deps.env, BLACKDUCK_SAST_MIN_SEVERITY: 'high' } }), {});
 
   const u = setup();
   await handle(post(u.cwd, 'Edit', { file_path: u.file, new_string: 'line2' }), u.deps);
   u.setResult({ status: 'ok', issues: [issue({ severity: 'info' })] });
-  const out = await handle(stop(u.cwd), { ...u.deps, env: { BLACKDUCK_SAST_MIN_SEVERITY: 'info' } });
+  const out = await handle(stop(u.cwd), { ...u.deps, env: { ...u.deps.env, BLACKDUCK_SAST_MIN_SEVERITY: 'info' } });
   assert.equal(out.decision, 'block');
 });
 
@@ -229,7 +233,7 @@ test('an unrecognised severity floor falls back to the default', async () => {
   const t = setup();
   await handle(post(t.cwd, 'Edit', { file_path: t.file, new_string: 'line2' }), t.deps);
   t.setResult({ status: 'ok', issues: [issue({ severity: 'low' })] });
-  const out = await handle(stop(t.cwd), { ...t.deps, env: { BLACKDUCK_SAST_MIN_SEVERITY: 'banana' } });
+  const out = await handle(stop(t.cwd), { ...t.deps, env: { ...t.deps.env, BLACKDUCK_SAST_MIN_SEVERITY: 'banana' } });
   assert.equal(out.decision, 'block');
 });
 
@@ -343,15 +347,15 @@ test('SessionStart startup clears only its own session and prunes stale folders'
 
 // ---- debug logging ----
 import { readFileSync as readLog, existsSync as logExists } from 'node:fs';
-import { logPath } from '../lib/debug-log.mts';
 
-const logged = (t: Harness) => (logExists(logPath(t.base)) ? readLog(logPath(t.base), 'utf8') : '');
-const debugDeps = (t: Harness): Partial<HookDeps> => ({ ...t.deps, env: { BLACKDUCK_SAST_DEBUG: '1' } });
+const logged = (t: Harness) => readLogs(t.home);
+const debugDeps = (t: Harness): Partial<HookDeps> => ({ ...t.deps, env: { ...t.deps.env, BLACKDUCK_HOOK_LOG_LEVEL: 'debug' } });
 
-test('no log is written when debugging is off', async () => {
+test('the default level writes no DEBUG entries', async () => {
   const t = setup();
-  await handle(post(t.cwd, 'Write', { file_path: t.file, content: 'a\n' }), t.deps);
-  assert.equal(logged(t), '');
+  await handle({ ...post(t.cwd, 'Write', { file_path: t.file, content: 'a\n' }), session_id: 'S1' }, t.deps);
+  assert.match(logged(t), /\[INFO\] session=S1 turn=1 /, 'INFO entries are written');
+  assert.doesNotMatch(logged(t), /\[DEBUG\]/);
 });
 
 test('debug log shows the ranges recorded by PostToolUse', async () => {
@@ -436,7 +440,7 @@ type LoggedOutcome = {
 };
 const outcomeDeps = (t: Harness): OutcomeDeps & { path: string } => {
   const path = join(mkdtempSync(join(tmpdir(), 'bd-outcome-')), 'out.jsonl');
-  return { path, deps: { ...t.deps, env: { BLACKDUCK_SAST_OUTCOMES_FILE: path } } };
+  return { path, deps: { ...t.deps, env: { ...t.deps.env, BLACKDUCK_SAST_OUTCOMES_FILE: path } } };
 };
 const outcomes = (path: string): LoggedOutcome[] =>
   logExists(path) ? readLog(path, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
@@ -613,9 +617,9 @@ test('outcome log: off, unusable, or unwritable never changes what the hook retu
     return { out, t };
   };
   const off = await run((t) => ({ deps: t.deps }));
-  const relative = await run((t) => ({ deps: { ...t.deps, env: { BLACKDUCK_SAST_OUTCOMES_FILE: 'rel/out.jsonl' } } }));
+  const relative = await run((t) => ({ deps: { ...t.deps, env: { ...t.deps.env, BLACKDUCK_SAST_OUTCOMES_FILE: 'rel/out.jsonl' } } }));
   const dir = mkdtempSync(join(tmpdir(), 'bd-outcome-dir-'));
-  const unwritable = await run((t) => ({ deps: { ...t.deps, env: { BLACKDUCK_SAST_OUTCOMES_FILE: dir } } }));
+  const unwritable = await run((t) => ({ deps: { ...t.deps, env: { ...t.deps.env, BLACKDUCK_SAST_OUTCOMES_FILE: dir } } }));
   const strip = ({ out }: { out: HookOutput }) => out.reason!.replaceAll(/\/[^ |]*bd-hook-ws-\w+/g, '<ws>');
   assert.equal(strip(relative), strip(off));
   assert.equal(strip(unwritable), strip(off));
@@ -1011,16 +1015,23 @@ test('hook: a fallback Sigma adds the unconfirmed-version note', async () => {
 test('hook: the debug log holds the Sigma path, console output and result JSON', async () => {
   const t = setup();
   const { fx, deps } = bridged(t);
-  const live = { ...deps, env: { ...fx.env, BLACKDUCK_SAST_DEBUG: '1', POLARIS_ACCESS_TOKEN: 'tok-SECRET-789' } };
+  const live = { ...deps, env: { ...fx.env, BLACKDUCK_HOOK_LOG_LEVEL: 'debug', POLARIS_ACCESS_TOKEN: 'tok-SECRET-789' } };
   await handle(post(t.cwd, 'Edit', { file_path: t.file, new_string: 'line2' }), live);
   const out = await handle(stop(t.cwd), live);
   assert.equal(out.decision, 'block');
-  const log = logged(t).split('\n');
+  const text = readLogs(fx.home);
+  const log = text.split('\n');
   const line = (re: RegExp) => log.filter((l) => re.test(l));
-  assert.equal(line(new RegExp(`Sigma sigma ${fx.sigma.replaceAll('.', '\\.')} source override stage sigma-execution@0\\.0\\.13 requested 1`)).length, 1);
-  assert.equal(line(/Sigma console .*Identified .*│JavaScript│ +1│.*Found 1 issues in 1 second/).length, 1, 'console on one line');
-  assert.equal(line(/Sigma result \{"issues":\{"issues":\[\{"check_id":"os_cmd_injection_core_javascript"/).length, 1, 'result JSON on one line');
-  assert.doesNotMatch(logged(t), /tok-SECRET-789/);
+  assert.equal(line(new RegExp(`Stop: Sigma sigma ${fx.sigma.replaceAll('.', '\\.')} source override stage sigma-execution@0\\.0\\.13 requested 1`)).length, 1);
+  // Each line of the console output is its own prefixed log line.
+  const prefixed = /^\S+ \S+ \[DEBUG\] session=- turn=- agent=main /;
+  for (const re of [/Stop: Sigma console /, /Identified$/, /│JavaScript│ +1│$/, /Found 1 issues in 1 second$/]) {
+    const found = line(re);
+    assert.equal(found.length, 1, String(re));
+    assert.match(found[0]!, prefixed, String(re));
+  }
+  assert.equal(line(/Stop: Sigma result \{"issues":\{"issues":\[\{"check_id":"os_cmd_injection_core_javascript"/).length, 1, 'result JSON on one line');
+  assert.doesNotMatch(text, /tok-SECRET-789/);
 });
 
 // ---- Sigma still installing, or not installed ----

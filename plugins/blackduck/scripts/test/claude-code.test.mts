@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { handle } from '../sast-hook.mts';
 import { GIT_SCAN_OFF, SESSION_BANNER, hunksFromPatch, type HookInput, type PatchHunk } from '../lib/claude-code.mts';
 import { watchGit } from '../lib/git-snapshot.mts';
-import { logPath } from '../lib/debug-log.mts';
+import { logEnv } from './helpers/log-env.mts';
 import { bashDir, listEdits, listManifests, saveBashPre, scopeKey, storeDir, takeBashPre } from '../lib/state.mts';
 import type { Env, HookDeps, Issue, ScanResult } from '../lib/types.mts';
 
@@ -45,15 +45,15 @@ function setup({ repo = true, env = {} as Env, content = 'line1\nline2\nline3\nl
     git(root, 'commit', '-q', '-m', 'init');
   }
   let lines: number[] = [];
+  const logs = logEnv({ BLACKDUCK_HOOK_LOG_LEVEL: 'debug', ...env });
   const deps: Partial<HookDeps> = {
     base,
-    env: { BLACKDUCK_SAST_DEBUG: '1', ...env },
+    env: logs.env,
     startInstall: () => {},
     sigmaNote: async () => null,
     runSigmaBatch: async (paths): Promise<ScanResult> => ({ status: 'ok', issues: lines.map((l) => ({ ...issue(l), file: paths[0]! })) }),
   };
-  const log = () => (existsSync(logPath(base)) ? readFileSync(logPath(base), 'utf8') : '');
-  return { root, base, deps, setIssues: (l) => (lines = l), log };
+  return { root, base, deps, setIssues: (l) => (lines = l), log: () => logs.read() };
 }
 
 const withEnv = (c: Ctx, env: Env): Partial<HookDeps> => ({ ...c.deps, env: { ...c.deps.env, ...env } });

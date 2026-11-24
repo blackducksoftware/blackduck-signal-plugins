@@ -322,6 +322,24 @@ export const noLogger: Logger = {
   moveTo: () => noLogger,
 };
 
+/**
+ * An error's name, its code when set, and its stack frames, one per line. Leaves out the message, which is free
+ * text that can quote the hook input or the code. Never throws.
+ */
+export function errorSummary(err: unknown): string {
+  try {
+    if (!(err instanceof Error)) return typeof err;
+    const code = (err as NodeJS.ErrnoException).code;
+    const frames = String(err.stack ?? '')
+      .split('\n')
+      .map((l) => l.trim())
+      .filter((l) => l.startsWith('at '));
+    return [`${err.name}${code ? ` (${code})` : ''}`, ...frames].join('\n');
+  } catch {
+    return 'unknown';
+  }
+}
+
 const SET_FOLDER = /^.+--[0-9a-f]{16}$/;
 
 async function newestWrite(dir: string): Promise<number> {
