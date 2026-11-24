@@ -1,11 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { handle } from '../sast-hook.mts';
 import { isManifestFile } from '../lib/manifests.mts';
-import { listManifests } from '../lib/state.mts';
+import { snapshotManifests } from '../lib/manifest-snapshot.mts';
+import { listEdits, listManifests } from '../lib/state.mts';
 import type { HookInput } from '../lib/claude-code.mts';
 import type { HookDeps, Issue, ScanResult } from '../lib/types.mts';
 
@@ -67,6 +68,26 @@ test('isManifestFile matches listed names and lockfile suffixes', () => {
   for (const name of ['package.jsonx', 'app.js', 'README.md', 'csproj.txt', 'lockfile.md']) {
     assert.equal(isManifestFile(join('/repo', name)), false, name);
   }
+});
+
+test('isManifestFile matches the added dependency files', async () => {
+  for (const name of [
+    'Directory.Packages.props', 'Directory.Build.props', 'bun.lockb', 'deno.json', 'conanfile.txt', 'vcpkg.json', 'environment.yml',
+    'requirements-dev.txt', 'requirements_test.txt', 'foo.gemspec',
+  ]) {
+    assert.equal(isManifestFile(join('/repo', name)), true, name);
+  }
+  for (const name of ['requirements.md', 'requirements.txt.bak', 'conanfile.py', 'Dockerfile', 'requirements/base.txt']) {
+    assert.equal(isManifestFile(join('/repo', name)), false, name);
+  }
+
+  const t = setup();
+  await handle(post(t.cwd, 'Edit', { file_path: join(t.cwd, 'requirements-dev.txt'), old_string: 'a', new_string: 'b' }), t.deps);
+  assert.deepEqual(await listManifests(t.cwd, t.base), [join(t.cwd, 'requirements-dev.txt')]);
+  assert.deepEqual(await listEdits(t.cwd, t.base), []);
+  const out = await handle(stop(t.cwd), t.deps);
+  assert.match(out.systemMessage!, /requirements-dev\.txt/);
+  assert.deepEqual(t.scans, []);
 });
 
 test('an edited manifest is recorded and never scanned', async () => {
@@ -200,4 +221,39 @@ test('changedManifests reports changed, created, and deleted paths only', async 
     ['b', 'c', 'd'],
   );
   assert.deepEqual(changedManifests({ a: 'h1' }, { a: 'h1' }), []);
+});
+
+test('the tree walk skips virtualenv and cache folders', async () => {
+  const t = setup();
+  const skipped = ['venv', '.venv', 'lib/python3.12/site-packages', '__pycache__', '.tox/py312', '.mypy_cache'];
+  for (const dir of skipped) {
+    mkdirSync(join(t.cwd, dir), { recursive: true });
+    writeFileSync(join(t.cwd, dir, 'setup.py'), 'x');
+    writeFileSync(join(t.cwd, dir, 'x.lock'), 'x');
+  }
+  mkdirSync(join(t.cwd, 'env'), { recursive: true });
+  writeFileSync(join(t.cwd, 'env', 'package.json'), '{}');
+  mkdirSync(join(t.cwd, 'src'), { recursive: true });
+  writeFileSync(join(t.cwd, 'src', 'requirements.txt'), 'x');
+
+  const { manifests, listing } = await snapshotManifests(t.cwd, { git: false });
+  assert.equal(listing, 'walk');
+  const paths = Object.keys(manifests);
+  for (const dir of skipped) {
+    assert.equal(paths.some((p) => p.startsWith(join(t.cwd, dir) + '/')), false, dir);
+  }
+  assert.ok(paths.includes(join(t.cwd, 'env', 'package.json')));
+  assert.ok(paths.includes(join(t.cwd, 'src', 'requirements.txt')));
+
+  const bashT = setup();
+  mkdirSync(join(bashT.cwd, '.venv', 'lib'), { recursive: true });
+  mkdirSync(join(bashT.cwd, 'src'), { recursive: true });
+  await handle(preBash(bashT.cwd), bashT.deps);
+  writeFileSync(join(bashT.cwd, '.venv', 'lib', 'setup.py'), 'x');
+  writeFileSync(join(bashT.cwd, 'src', 'requirements.txt'), 'x');
+  await handle(bash(bashT.cwd), bashT.deps);
+  assert.deepEqual(await listManifests(bashT.cwd, bashT.base), [join(bashT.cwd, 'src', 'requirements.txt')]);
+  const out = await handle(stop(bashT.cwd), bashT.deps);
+  assert.match(out.systemMessage!, /src\/requirements\.txt/);
+  assert.doesNotMatch(out.systemMessage!, /\.venv/);
 });
