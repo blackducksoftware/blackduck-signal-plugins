@@ -77,8 +77,8 @@ function redactWith(text: string, secrets: Secret[], patterns: boolean): string 
 /** Removes environment secret values and credential-shaped text. */
 export const redact = (text: string, env: Env): string => redactWith(text, envSecrets(env), true);
 
-export type LogOptions = { now?: () => Date; lockWaitMs?: number; staleLockMs?: number; rotateBytes?: number; keep?: number };
-type WriteOptions = { lockWaitMs: number; staleLockMs: number; rotateBytes: number; keep: number };
+export type LogOptions = { now?: () => Date; lockWaitMs?: number; staleLockMs?: number; rotateBytes?: number; keep?: number; settleMs?: number };
+type WriteOptions = { lockWaitMs: number; staleLockMs: number; rotateBytes: number; keep: number; settleMs: number };
 
 const DIR_MODE = 0o700;
 const FILE_MODE = 0o600;
@@ -97,23 +97,45 @@ function stamp(): string {
   return `${date}-${time}-${pad(d.getUTCMilliseconds(), 3)}-${process.pid}-${hex}`;
 }
 
+/** The rotation time a rotated file's name carries, in ms; NaN when the name has no stamp. */
+function stampTime(name: string): number {
+  const m = /\.(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})-(\d{3})-/.exec(name);
+  return m ? Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6], +m[7]) : NaN;
+}
+
+const tryLock = (lock: string): Promise<'held' | 'busy' | 'failed'> =>
+  open(lock, 'wx', FILE_MODE).then(
+    (handle) => handle.close().then(() => 'held' as const),
+    (err: NodeJS.ErrnoException) => (err.code === 'EEXIST' ? 'busy' : 'failed'),
+  );
+
+/** Removes the lock when it is older than `staleLockMs`; true when it did. */
+async function clearStale(lock: string, staleLockMs: number): Promise<boolean> {
+  const mtime = await stat(lock).then((s) => s.mtimeMs, () => null);
+  if (mtime === null || Date.now() - mtime <= staleLockMs) return false;
+  await rm(lock, { force: true }).catch(ignore);
+  return true;
+}
+
+// Set by the first lock wait that times out. A hook process lives for one event, so it then pays the wait ceiling once, not per entry.
+let gaveUp = false;
+
 /** True when this call created the lock; false when it gave up after the wait ceiling or could not lock at all. */
 async function takeLock(lock: string, o: WriteOptions): Promise<boolean> {
+  if (gaveUp) {
+    await clearStale(lock, o.staleLockMs);
+    return (await tryLock(lock)) === 'held';
+  }
   const deadline = Date.now() + o.lockWaitMs;
   for (;;) {
-    try {
-      await (await open(lock, 'wx', FILE_MODE)).close();
-      return true;
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') return false;
-    }
-    const mtime = await stat(lock).then((s) => s.mtimeMs, () => null);
-    if (mtime !== null && Date.now() - mtime > o.staleLockMs) {
-      await rm(lock, { force: true }).catch(ignore);
-      continue;
-    }
+    const result = await tryLock(lock);
+    if (result !== 'busy') return result === 'held';
+    if (await clearStale(lock, o.staleLockMs)) continue;
     const left = deadline - Date.now();
-    if (left <= 0) return false;
+    if (left <= 0) {
+      gaveUp = true;
+      return false;
+    }
     await sleep(Math.min(left, 5 + Math.floor(Math.random() * 21)));
   }
 }
@@ -143,15 +165,13 @@ async function appendEntry(dir: string, base: string, text: string, o: WriteOpti
   }
 }
 
-const swept = new Set<string>();
-
-/** Writes and, when needed, starts compression; the first write per target in a process also sweeps up a crashed writer's leftovers. */
-async function writeTarget(dir: string, base: string, text: string, o: WriteOptions): Promise<void> {
+/** Writes and, when needed, starts compression; a logger's first write per target also sweeps up files rotated too recently to compress then, and a crashed writer's leftovers. */
+async function writeTarget(dir: string, base: string, text: string, o: WriteOptions, swept: Set<string>): Promise<void> {
   const rotated = await appendEntry(dir, base, text, o);
   const key = join(dir, base);
   if (rotated || !swept.has(key)) {
     swept.add(key);
-    maintain(dir, base, o.keep);
+    maintain(dir, base, o);
   }
 }
 
@@ -162,20 +182,32 @@ export async function settleLogs(): Promise<void> {
   while (pending.size) await Promise.all(pending);
 }
 
-function maintain(dir: string, base: string, keep: number): void {
-  const job = compressRotated(dir, base)
-    .then(() => prune(dir, base, keep))
+function maintain(dir: string, base: string, o: WriteOptions): void {
+  const job = compressRotated(dir, base, o.settleMs)
+    .then(() => prune(dir, base, o.keep))
     .catch(ignore)
     .finally(() => pending.delete(job));
   pending.add(job);
 }
 
-async function compressRotated(dir: string, base: string): Promise<void> {
+/**
+ * A writer past the lock wait can still be appending to a file just rotated under it, so a rotated file is compressed
+ * only once both its rotation time and its last write are `settleMs` old.
+ */
+async function settled(path: string, name: string, settleMs: number): Promise<boolean> {
+  if (settleMs <= 0) return true;
+  const mtime = await stat(path).then((s) => s.mtimeMs, () => null);
+  const now = Date.now();
+  return mtime !== null && now - mtime >= settleMs && now - stampTime(name) >= settleMs;
+}
+
+async function compressRotated(dir: string, base: string, settleMs: number): Promise<void> {
   const rotated = new RegExp(`^${base}\\.${STAMP}\\.log$`);
   const leftover = new RegExp(`^(${base}\\.${STAMP}\\.log)\\.\\d+\\.gzipping$`);
   for (const name of await readdir(dir)) {
     let source: string;
     if (rotated.test(name)) {
+      if (!(await settled(join(dir, name), name, settleMs))) continue;
       source = name;
     } else {
       const match = leftover.exec(name);
@@ -223,22 +255,25 @@ export type Logger = {
   moveTo(set: LogSet): Logger;
 };
 
-const DEFAULTS: WriteOptions = { lockWaitMs: 1_000, staleLockMs: 5_000, rotateBytes: 20 * 1024 * 1024, keep: 5 };
+const DEFAULTS = { lockWaitMs: 1_000, staleLockMs: 5_000, rotateBytes: 20 * 1024 * 1024, keep: 5 };
 
-type Shared = { env: Env; min: Level; secrets: Secret[]; now: () => Date; write: WriteOptions; chain: Promise<void> };
+type Shared = { env: Env; min: Level; secrets: Secret[]; now: () => Date; write: WriteOptions; swept: Set<string>; chain: Promise<void> };
 
 export function createLogger(env: Env, set: LogSet, ctx: LogContext = {}, opts: LogOptions = {}): Logger {
+  const lockWaitMs = opts.lockWaitMs ?? DEFAULTS.lockWaitMs;
   const shared: Shared = {
     env,
     min: minLevel(env),
     secrets: envSecrets(env),
     now: opts.now ?? (() => new Date()),
     write: {
-      lockWaitMs: opts.lockWaitMs ?? DEFAULTS.lockWaitMs,
+      lockWaitMs,
       staleLockMs: opts.staleLockMs ?? DEFAULTS.staleLockMs,
       rotateBytes: opts.rotateBytes ?? DEFAULTS.rotateBytes,
       keep: opts.keep ?? DEFAULTS.keep,
+      settleMs: opts.settleMs ?? 2 * lockWaitMs,
     },
+    swept: new Set(),
     chain: Promise.resolve(),
   };
   return bind(shared, set, { ...ctx });
@@ -253,8 +288,8 @@ function bind(shared: Shared, set: LogSet, ctx: LogContext): Logger {
       const text = formatEntry(at, level, ctx, redactWith(String(msg), shared.secrets, !(raw && level === 'DEBUG')));
       const dir = setDir(shared.env, set);
       const run = async () => {
-        await writeTarget(dir, 'hook', text, shared.write).catch(ignore);
-        if (level === 'ERROR') await writeTarget(dir, 'hook-error', text, shared.write).catch(ignore);
+        await writeTarget(dir, 'hook', text, shared.write, shared.swept).catch(ignore);
+        if (level === 'ERROR') await writeTarget(dir, 'hook-error', text, shared.write, shared.swept).catch(ignore);
       };
       // One chain per process: entries reach the file in call order even when callers do not await.
       const next = shared.chain.then(run).catch(ignore);

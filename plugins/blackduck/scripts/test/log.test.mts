@@ -18,11 +18,18 @@ const read = (path: string) => (existsSync(path) ? readFileSync(path, 'utf8') : 
 const linesOf = (text: string) => text.split('\n').filter(Boolean);
 const isRoot = process.getuid?.() === 0;
 
-/** Gunzipped rotated files in name order, then the live file: the target's whole history, oldest first. */
+const rotatedLog = (base: string) => new RegExp(String.raw`^${base}\.\d{8}-\d{6}-\d{3}-\d+-[0-9a-f]{4}\.log$`);
+const rotatedGz = (base: string) => new RegExp(String.raw`^${base}\.\d{8}-\d{6}-\d{3}-\d+-[0-9a-f]{4}\.log\.gz$`);
+
+/** Rotated files, gunzipped or not yet compressed, in name order, then the live file: the target's whole history, oldest first. */
 function history(dir: string, base: string): string {
-  const gz = readdirSync(dir).filter((n) => n.startsWith(`${base}.`) && n.endsWith('.log.gz')).sort();
-  return gz.map((n) => gunzipSync(readFileSync(join(dir, n))).toString('utf8')).join('') + read(join(dir, `${base}.log`));
+  const rotated = readdirSync(dir).filter((n) => rotatedLog(base).test(n) || rotatedGz(base).test(n)).sort();
+  const text = (n: string) => (n.endsWith('.gz') ? gunzipSync(readFileSync(join(dir, n))) : readFileSync(join(dir, n))).toString('utf8');
+  return rotated.map(text).join('') + read(join(dir, `${base}.log`));
 }
+
+/** The `<stamp>` a file rotated at `ms` would carry. */
+const stampAt = (ms: number) => new Date(ms).toISOString().replace(/[-:]/g, '').replace('T', '-').replace('.', '-').replace('Z', '') + '-1-abcd';
 
 test('log: log set folders sit under the Black Duck home and are named from server, application and project', () => {
   const named: LogSet = { kind: 'project', server: 'https://a.example', application: 'My App', project: 'a/b' };
@@ -139,7 +146,7 @@ test('log: the main and error logs rotate by size, compress and keep five', asyn
   const h = home();
   const env = envFor(h);
   const at = new Date(2026, 0, 2, 3, 4, 5);
-  const opts = { now: () => at, rotateBytes: 1024 };
+  const opts = { now: () => at, rotateBytes: 1024, settleMs: 0 };
   // INFO only into one set for the main log; ERROR only into another, whose error log then holds just those.
   const info = createLogger(env, PROJECT, { session: 's' }, opts);
   const error = createLogger(env, NONE, { session: 's' }, opts);
@@ -162,6 +169,40 @@ test('log: the main and error logs rotate by size, compress and keep five', asyn
     assert.equal(last, 199);
     assert.deepEqual(tags, Array.from({ length: tags.length }, (_, k) => last - tags.length + 1 + k), base);
   }
+
+  // A rotated file is compressed only once its rotation and its last write have settled.
+  const s = home();
+  const sdir = setDir(envFor(s), NONE);
+  const names = (re: RegExp) => readdirSync(sdir).filter((n) => re.test(n));
+  const young = createLogger(envFor(s), NONE, {}, { rotateBytes: 500, settleMs: 60_000 });
+  await young.info('a'.repeat(300));
+  await young.info('b'.repeat(300));
+  await settleLogs();
+  assert.equal(names(rotatedLog('hook')).length, 1, 'rotated but not yet settled');
+  assert.deepEqual(names(rotatedGz('hook')), []);
+  await createLogger(envFor(s), NONE, {}, { rotateBytes: 500, settleMs: 0 }).info('c');
+  await settleLogs();
+  assert.deepEqual(names(rotatedLog('hook')), []);
+  assert.equal(names(rotatedGz('hook')).length, 1, 'a later writer compresses it on its first write');
+  assert.match(history(sdir, 'hook'), /a{300}\n.*b{300}\n.* c\n$/);
+
+  // Both the stamp and the mtime must be old: an old mtime alone, or an old stamp alone, is not settled.
+  const p = home();
+  const pdir = setDir(envFor(p), NONE);
+  mkdirSync(pdir, { recursive: true });
+  const hour = 3600 * 1000;
+  const oldMtime = join(pdir, `hook.${stampAt(Date.now())}.log`);
+  const oldStamp = join(pdir, `hook.${stampAt(Date.now() - hour)}.log`);
+  writeFileSync(oldMtime, 'old mtime\n');
+  writeFileSync(oldStamp, 'old stamp\n');
+  utimesSync(oldMtime, new Date(Date.now() - hour), new Date(Date.now() - hour));
+  await createLogger(envFor(p), NONE, {}, { settleMs: 60_000 }).info('x');
+  await settleLogs();
+  assert.ok(existsSync(oldMtime) && existsSync(oldStamp), 'neither has settled');
+  assert.deepEqual(readdirSync(pdir).filter((n) => n.endsWith('.gz')), []);
+  await createLogger(envFor(p), NONE, {}, { settleMs: 0 }).info('y');
+  await settleLogs();
+  assert.equal(readdirSync(pdir).filter((n) => rotatedGz('hook').test(n)).length, 2, 'both are compressible names');
 });
 
 test('log: an entry larger than the rotation size goes whole to a file of its own', async () => {
@@ -171,7 +212,7 @@ test('log: an entry larger than the rotation size goes whole to a file of its ow
   mkdirSync(dir, { recursive: true });
   const existing = 'y'.repeat(299) + '\n';
   writeFileSync(join(dir, 'hook.log'), existing);
-  const log = createLogger(env, NONE, {}, { rotateBytes: 1024 });
+  const log = createLogger(env, NONE, {}, { rotateBytes: 1024, settleMs: 0 });
   const big = Array.from({ length: 50 }, (_, i) => `row${i} ${'z'.repeat(100)}`).join('\n');
   await log.info(big);
   await settleLogs();
@@ -182,70 +223,132 @@ test('log: an entry larger than the rotation size goes whole to a file of its ow
   assert.deepEqual(linesOf(text).map((l) => l.replace(PREFIX, '')), big.split('\n'));
 });
 
-function runWriter(script: string, args: string[]): Promise<void> {
+/** Runs a script in its own Node process, so a lock timeout there leaves this process's state alone; resolves its stdout. */
+function runNode(script: string, args: string[]): Promise<string> {
   return new Promise((done, fail) => {
     const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', script, ...args]);
+    let out = '';
     let err = '';
+    child.stdout.on('data', (d) => (out += d));
     child.stderr.on('data', (d) => (err += d));
-    child.on('exit', (code) => (code === 0 && !err ? done() : fail(new Error(`exit ${code}: ${err}`))));
+    child.on('exit', (code) => (code === 0 && !err ? done(out) : fail(new Error(`exit ${code}: ${err}`))));
   });
 }
 
-async function concurrentRun(keep: number): Promise<{ dir: string; text: string; gz: string[] }> {
+type RunOptions = { keep: number; lockWaitMs?: number; settleMs: number; paceMs?: number };
+
+async function concurrentRun(opts: RunOptions): Promise<{ dir: string; text: string; gz: string[]; logs: string[] }> {
   const h = home();
   const script = join(h, 'writer.mts');
   writeFileSync(
     script,
-    `import { createLogger } from ${JSON.stringify(logModule)};
-const [home, id, keep] = process.argv.slice(2);
-const log = createLogger({ BLACKDUCK_HOME: home }, { kind: 'none' }, { session: id }, { rotateBytes: 16 * 1024, keep: Number(keep) });
-for (let n = 0; n < 400; n++) log.info(\`\${id}-\${n} \${'q'.repeat(40)}\`);
+    `import { setTimeout as sleep } from 'node:timers/promises';
+import { createLogger } from ${JSON.stringify(logModule)};
+const [home, id, opts] = process.argv.slice(2);
+const { paceMs = 0, ...logOpts } = JSON.parse(opts);
+const log = createLogger({ BLACKDUCK_HOME: home }, { kind: 'none' }, { session: id }, { rotateBytes: 16 * 1024, ...logOpts });
+for (let n = 0; n < 400; n++) {
+  log.info(\`\${id}-\${n} \${'q'.repeat(40)}\`);
+  if (paceMs && n % 50 === 49) await sleep(paceMs);
+}
 `,
   );
-  await Promise.all(Array.from({ length: 8 }, (_, i) => runWriter(script, [h, `p${i}`, String(keep)])));
+  await Promise.all(Array.from({ length: 8 }, (_, i) => runNode(script, [h, `p${i}`, JSON.stringify(opts)])));
   const dir = setDir(envFor(h), NONE);
-  const gz = readdirSync(dir).filter((n) => n.endsWith('.log.gz'));
-  return { dir, text: history(dir, 'hook'), gz };
+  const names = readdirSync(dir);
+  return { dir, text: history(dir, 'hook'), gz: names.filter((n) => rotatedGz('hook').test(n)), logs: names.filter((n) => rotatedLog('hook').test(n)) };
 }
 
-test('log: concurrent writers across rotations lose, split and merge nothing', async () => {
-  const { dir, text, gz } = await concurrentRun(1000);
-  assert.ok(gz.length > 1, 'rotation happened');
+function assertEveryTagOnce(text: string): void {
   const lines = linesOf(text);
   for (const line of lines) assert.match(line, new RegExp(PREFIX.source + String.raw`p\d-\d+ q{40}$`));
   const tags = lines.map((l) => l.split(' ').at(-2)!);
   assert.equal(new Set(tags).size, tags.length, 'no duplicates');
   assert.equal(tags.length, 8 * 400, 'none lost');
-  assert.deepEqual(readdirSync(dir).filter((n) => !/^hook\.log$|^hook\.\d{8}-\d{6}-\d{3}-\d+-[0-9a-f]{4}\.log\.gz$/.test(n)), []);
+}
 
-  const pruned = await concurrentRun(5);
-  assert.ok(pruned.gz.length <= 5, String(pruned.gz.length));
+test('log: concurrent writers across rotations lose, split and merge nothing', async (t) => {
+  // A short settle time, so files rotated during the run are compressed while the run goes on.
+  const run = await concurrentRun({ keep: 1000, settleMs: 100 });
+  assert.ok(run.gz.length > 0 && run.gz.length + run.logs.length > 1, 'rotation and compression happened');
+  assertEveryTagOnce(run.text);
+  const leftover = (n: string) => !(n === 'hook.log' || rotatedLog('hook').test(n) || rotatedGz('hook').test(n));
+  assert.deepEqual(readdirSync(run.dir).filter(leftover), []);
+  for (const n of run.gz) gunzipSync(readFileSync(join(run.dir, n)));
+
+  const pruned = await concurrentRun({ keep: 5, settleMs: 100 });
+  assert.ok(pruned.gz.length > 0 && pruned.gz.length <= 5, String(pruned.gz.length));
   for (const n of pruned.gz) gunzipSync(readFileSync(join(pruned.dir, n)));
+
+  // A tiny wait ceiling: writers give up on the lock and append unlocked while others rotate and compress.
+  // Paced so the run outlasts the settle time, or nothing would be compressed during it.
+  const unlocked = await concurrentRun({ keep: 1000, lockWaitMs: 2, settleMs: 500, paceMs: 150 });
+  assert.ok(unlocked.gz.length > 0, 'compression ran during the unlocked appends');
+  assertEveryTagOnce(unlocked.text);
+  assert.deepEqual(readdirSync(unlocked.dir).filter(leftover), []);
+  for (const n of unlocked.gz) gunzipSync(readFileSync(join(unlocked.dir, n)));
+  t.diagnostic(`rotated files: ${run.gz.length} gz + ${run.logs.length} pending; unlocked run ${unlocked.gz.length} gz + ${unlocked.logs.length} pending`);
 });
 
-test('log: a held lock delays an entry by at most the wait ceiling, and a stale lock is taken over', async () => {
+/** Runs `body` in a child process with `env`, `dir` (the no-project set, created), `hold(name)` and `keepFresh(paths)` in scope. */
+async function lockCase(body: string): Promise<{ dir: string; out: string }> {
   const h = home();
-  const env = envFor(h);
-  const dir = setDir(env, NONE);
-  mkdirSync(dir, { recursive: true });
-  const lock = join(dir, 'hook.log.lock');
-  writeFileSync(lock, '');
-  const fresh = setInterval(() => utimesSync(lock, new Date(), new Date()), 50);
-  try {
-    const started = Date.now();
-    await createLogger(env, NONE, {}, { lockWaitMs: 300 }).info('held');
-    const took = Date.now() - started;
-    assert.ok(took >= 290 && took < 400, `${took} ms`);
-    assert.match(read(join(dir, 'hook.log')), /held$/m);
-    assert.ok(existsSync(lock), 'another writer\'s lock is left alone');
-  } finally {
-    clearInterval(fresh);
-  }
-  const old = new Date(Date.now() - 6_000);
-  utimesSync(lock, old, old);
-  await createLogger(env, NONE).info('stale');
-  assert.match(read(join(dir, 'hook.log')), /stale$/m);
-  assert.ok(!existsSync(lock));
+  const script = join(h, 'case.mts');
+  writeFileSync(
+    script,
+    `import { createLogger, setDir } from ${JSON.stringify(logModule)};
+import { mkdirSync, utimesSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+const env = { BLACKDUCK_HOME: process.argv[2] };
+const NONE = { kind: 'none' };
+const dir = setDir(env, NONE);
+mkdirSync(dir, { recursive: true });
+const hold = (name) => { const p = join(dir, name); writeFileSync(p, ''); return p; };
+const keepFresh = (paths) => setInterval(() => { for (const p of paths) utimesSync(p, new Date(), new Date()); }, 50);
+${body}
+`,
+  );
+  const out = await runNode(script, [h]);
+  return { dir: setDir(envFor(h), NONE), out };
+}
+
+test('log: a held lock delays an entry by at most the wait ceiling, and a stale lock is taken over', async () => {
+  const held = await lockCase(`
+const timer = keepFresh([hold('hook.log.lock')]);
+const started = Date.now();
+await createLogger(env, NONE, {}, { lockWaitMs: 300, staleLockMs: 5000 }).info('held');
+console.log(Date.now() - started);
+clearInterval(timer);
+`);
+  const took = Number(held.out);
+  assert.ok(took >= 290 && took < 1300, `${took} ms`);
+  assert.match(read(join(held.dir, 'hook.log')), /held$/m);
+  assert.ok(existsSync(join(held.dir, 'hook.log.lock')), 'another writer\'s lock is left alone');
+
+  // After the first timeout no entry waits again, on either file.
+  const many = await lockCase(`
+const timer = keepFresh([hold('hook.log.lock'), hold('hook-error.log.lock')]);
+const log = createLogger(env, NONE, {}, { lockWaitMs: 300, staleLockMs: 5000 });
+const started = Date.now();
+for (let i = 0; i < 20; i++) await log.info('entry ' + i);
+await log.error('failed');
+console.log(Date.now() - started);
+clearInterval(timer);
+`);
+  const total = Number(many.out);
+  assert.ok(total >= 290 && total < 1300, `${total} ms for 21 entries`);
+  const main = linesOf(read(join(many.dir, 'hook.log')));
+  assert.deepEqual(main.map((l) => l.replace(PREFIX, '')), [...Array.from({ length: 20 }, (_, i) => `entry ${i}`), 'failed']);
+  assert.deepEqual(linesOf(read(join(many.dir, 'hook-error.log'))).map((l) => l.replace(PREFIX, '')), ['failed']);
+
+  const stale = await lockCase(`
+const lock = hold('hook.log.lock');
+const old = new Date(Date.now() - 6000);
+utimesSync(lock, old, old);
+await createLogger(env, NONE).info('stale');
+`);
+  assert.match(read(join(stale.dir, 'hook.log')), /stale$/m);
+  assert.ok(!existsSync(join(stale.dir, 'hook.log.lock')));
 });
 
 test('log: no failure to write, rotate or compress reaches the caller', async (t) => {
@@ -281,7 +384,7 @@ test('log: no failure to write, rotate or compress reaches the caller', async (t
     mkdirSync(leftover);
     utimesSync(leftover, new Date(0), new Date(0));
     writeFileSync(join(dir, 'hook.log'), 'v'.repeat(189) + '\n');
-    const log = createLogger(envFor(h), NONE, {}, { rotateBytes: 200 });
+    const log = createLogger(envFor(h), NONE, {}, { rotateBytes: 200, settleMs: 0 });
     await log.info(`entry 0 ${'w'.repeat(60)}`);
     assert.ok(statSync(join(dir, 'hook.log')).size > 200, 'the failed rotation left the entry in the live file');
     for (let i = 1; i < 5; i++) await log.info(`entry ${i} ${'w'.repeat(60)}`);
@@ -328,7 +431,7 @@ test('log: log sets idle for a year are removed, and nothing else is', async () 
 test('log: log files are owner-only', { skip: process.platform === 'win32' }, async () => {
   const h = home();
   const env = envFor(h);
-  const log = createLogger(env, PROJECT, {}, { rotateBytes: 300 });
+  const log = createLogger(env, PROJECT, {}, { rotateBytes: 300, settleMs: 0 });
   await log.error('e'.repeat(100));
   await log.error('e'.repeat(250));
   await settleLogs();
