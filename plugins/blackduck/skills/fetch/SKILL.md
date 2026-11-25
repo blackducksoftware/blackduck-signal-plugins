@@ -150,7 +150,7 @@ For both workflows:
 
 1. Say what you looked at: application, project, and branch (names, not IDs). In workflow B, when the project is not the one linked to this workspace, add that it is a different project from the one scans go to.
 2. Give the **total count** first (`itemCount` in the response, not the number of issues on the page).
-3. Then the issues in tables. Read `${CLAUDE_SKILL_DIR}/../scan/results-table.md` and follow it for the columns, severity icons and numbering. The list can mix both scan types: split the rows into a SAST table (rows with `checker`) and an SCA table (rows with `component-name`), keeping the order returned. Keep each issue's ID in context, but never show it.
+3. Then the issues in tables. Read `${CLAUDE_SKILL_DIR}/../../references/results-table.md` and follow it for the columns, severity icons and numbering. The list can mix both scan types: split the rows into a SAST table (rows with `checker`) and an SCA table (rows with `component-name`), keeping the order returned. Keep each issue's ID in context, but never show it.
 4. If there are more than shown, say how many remain.
 5. End with one next step: details of an issue, or assist to fix one.
 

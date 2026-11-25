@@ -134,7 +134,7 @@ Both scan types end here. The scan result identifies the project and the Polaris
    The first part selects the issues of the scan you ran and is required. The second part is the default status filter, which hides dismissed issues. The scan result's `analysisGuidance` states the filter to use. If it differs from the table, use the `analysisGuidance` filter exactly as given. If it has no filter, use the table.
 3. Present:
    - the **total count** first (the `itemCount` in the response, not the number of issues on this page),
-   - then the **top 10** in tables. Read `${CLAUDE_SKILL_DIR}/results-table.md` and follow it for the columns, severity icons and numbering.
+   - then the **top 10** in tables. Read `${CLAUDE_SKILL_DIR}/../../references/results-table.md` and follow it for the columns, severity icons and numbering.
 4. Close with a single natural-language line offering next steps. 
    - If there are more than 10 issues: "There are N more issues I can load, and I can pull up details on any of the ones above." If there are 10 or fewer: "I can pull up details on any of these issues."
    - If the user asks for more issues or details on one, use the `fetch` skill.
