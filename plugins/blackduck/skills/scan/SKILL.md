@@ -33,7 +33,7 @@ Step 1. Make sure the workspace is linked to a Polaris project
 Step 2. Choose the scan type
    2.1 SAST scan
       2.1.1 Find the changed files
-      2.1.2 Scan
+      2.1.2 Scan (background subagent)
    2.2 SCA scan (background subagent)
 Step 3. Fetch and summarize the results
 ```
@@ -82,21 +82,31 @@ The workspace is now linked. Read `${CLAUDE_SKILL_DIR}/changed-files.md` and fol
 
 ##### 2.1.2 Scan
 
-Call `run_polaris_sast_scan` with the workspace path and the file list.
+Run the scan following **Run the scan in the background** below, with:
+- tool: `run_polaris_sast_scan`
+- arguments: `projectPath` (the workspace path) and `files` (the file list from 2.1.1, exactly as git printed the paths)
+- tell the user: the changed files that will be scanned, by name
 
-Scans can take a while. Do not start any other work against the same workspace while it runs.
+The subagent must not run git or change the file list.
 
 #### 2.2 SCA scan
 
-Once the workspace is linked and entitled, run the SCA scan in a background subagent so the user can keep working while it runs.
+Run the scan following **Run the scan in the background** below, with:
+- tool: `run_polaris_sca_scan`
+- arguments: `projectPath` (the workspace path) only
+- tell the user: the whole project will be scanned for dependency issues
 
-1. Tell the user that the whole project will be scanned for dependency issues, that it runs in the background and can take a few minutes, and that you will show the results when it finishes.
-2. Launch one subagent with `run_in_background: true`. Its prompt says: call the `run_polaris_sca_scan` tool of the Black Duck MCP server with `projectPath` set to `<the workspace path>` and nothing else; do not retry; reply with the tool response to the main agent.
+#### Run the scan in the background
+
+Once the workspace is linked and entitled, run the scan call in a subagent so the user can keep working while it runs.
+
+1. Tell the user what will be scanned (see the scan type above), that it runs in the background and can take a few minutes, and that you will show the results when it finishes.
+2. Launch one subagent with `run_in_background: true`. Its prompt says: call the scan tool of the Black Duck MCP server with the arguments above and nothing else; do not retry; reply with the tool response to the main agent.
 3. Do not poll. When the subagent finishes, continue with section "Fetch and summarize the results" using the tool response it returned.
 
-The user may keep chatting while the scan runs, but do not start another scan or edit the workspace until it finishes.
+The user may keep chatting while the scan runs, but do not start another scan or edit the scanned files until it finishes.
 
-**Fallback.** If the Agent tool is not available, or the subagent reports that it could not call the scan tool (denied or unavailable), call `run_polaris_sca_scan` directly with the workspace path only and tell the user it ran in the foreground. Do not skip the scan or run a different scan type.
+**Fallback.** If the Agent tool is not available, or the subagent reports that it could not call the scan tool (denied or unavailable), call the scan tool directly with the same arguments and tell the user it ran in the foreground. Do not skip the scan or run a different scan type.
 
 #### 3. Fetch and summarize the results
 
@@ -142,13 +152,13 @@ Say what happened in plain language and what the user should do. Do not retry in
 | Not entitled to the scan type | Say which scan types the account is entitled to (the tool's error names them). Do not run a different scan type instead. |
 | Scan failed in Bridge | Report the error text from the tool. Do not guess a cause. |
 | Scan timed out | Say the result is unknown, and suggest trying again. |
-| SCA subagent could not call the scan tool (permission denied or tool unavailable) | Run the SCA scan directly instead and say it ran in the foreground. |
+| Scan subagent could not call the scan tool (permission denied or tool unavailable) | Run the same scan directly instead and say it ran in the foreground. |
 
 ## Rules
 
 - Show and communicate in names (application, project, branch), not IDs.
 - Never run a SAST scan on the whole project: SAST is changed files only. SCA is the only whole-project scan, and only when the user asks for it. Never scan without being asked.
-- SCA runs in a background subagent; SAST runs directly.
+- Both scans run in a background subagent.
 - Never pass a file path that did not come from git and exist on disk.
 - Never list issues without the scan-type filter.
 - Check `run_polaris_status` before asking the user anything, and ask one question at a time, only for what is missing.
