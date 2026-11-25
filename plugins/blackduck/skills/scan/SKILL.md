@@ -121,7 +121,7 @@ Both scan types end here. The scan result identifies the project and the Polaris
 
    Never build the branch name yourself, and never reuse an ID from memory or from a previous session. If a call needs the portfolio ID, get it with `get_portfolio_id`.
 2. Call `list_issues` with the **project ID and the branch ID only**. Do not pass `applicationId`: it and `projectId` are mutually exclusive when fetching issues. Always set these parameters:
-   - `includeContext: false`
+   - `includeTriageProperties: false`
    - `first: 10`
    - `sort: ["occurrence:severity|desc", "occurrence:first-detect|desc"]`: most severe first, then most recently detected
    - `filter`: the scan-type filter below, combined with the default status filter (hides dismissed issues). Add no other filters; owner and fix-by date do not matter for scan results
@@ -134,7 +134,7 @@ Both scan types end here. The scan result identifies the project and the Polaris
    The first part selects the issues of the scan you ran and is required. The second part is the default status filter, which hides dismissed issues. The scan result's `analysisGuidance` states the filter to use. If it differs from the table, use the `analysisGuidance` filter exactly as given. If it has no filter, use the table.
 3. Present:
    - the **total count** first (the `itemCount` in the response, not the number of issues on this page),
-   - then a summary of the **top 10**: severity, issue type, file and line, one line each.
+   - then the **top 10** in tables. Read `${CLAUDE_SKILL_DIR}/results-table.md` and follow it for the columns, severity icons and numbering.
 4. Close with a single natural-language line offering next steps. 
    - If there are more than 10 issues: "There are N more issues I can load, and I can pull up details on any of the ones above." If there are 10 or fewer: "I can pull up details on any of these issues."
    - If the user asks for more issues or details on one, use the `fetch` skill.
@@ -161,5 +161,6 @@ Say what happened in plain language and what the user should do. Do not retry in
 - Both scans run in a background subagent.
 - Never pass a file path that did not come from git and exist on disk.
 - Never list issues without the scan-type filter.
+- Present issues only in the tables from `results-table.md`. Keep each issue's ID in context, but never show it.
 - Check `run_polaris_status` before asking the user anything, and ask one question at a time, only for what is missing.
 - Link the workspace only in service of a scan, or when the user asks to switch the project. Never offer a scan afterwards on your own.
