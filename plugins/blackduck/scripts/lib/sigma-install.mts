@@ -4,7 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { basename, join, resolve } from 'node:path';
-import { blackduckHome, cacheDir, findBridge, findWorkflow, mcpHome, runStage, sanitize, type BridgeLookup, type StageRun } from './bridge.mts';
+import { blackduckHome, cacheDir, findBridge, findWorkflow, mcpHome, runStage, sanitize, serverOrigin, type BridgeLookup, type StageRun } from './bridge.mts';
 import { isStale, withInstallLock, type InstallLockOptions } from './install-lock.mts';
 import { noLogger, type Logger } from './log.mts';
 import type { Env, InstallOutcome, SigmaResolution } from './types.mts';
@@ -190,7 +190,7 @@ export async function installSigma(env: Env, workspaceRoot: string, logger: Logg
       async (): Promise<InstallOutcome> => {
         // The marker's age should measure this install, not the wait for the lock.
         await writeMarker(env, key);
-        await logger.debug(`Sigma install: bridge ${bridge.path} (${bridge.version}) stage ${stage} server ${serverUrl}`);
+        await logger.debug(`Sigma install: bridge ${bridge.path} (${bridge.version}) stage ${stage} server ${serverOrigin(serverUrl)}`);
         await logger.debug(link ? `Sigma install: mode linked ${link.applicationName}/${link.projectName}` : 'Sigma install: mode default (no /scan link)');
         const timeoutMs = opts.timeoutMs ?? INSTALL_TIMEOUT_MS;
         const run = await runStage(bridge.path, stage, data, { env, timeoutMs, secretEnv: { BRIDGE_polaris_accessToken: token } });

@@ -31,7 +31,8 @@ export type TurnState = {
 /** One INFO entry a transition writes; `turn` is the turn it belongs to, absent for none. */
 export type TurnEntry = { turn?: number; message: string };
 
-export type TurnEvent = { event: string; promptId?: string; source?: string };
+/** `agent`: the event comes from a subagent, whose `prompt_id` may be an earlier prompt's. */
+export type TurnEvent = { event: string; promptId?: string; source?: string; agent?: boolean };
 
 const sha16 = (s: string) => createHash('sha256').update(s).digest('hex').slice(0, 16);
 const ignore = () => {};
@@ -52,13 +53,14 @@ async function readTurn(file: string): Promise<TurnState> {
 
 /**
  * Read-modify-write of the session's turn record under a lock. After the wait ceiling it proceeds unlocked:
- * a repeated turn number is acceptable, a hung hook is not.
+ * a repeated turn number is acceptable, a hung hook is not. `after` runs before the lock is released, so entries it
+ * writes keep the order of the transitions.
  */
 export async function updateTurn<T>(
   env: Env,
   session: string,
   fn: (s: TurnState) => { next: TurnState; result: T },
-  opts: { lockWaitMs?: number; logger?: LockLogger } = {},
+  opts: { lockWaitMs?: number; logger?: LockLogger; after?: (result: T) => Promise<void> } = {},
 ): Promise<T> {
   const file = turnPath(env, session);
   await mkdir(dirname(file), { recursive: true, mode: 0o700 }).catch(ignore);
@@ -70,6 +72,7 @@ export async function updateTurn<T>(
       await writeFile(tmp, JSON.stringify(next), { mode: 0o600 })
         .then(() => rename(tmp, file))
         .catch(() => rm(tmp, { force: true }).catch(ignore));
+      if (opts.after) await opts.after(result).catch(ignore);
       return result;
     },
     { timeoutMs: opts.lockWaitMs ?? 1_000, staleMs: 5_000, logger: opts.logger },
@@ -86,25 +89,22 @@ export function startEvent(s: TurnState, ev: TurnEvent): { next: TurnState; entr
     entries.push({ turn: next.turn, message: `turn ${next.turn} ended without outcome (${why})` });
     next = closed(next);
   };
-  const open = (started: (n: number) => string) => {
+  const open = () => {
     next = { ...closed(next), turn: next.turn + 1, open: true, promptId: ev.promptId, startedAt: new Date().toISOString(), stops: 0, scanned: 0, notAnalysed: 0 };
-    entries.push({ turn: next.turn, message: started(next.turn) });
+    entries.push({ turn: next.turn, message: `turn ${next.turn} started (prompt ${ev.promptId ?? '-'})` });
   };
-  const withoutPrompt = (n: number) => `turn ${n} started without a prompt (first event: ${ev.event})`;
 
   if (ev.event === 'SessionStart') {
     if (next.open) close(`no Stop before session ${ev.source ?? '-'}`);
     return { next, entries };
   }
-  if (ev.event === 'UserPromptSubmit') {
-    if (next.open) close('no Stop before the next prompt');
-    open((n) => `turn ${n} started (prompt ${ev.promptId ?? '-'})`);
-  } else if (!next.open) {
-    open(withoutPrompt);
-  } else if (ev.promptId && next.promptId && ev.promptId !== next.promptId) {
-    close('prompt changed');
-    open(withoutPrompt);
-  } else if (ev.promptId && !next.promptId) {
+  if (!next.open) {
+    open();
+  } else if (!ev.agent && ev.promptId && next.promptId && ev.promptId !== next.promptId) {
+    // A subagent event never splits a turn: a background one can outlive its prompt.
+    close('no Stop before the next turn');
+    open();
+  } else if (!ev.agent && ev.promptId && !next.promptId) {
     next.promptId = ev.promptId;
   }
   return { next, entries, turn: next.turn };

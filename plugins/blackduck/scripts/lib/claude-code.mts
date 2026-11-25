@@ -1,7 +1,7 @@
 // Claude Code adapter: maps a hook payload to core calls, and the core's decision back to hook output.
 import { realpath, readFile } from 'node:fs/promises';
 import { isAbsolute, resolve } from 'node:path';
-import { sanitize } from './bridge.mts';
+import { sanitize, serverOrigin } from './bridge.mts';
 import {
   beginWindow, decide, endWindow, isCodeFile, markBackground, openWorkspace, recordBaseContent, recordContentChange,
   recordSearchedChange, spans, usesGit, type Running, type RunningTask, type Workspace,
@@ -11,6 +11,7 @@ import { isManifestFile } from './manifests.mts';
 import { mergeRanges, rangesForEdit, rangesForWrite } from './ranges.mts';
 import { readScanLink, type ScanLink } from './sigma-install.mts';
 import { clearSession, pruneStale, recordManifest, STALE_STATE_MS } from './state.mts';
+import type { LockLogger } from './lock.mts';
 import { endStop, removeIdleSessions, startEvent, updateTurn, type TurnEntry, type TurnState } from './turn.mts';
 import type { Env, HookDeps, Hunk, Range } from './types.mts';
 
@@ -55,16 +56,6 @@ async function workspace(input: HookInput, deps: HookDeps, logger: Logger): Prom
   return openWorkspace(root, input.session_id, { base: deps.base, env: deps.env, git: !gitScanDisabled(deps.env), logger });
 }
 
-/** The URL's origin, or 'invalid'. Never throws. */
-export function serverOrigin(url: string): string {
-  try {
-    const origin = new URL(url).origin;
-    return origin === 'null' ? 'invalid' : origin;
-  } catch {
-    return 'invalid';
-  }
-}
-
 /** The log set of a /scan link: one per server, application and project, or `no-project` without a link or server URL. */
 export function logSetFor(env: Env, link: ScanLink | null): LogSet {
   const server = sanitize(env.POLARIS_SERVER_URL);
@@ -94,12 +85,21 @@ const writeEntries = async (logger: Logger, entries: TurnEntry[]) => {
 
 /**
  * The event's logger: the log set of the /scan link read now, bound to the session, turn and agent. Runs the turn
- * transitions and logs a log set switch in both sets. Never throws.
+ * transitions and logs a log set switch in both sets, under the turn lock. Never throws.
  */
 async function openLog(input: HookInput, deps: HookDeps, event: string): Promise<{ logger: Logger; turn?: number }> {
   const { env } = deps;
   const session = input.session_id || undefined;
   const ctx = { session, agent: input.agent_id ? `${input.agent_type ?? 'subagent'}(${input.agent_id})` : 'main' };
+  // The turn lock's own entries wait until the turn is known, and follow the turn's start.
+  const held: { level: 'warn' | 'debug'; msg: string }[] = [];
+  const buffer: LockLogger = {
+    warn: async (msg) => void held.push({ level: 'warn', msg }),
+    debug: async (msg) => void held.push({ level: 'debug', msg }),
+  };
+  const flush = async (logger: Logger) => {
+    for (const { level, msg } of held.splice(0)) await logger[level](msg);
+  };
   try {
     const set = logSetFor(env, await readScanLink(env, await workspaceRoot(input, env)));
     const base = createLogger(env, set, ctx, deps.logOptions);
@@ -107,19 +107,26 @@ async function openLog(input: HookInput, deps: HookDeps, event: string): Promise
     const name = setName(set);
     const project = set.kind === 'project' ? { server: set.server, application: set.application, project: set.project } : null;
     const step = await updateTurn(env, session, (s) => {
-      const r = startEvent(s, { event, promptId: input.prompt_id, source: input.source });
+      const r = startEvent(s, { event, promptId: input.prompt_id, source: input.source, agent: Boolean(input.agent_id) });
       const from = s.set !== undefined && s.set !== name ? { name: s.set, set: previousSet(s) } : null;
       return { next: { ...r.next, set: name, project }, result: { ...r, from } };
-    }, { logger: base });
-    const logger = base.with({ turn: step.turn });
-    await writeEntries(base, step.entries);
-    if (step.from) {
-      await logger.moveTo(step.from.set).info(`log set changed from ${step.from.name} to ${name} (${describeSet(set)})`);
-      await logger.info(`log set changed from ${step.from.name} to ${name}`);
-    }
-    return { logger: eventLogger(logger, event), turn: step.turn };
+    }, {
+      logger: buffer,
+      after: async (r) => {
+        const logger = base.with({ turn: r.turn });
+        await writeEntries(base, r.entries);
+        if (r.from) {
+          await logger.moveTo(r.from.set).info(`log set changed from ${r.from.name} to ${name} (${describeSet(set)})`);
+          await logger.info(`log set changed from ${r.from.name} to ${name}`);
+        }
+        await flush(eventLogger(logger, event));
+      },
+    });
+    return { logger: eventLogger(base.with({ turn: step.turn }), event), turn: step.turn };
   } catch {
-    return { logger: eventLogger(createLogger(env, { kind: 'none' }, ctx, deps.logOptions), event) };
+    const fallback = eventLogger(createLogger(env, { kind: 'none' }, ctx, deps.logOptions), event);
+    await flush(fallback);
+    return { logger: fallback };
   }
 }
 
@@ -320,18 +327,15 @@ async function onStop(input: HookInput, deps: HookDeps, logger: Logger): Promise
   const decision = await decide(ws, { runSigmaBatch, now: deps.now }, input.cwd, runningTasks(input));
   const blocked = 'decision' in decision;
   if (input.session_id) {
-    const entries = await updateTurn(deps.env, input.session_id, (state) => {
+    // The turn end is written under the turn lock, so it precedes the next turn's start.
+    await updateTurn(deps.env, input.session_id, (state) => {
       const r = endStop(state, blocked, decision.summary);
       return { next: r.next, result: r.entries };
-    }, { logger }).catch(() => []);
-    await writeEntries(logger, entries);
+    }, { logger, after: (entries) => writeEntries(logger, entries) }).catch(() => {});
   }
   if ('decision' in decision) return { decision: 'block', reason: decision.reason };
   return decision.notes.length ? { systemMessage: decision.notes.join('\n') } : {};
 }
-
-// `{}` for UserPromptSubmit: opening the event's log runs the turn transitions. The prompt is never read.
-const onPrompt = async (): Promise<HookOutput> => ({});
 
 type Handler = (input: HookInput, deps: HookDeps, logger: Logger) => Promise<HookOutput>;
 
@@ -339,8 +343,6 @@ function handlerFor(input: HookInput): Handler | null {
   switch (input.hook_event_name) {
     case 'SessionStart':
       return onSessionStart;
-    case 'UserPromptSubmit':
-      return onPrompt;
     case 'PreToolUse':
       return input.tool_name === 'Bash' ? onBashPre : null;
     case 'PostToolUse':

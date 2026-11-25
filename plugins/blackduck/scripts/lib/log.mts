@@ -44,7 +44,7 @@ const field = (value: string | number | undefined) => (value === undefined || va
 /** `YYYY-MM-DD HH:mm:ss [LEVEL] session=… turn=… agent=… message`, once per line of the message. */
 export function formatEntry(at: Date, level: Level, ctx: LogContext, message: string): string {
   const prefix = `${localTime(at)} [${level}] session=${field(ctx.session)} turn=${field(ctx.turn)} agent=${field(ctx.agent)} `;
-  return `${message.split(/\r?\n/).map((line) => prefix + line).join('\n')}\n`;
+  return `${message.split(/\r\n|\r|\n/).map((line) => prefix + line).join('\n')}\n`;
 }
 
 const SECRET_NAME = /(^|_)(TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIALS?|KEY|APIKEY|AUTH)(_|$)/i;
@@ -109,12 +109,11 @@ const tryLock = (lock: string): Promise<'held' | 'busy' | 'failed'> =>
     (err: NodeJS.ErrnoException) => (err.code === 'EEXIST' ? 'busy' : 'failed'),
   );
 
-/** Removes the lock when it is older than `staleLockMs`; true when it did. */
+/** Removes the lock when it is older than `staleLockMs`; true only when it is gone, so one that cannot be removed is waited on. */
 async function clearStale(lock: string, staleLockMs: number): Promise<boolean> {
   const mtime = await stat(lock).then((s) => s.mtimeMs, () => null);
   if (mtime === null || Date.now() - mtime <= staleLockMs) return false;
-  await rm(lock, { force: true }).catch(ignore);
-  return true;
+  return rm(lock, { force: true }).then(() => true, () => false);
 }
 
 // Set by the first lock wait that times out. A hook process lives for one event, so it then pays the wait ceiling once, not per entry.
@@ -130,13 +129,14 @@ async function takeLock(lock: string, o: WriteOptions): Promise<boolean> {
   for (;;) {
     const result = await tryLock(lock);
     if (result !== 'busy') return result === 'held';
-    if (await clearStale(lock, o.staleLockMs)) continue;
+    const cleared = await clearStale(lock, o.staleLockMs);
+    // Checked after a takeover too, so the ceiling bounds the whole take.
     const left = deadline - Date.now();
     if (left <= 0) {
       gaveUp = true;
       return false;
     }
-    await sleep(Math.min(left, 5 + Math.floor(Math.random() * 21)));
+    if (!cleared) await sleep(Math.min(left, 5 + Math.floor(Math.random() * 21)));
   }
 }
 
@@ -330,10 +330,13 @@ export function errorSummary(err: unknown): string {
   try {
     if (!(err instanceof Error)) return typeof err;
     const code = (err as NodeJS.ErrnoException).code;
-    const frames = String(err.stack ?? '')
-      .split('\n')
-      .map((l) => l.trim())
-      .filter((l) => l.startsWith('at '));
+    // Frames only after the message: a message line that starts with "at " is part of the header, not a frame.
+    const stack = String(err.stack ?? '');
+    const header = String(err);
+    const frame = (l: string) => /^\s+at /.test(l);
+    const all = stack.split('\n');
+    const body = stack.startsWith(header) ? stack.slice(header.length).split('\n') : all.slice(Math.max(0, all.findIndex(frame)));
+    const frames = body.filter(frame).map((l) => l.trim());
     return [`${err.name}${code ? ` (${code})` : ''}`, ...frames].join('\n');
   } catch {
     return 'unknown';

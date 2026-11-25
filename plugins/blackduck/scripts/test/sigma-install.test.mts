@@ -374,6 +374,17 @@ test('sigma-install: an unlinked install sends the default input and accepts Bri
   }
 });
 
+test('sigma-install: the DEBUG bridge line names only the server origin', async () => {
+  for (const [url, shown] of [['https://u:pw@polaris.example/api?x=1', 'https://polaris.example'], ['polaris.example', 'invalid']]) {
+    const fx = setup();
+    fx.env.POLARIS_SERVER_URL = url;
+    await installSigma(fx.env, fx.root, fx.logger);
+    const line = fx.logger.messages('DEBUG').find((m) => m.startsWith('Sigma install: bridge '));
+    assert.match(line ?? '', new RegExp(` stage \\S+ server ${shown.replaceAll('.', '\\.')}$`), url);
+    assert.doesNotMatch(fx.logger.text(), /u:pw|\/api\?x=1/, url);
+  }
+});
+
 test('sigma-install: exit 2 is accepted only for the unlinked input with sigma.exitCode 0 and a real file', async () => {
   const bad = setup({ link: false, code: 2, sigmaExit: 59 });
   const a = await installSigma(bad.env, bad.root);

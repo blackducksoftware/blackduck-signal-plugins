@@ -62,6 +62,13 @@ test('log: every line carries the prefix, also for a message with line breaks', 
     '2026-11-24 14:03:07 [INFO] session=s1 turn=2 agent=my_agent(a1) spaced',
   ]);
   for (const line of lines) assert.match(line, PREFIX);
+  // A lone carriage return is a line break too, so it cannot rewrite the start of a line on a terminal.
+  const cr = home();
+  await createLogger(envFor(cr), NONE, { session: 's1', turn: 2, agent: 'main' }, { now: () => at }).info('a\rb');
+  assert.deepEqual(linesOf(read(join(setDir(envFor(cr), NONE), 'hook.log'))), [
+    '2026-11-24 14:03:07 [INFO] session=s1 turn=2 agent=main a',
+    '2026-11-24 14:03:07 [INFO] session=s1 turn=2 agent=main b',
+  ]);
   assert.equal(formatEntry(at, 'WARN', {}, 'x\n'), '2026-11-24 14:03:07 [WARN] session=- turn=- agent=- x\n2026-11-24 14:03:07 [WARN] session=- turn=- agent=- \n');
 });
 
@@ -393,6 +400,34 @@ test('log: no failure to write, rotate or compress reaches the caller', async (t
     process.off('unhandledRejection', onRejection);
   }
   assert.deepEqual(rejections, []);
+
+  // A stale lock that cannot be removed is waited on like a held one, then the entry goes on unlocked.
+  // Each child has a kill timer, so an endless wait fails the test instead of hanging the suite.
+  const timed = (setup: string, after = '') => `
+setTimeout(() => process.exit(2), 30000).unref();
+${setup}
+const started = Date.now();
+await createLogger(env, NONE, {}, { lockWaitMs: 300, staleLockMs: 5000 }).info('x');
+console.log(Date.now() - started);
+${after}
+`;
+  const old = `const old = new Date(Date.now() - 6000);`;
+  if (!isRoot) {
+    const readOnly = await lockCase(timed(`${old}
+const lock = hold('hook.log.lock');
+utimesSync(lock, old, old);
+const { chmodSync } = await import('node:fs');
+chmodSync(dir, 0o500);`, `chmodSync(dir, 0o700);`));
+    assert.ok(Number(readOnly.out) < 300 + 1000, `read-only set folder: ${readOnly.out} ms`);
+    assert.ok(existsSync(join(readOnly.dir, 'hook.log.lock')));
+  }
+  const asDir = await lockCase(timed(`${old}
+const lock = join(dir, 'hook.log.lock');
+mkdirSync(lock);
+utimesSync(lock, old, old);`));
+  assert.ok(Number(asDir.out) < 300 + 1000, `directory lock: ${asDir.out} ms`);
+  assert.match(read(join(asDir.dir, 'hook.log')), /x$/m);
+  assert.ok(statSync(join(asDir.dir, 'hook.log.lock')).isDirectory(), 'the directory is left in place');
 });
 
 test('log: log sets idle for a year are removed, and nothing else is', async () => {

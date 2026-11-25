@@ -202,8 +202,10 @@ async function planRecovery(ws: Workspace, running: Running): Promise<{ plans: P
     }
     if (pre.meta?.background !== undefined) {
       if (!running.known) plans.push({ dir, pre, label: 'span' });
-      else if (stillRunning(pre, running)) waiting += 1;
-      else plans.push({ dir, pre, label: 'background' });
+      else if (stillRunning(pre, running)) {
+        waiting += 1;
+        await ws.logger.info(`Bash ${pre.id ?? dir}: still running; deferred to a later Stop`);
+      } else plans.push({ dir, pre, label: 'background' });
     } else if (pre.meta?.agent !== undefined && running.known && running.tasks.some((t) => t.type === 'subagent')) {
       // The subagent's own Post is still to come.
     } else {

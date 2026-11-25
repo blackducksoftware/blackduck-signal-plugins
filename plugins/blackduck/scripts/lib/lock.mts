@@ -13,7 +13,8 @@ const jitter = () => 5 + Math.floor(Math.random() * 46);
 
 /**
  * Runs `fn` holding `path + '.lock'` (an exclusive create). Not re-entrant: code that holds a lock must not ask for it again.
- * A lock older than `staleMs` is taken over; after `timeoutMs` `fn` runs unlocked, since a lost update beats a hung hook.
+ * A lock older than `staleMs` is taken over when it can be removed; after `timeoutMs` `fn` runs unlocked, since a lost
+ * update beats a hung hook.
  */
 export async function withLock<T>(path: string, fn: () => Promise<T>, opts: LockOptions = {}): Promise<T> {
   const lock = `${path}.lock`;
@@ -39,16 +40,15 @@ export async function withLock<T>(path: string, fn: () => Promise<T>, opts: Lock
       contendedAt ??= Date.now();
     }
     const mtime = await stat(lock).then((s) => s.mtimeMs, () => null);
-    if (mtime !== null && Date.now() - mtime > staleMs) {
-      await rm(lock, { force: true });
-      await opts.logger?.debug(`stale lock taken over on ${path}`);
-      continue;
-    }
+    // A stale lock that cannot be removed (read-only folder, a directory) is waited on like a held one.
+    const cleared =
+      mtime !== null && Date.now() - mtime > staleMs && (await rm(lock, { force: true }).then(() => true, () => false));
+    if (cleared) await opts.logger?.debug(`stale lock taken over on ${path}`);
     if (Date.now() >= deadline) {
       await opts.logger?.warn(`lock timeout on ${path} after ${Date.now() - started} ms; ran unlocked`);
       break;
     }
-    await sleep(jitter());
+    if (!cleared) await sleep(jitter());
   }
   if (held && contendedAt !== null) await opts.logger?.debug(`lock waited ${Date.now() - contendedAt} ms on ${path}`);
   try {

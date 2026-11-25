@@ -459,5 +459,6 @@ test('hook: a Stop writes one result line and the turn end carries the totals', 
   const lines = entries(bg.log()).filter((e) => e.level === 'INFO').map((e) => e.msg);
   assert.ok(lines.includes('Bash BG: running in background; changes deferred to the Stop after it ends'), lines.join('\n'));
   assert.ok(lines.includes('Stop: decision=allow files=0 scanned=0 findings=0 not_analysed=0 deferred=1 round=1/3'), lines.join('\n'));
+  assert.equal(lines.filter((m) => m === 'Bash BG: still running; deferred to a later Stop').length, 1, lines.join('\n'));
   assert.ok(lines.some((m) => /^turn 1 ended: stops=1 blocked=no scanned=0 findings=0 not_analysed=0 deferred=1$/.test(m)), lines.join('\n'));
 });

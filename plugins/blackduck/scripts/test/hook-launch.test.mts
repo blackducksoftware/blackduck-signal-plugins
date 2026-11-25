@@ -9,18 +9,15 @@ import { fileURLToPath } from 'node:url';
 const pluginRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 test('the hook starts through the hooks.json command with no stderr, and logs in the Black Duck home', () => {
-  const { hooks }: { hooks: Record<string, Array<{ hooks: Array<{ command: string; timeout?: number; statusMessage?: string }> }>> } = JSON.parse(
+  const { hooks }: { hooks: Record<string, Array<{ hooks: Array<{ command: string }> }>> } = JSON.parse(
     readFileSync(join(pluginRoot, 'hooks', 'hooks.json'), 'utf8'),
   );
   const commands = Object.values(hooks)
     .flat()
     .flatMap((entry) => entry.hooks.map((h) => h.command));
-  assert.equal(commands.length, 6);
-  assert.equal(new Set(commands).size, 1, 'all six hook entries use the same command');
-  const prompt = hooks.UserPromptSubmit?.flatMap((entry) => entry.hooks) ?? [];
-  assert.equal(prompt.length, 1);
-  assert.equal(prompt[0]!.timeout, 10);
-  assert.equal(prompt[0]!.statusMessage, undefined, 'no status message on each prompt');
+  assert.equal(commands.length, 5);
+  assert.equal(new Set(commands).size, 1, 'all five hook entries use the same command');
+  assert.equal(hooks.UserPromptSubmit, undefined, 'no hook process runs on a prompt');
 
   const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'bd-launch-cwd-')));
   const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'bd-launch-tmp-')));

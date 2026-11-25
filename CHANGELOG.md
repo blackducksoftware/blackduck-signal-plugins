@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Lock faults, uncovered files, failed snapshots and failed installs are logged at `warn` and `error`
 
 ### Removed
-- `BLACKDUCK_SAST_DEBUG` and the debug log it wrote to the OS temp folder; use `BLACKDUCK_HOOK_LOG_LEVEL=debug`
+- `BLACKDUCK_SAST_DEBUG` and the debug log it wrote to the OS temp folder; use `BLACKDUCK_HOOK_LOG_LEVEL=debug`. A `debug` log can hold the code that was scanned and any credentials in it. Review it before you share it.
 - `BLACKDUCK_AGENTIC_HOOK_LOG`; the outcome feed is now set with `BLACKDUCK_SAST_OUTCOMES_FILE`
 
 ## [1.0.0] - 2026-10-07
