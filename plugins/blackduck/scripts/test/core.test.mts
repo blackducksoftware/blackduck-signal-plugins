@@ -130,3 +130,95 @@ test('a record written during the scan survives an allowing Stop', async () => {
   assert.deepEqual(await rangesOf(ws2, file2), [{ start: 2, end: 2 }, { start: 6, end: 6 }]);
   assert.ok(storeDir(ws2.key, ws2.base));
 });
+
+// ---- coverage from Sigma's console ----
+import type { Coverage } from '../lib/types.mts';
+
+/** A workspace (no git) with `names` recorded as fully edited, and a Sigma stub reporting `coverage`. */
+async function covered(names: string[], found: (path: string) => number[], coverage: (paths: string[]) => Partial<Coverage>) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'bd-cov-ws-')));
+  const base = mkdtempSync(join(tmpdir(), 'bd-cov-state-'));
+  const ws = openWorkspace(root, 'S1', { base, env: {}, git: false });
+  const files = names.map((n) => join(root, n));
+  for (const f of files) {
+    writeFileSync(f, lines(4));
+    await recordEdit(ws.key, f, [{ start: 1, end: 4 }], base);
+  }
+  let calls = 0;
+  const deps = {
+    now: Date.now,
+    runSigmaBatch: async (paths: string[]): Promise<ScanResult> => {
+      calls += 1;
+      return {
+        status: 'ok',
+        issues: paths.flatMap((p) => found(p).map((l) => ({ ...issue(l), file: p }))),
+        coverage: { requested: paths.length, identified: paths.length, missing: [], unsafe: [], ...coverage(paths) },
+      };
+    },
+  };
+  return { root, ws, files, deps, calls: () => calls };
+}
+
+const noteOf = (d: Awaited<ReturnType<typeof decide>>) => ('notes' in d ? d.notes.join('\n') : d.reason);
+
+test('core: coverage marks missing and unconfirmed files as not analysed', async () => {
+  // Sigma warned c.js is missing and counted 1 of the 2 others: b.js, with no finding, is unconfirmed.
+  const c = await covered(['a.js', 'b.js', 'c.js'], (p) => (p.endsWith('a.js') ? [2] : []), (paths) => ({
+    missing: paths.filter((p) => p.endsWith('c.js')),
+    identified: 1,
+  }));
+  const first = await decide(c.ws, c.deps, c.root);
+  assert.ok('decision' in first && first.decision === 'block');
+  assert.match(first.reason, /a\.js:2/);
+  assert.match(first.reason, /c\.js \(Sigma did not scan it\)/);
+  assert.match(first.reason, /b\.js \(Sigma's file count does not confirm it was scanned\)/);
+  const marked = await listEdits(c.ws.key, c.ws.base);
+  assert.equal(marked.find((e) => e.file === c.files[1])?.warned, 'coverage unconfirmed');
+  assert.equal(marked.find((e) => e.file === c.files[2])?.warned, 'not scanned');
+
+  // Next Stop: the two warned files are not reported again.
+  const second = await decide(c.ws, c.deps, c.root);
+  assert.doesNotMatch(noteOf(second), /did not scan it|does not confirm/);
+});
+
+test('core: a full count confirms clean files', async () => {
+  const c = await covered(['a.js', 'b.js', 'c.js'], () => [], () => ({ identified: 3 }));
+  const out = await decide(c.ws, c.deps, c.root);
+  assert.deepEqual(out, { notes: [] });
+  assert.deepEqual(await listEdits(c.ws.key, c.ws.base), [], 'records removed as for any clean scan');
+});
+
+test('core: a count above the request adds the extra-files note', async () => {
+  const c = await covered(['a.js', 'b.js', 'c.js'], () => [], () => ({ identified: 7 }));
+  const out = await decide(c.ws, c.deps, c.root);
+  assert.deepEqual(out, { notes: ['Black Duck Sigma analysed 7 files for 3 requested.'] });
+});
+
+test('core: the no-Sigma note names where the hook looked, what failed and how to install', async () => {
+  const c = await covered(['a.js'], () => [], () => ({}));
+  const deps = {
+    now: Date.now,
+    runSigmaBatch: async (): Promise<ScanResult> => ({
+      status: 'no_sigma',
+      missing: ['/h/.blackduck/mcp/bridge/.bridge-version', '/h/.blackduck/mcp/innerloop/workflows/sigma-execution'],
+      failures: ['Black Duck MCP Bridge CLI not found'],
+    }),
+  };
+  const out = await decide(c.ws, deps, c.root);
+  assert.ok('notes' in out);
+  const text = out.notes.join('\n');
+  assert.match(text, /Black Duck Sigma is not available, so edited code was not scanned\./);
+  assert.match(text, /Looked in: \/h\/\.blackduck\/mcp\/bridge\/\.bridge-version, \/h\/\.blackduck\/mcp\/innerloop\/workflows\/sigma-execution\./);
+  assert.match(text, /Failed: Black Duck MCP Bridge CLI not found\./);
+  assert.match(text, /run scan once in this workspace/);
+  assert.doesNotMatch(text, /\/scan/);
+  assert.match(text, /set BLACKDUCK_SIGMA_PATH to the binary/);
+  assert.match(text, /a\.js \(Sigma not available\)/);
+});
+
+test('core: an unsafe path is reported, not passed as clean', async () => {
+  const c = await covered(['a.js', 'b.js'], () => [], (paths) => ({ requested: 1, identified: 1, unsafe: paths.filter((p) => p.endsWith('b.js')) }));
+  const out = await decide(c.ws, c.deps, c.root);
+  assert.match(noteOf(out), /b\.js \(path contains a character the scan cannot pass\)/);
+  assert.doesNotMatch(noteOf(out), /a\.js/);
+});

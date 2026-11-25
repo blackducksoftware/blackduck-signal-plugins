@@ -5,8 +5,8 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { parseResult } from '../lib/sigma.mts';
 
-const fixture = (name: string) =>
-  JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'fixtures', name), 'utf8'));
+const fixtureText = (name: string) => readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'fixtures', name), 'utf8');
+const fixture = (name: string) => JSON.parse(fixtureText(name));
 
 test('parseResult returns no issues for a clean result', () => {
   assert.deepEqual(parseResult(fixture('clean.json')), []);
@@ -59,125 +59,212 @@ test('parseResult throws a clear error when the result has no issues list', () =
   assert.throws(() => parseResult({ revision: '1.4.0' }), /unexpected sigma output/i);
 });
 
-// ---- runSigma ----
-import { runSigma, runSigmaBatch, SIGMA_PATH } from '../lib/sigma.mts';
-import { mkdtempSync, writeFileSync, chmodSync, existsSync, readdirSync } from 'node:fs';
+// ---- parseConsole ----
+import { parseConsole, runSigmaBatch } from '../lib/sigma.mts';
+
+test('sigma: parseConsole reads missing paths and the Identified total from real captures', () => {
+  assert.deepEqual(parseConsole(fixtureText('sigma-stdout-missing.txt')), { missing: ['/work/src/gone.js'], identified: 1 });
+  // The issue table that follows the Identified one is not summed.
+  assert.deepEqual(parseConsole(fixtureText('sigma-stdout-findings.txt')), { missing: [], identified: 2 });
+  assert.deepEqual(parseConsole(fixtureText('sigma-stdout-clean.txt')), { missing: [], identified: 2 });
+  assert.deepEqual(parseConsole(fixtureText('sigma-stdout-none.txt')), { missing: ['/work/src/gone.js'], identified: null });
+  assert.deepEqual(parseConsole('No files were scanned\n'), { missing: [], identified: null });
+  // Bridge's own log echoes the console with a prefix on each line.
+  const echoed = fixtureText('sigma-stdout-clean.txt').split('\n').map((l) => `2026-11-18 14:59:07.4970 MST [Sigma Execution] INFO: ${l}`).join('\n');
+  assert.equal(parseConsole(echoed).identified, null, 'the saved console file, not the prefixed Bridge log, is parsed');
+});
+
+// ---- runSigmaBatch through sigma-execution ----
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { recordKey, recordPath, scanLinkPath } from '../lib/sigma-install.mts';
+import { readCalls, scanFixture } from './fake-bridge.mts';
 
-const tmp = () => mkdtempSync(join(tmpdir(), 'bd-sigma-test-'));
+const RESULT = fixtureText('multi.json');
+const input = (calls: string) => JSON.parse(readCalls(calls)[0].input).data;
 
-// A stand-in for the sigma binary: writes `body` to the path after -o, or exits as told.
-function fakeSigma(script: string) {
-  const dir = tmp();
-  const path = join(dir, 'sigma');
-  writeFileSync(path, `#!/bin/sh\n${script}\n`);
-  chmodSync(path, 0o755);
-  return path;
+test('sigma: runSigmaBatch builds the sigma-execution input with quoted paths and no project key', async () => {
+  const fx = scanFixture({ result: RESULT, console: fixtureText('sigma-stdout-clean.txt') });
+  const env = { ...fx.env, POLARIS_ACCESS_TOKEN: 'tok-SECRET', BRIDGE_polaris_accessToken: 'tok-SECRET' };
+  const res = await runSigmaBatch(['/work/a.js', '/work/b c.js'], { env, workspaceRoot: '/work' });
+  assert.equal(res.status, 'ok');
+  assert.equal(res.issues.length, 4);
+  const [call] = readCalls(fx.bridge.calls);
+  assert.equal(call.argv[call.argv.indexOf('--stage') + 1], 'sigma-execution@0.0.13');
+  const data = input(fx.bridge.calls);
+  assert.deepEqual(Object.keys(data), ['sigma']);
+  assert.equal(data.sigma.args, '--make-paths-absolute "/work/a.js" "/work/b c.js"');
+  assert.equal(data.sigma.execution.path, fx.sigma);
+  assert.equal(data.sigma.result.format, 'json');
+  assert.equal(call.token, null);
+  assert.equal(call.polarisToken, null);
+  assert.ok(!call.input.includes('tok-SECRET'));
+  assert.deepEqual(res.coverage, { requested: 2, identified: 2, missing: [], unsafe: [] });
+});
+
+test('sigma: runSigmaBatch makes no call for an empty list', async () => {
+  const fx = scanFixture({ result: RESULT });
+  const res = await runSigmaBatch([], { env: fx.env });
+  assert.deepEqual(res, { status: 'ok', issues: [], coverage: { requested: 0, identified: 0, missing: [], unsafe: [] } });
+  assert.equal(readCalls(fx.bridge.calls).length, 0);
+});
+
+test('sigma: runSigmaBatch keeps unsafe paths out of the call', async () => {
+  const fx = scanFixture({ result: fixtureText('clean.json'), console: fixtureText('sigma-stdout-missing.txt') });
+  const unsafe = ['/work/q"uote.js', '/work/back\\slash.js', '/work/${x}.js', '/work/new\nline.js'];
+  const res = await runSigmaBatch(['/work/ok.js', ...unsafe], { env: fx.env });
+  assert.equal(res.status, 'ok');
+  assert.equal(input(fx.bridge.calls).sigma.args, '--make-paths-absolute "/work/ok.js"');
+  assert.deepEqual(res.coverage?.unsafe, unsafe);
+  assert.equal(res.coverage?.requested, 1);
+
+  const none = scanFixture({ result: RESULT });
+  const onlyUnsafe = await runSigmaBatch(unsafe, { env: none.env });
+  assert.equal(onlyUnsafe.status, 'ok');
+  assert.deepEqual(onlyUnsafe.coverage?.unsafe, unsafe);
+  assert.equal(readCalls(none.bridge.calls).length, 0, 'no call when every path is unsafe');
+});
+
+// The shapes below were observed with Bridge's sigma-execution 0.0.13: a Sigma killed by a signal is
+// reported as exit code -1, any other failure as its own code; Bridge itself exits 2 in both cases.
+const failed = (exitCode?: number) => JSON.stringify({ data: { sigma: exitCode === undefined ? {} : { exitCode } } });
+
+test('sigma: runSigmaBatch maps Bridge results to scan statuses', async () => {
+  const noSigma = scanFixture();
+  const gone = join(noSigma.home, 'nope', 'sigma');
+  const res1 = await runSigmaBatch(['/work/a.js'], { env: { ...noSigma.env, BLACKDUCK_SIGMA_PATH: gone } });
+  assert.deepEqual(res1, { status: 'no_sigma', missing: [gone], failures: ['BLACKDUCK_SIGMA_PATH does not name a file'] });
+  assert.equal(readCalls(noSigma.bridge.calls).length, 0);
+
+  const noWorkflow = scanFixture({ workflow: false });
+  const res2 = await runSigmaBatch(['/work/a.js'], { env: noWorkflow.env });
+  assert.equal(res2.status, 'no_sigma');
+  assert.ok(res2.status === 'no_sigma' && res2.missing.some((m) => m.endsWith(join('innerloop', 'workflows', 'sigma-execution'))));
+  assert.ok(res2.status === 'no_sigma' && res2.failures.includes('sigma-execution workflow not installed by the Black Duck MCP'));
+  assert.equal(readCalls(noWorkflow.bridge.calls).length, 0);
+
+  const old = scanFixture({ workflow: false });
+  const oldDir = join(old.home, 'mcp', 'innerloop', 'workflows', 'sigma-execution', 'versions', '0.0.12');
+  mkdirSync(oldDir, { recursive: true });
+  writeFileSync(join(oldDir, 'workflow.json'), '{}');
+  const res2b = await runSigmaBatch(['/work/a.js'], { env: old.env });
+  assert.equal(res2b.status, 'no_sigma');
+  assert.ok(res2b.status === 'no_sigma' && res2b.failures.includes('sigma-execution 0.0.12 is too old: the hook needs 0.0.13 or later'));
+  assert.ok(res2b.status === 'no_sigma' && res2b.missing.some((m) => m.endsWith(join('sigma-execution', 'versions', '0.0.12'))));
+  assert.equal(readCalls(old.bridge.calls).length, 0);
+
+  const slow = scanFixture({ sleepMs: 5_000 });
+  assert.equal((await runSigmaBatch(['/work/a.js'], { env: slow.env, timeoutMs: 300 })).status, 'timeout');
+
+  const noResult = scanFixture();
+  const res4 = await runSigmaBatch(['/work/a.js'], { env: noResult.env });
+  assert.equal(res4.status, 'error');
+  assert.match(res4.status === 'error' ? res4.detail! : '', /no output file/);
+
+  const stack = "thread 'σ-0000' (8225308) has overflowed its stack\nfatal runtime error: stack overflow, aborting\n";
+  const signal = scanFixture({ code: 2, out: failed(-1), console: '', consoleErr: stack });
+  const res5 = await runSigmaBatch(['/work/a.js'], { env: signal.env });
+  assert.equal(res5.status, 'crash');
+  assert.match(res5.status === 'crash' ? res5.detail! : '', /stack overflow/);
+  const abort = scanFixture({ code: 2, out: failed(134) });
+  assert.equal((await runSigmaBatch(['/work/a.js'], { env: abort.env })).status, 'crash');
+
+  const plain = scanFixture({ code: 2, out: failed(3), consoleErr: 'boom\n', console: '' });
+  const res6 = await runSigmaBatch(['/work/a.js'], { env: plain.env });
+  assert.equal(res6.status, 'error');
+  assert.match(res6.status === 'error' ? res6.detail! : '', /Sigma exit 3.*boom/s);
+  const wrote = scanFixture({ code: 2, out: failed(134), result: '{}' });
+  assert.equal((await runSigmaBatch(['/work/a.js'], { env: wrote.env })).status, 'error', 'a result file means Sigma did not crash');
+
+  const enoent = scanFixture({ code: 2, out: failed(), stdout: 'ERROR: Adapter failed: error running command: fork/exec /x/sigma: no such file or directory\n' });
+  assert.deepEqual(await runSigmaBatch(['/work/a.js'], { env: enoent.env }), { status: 'not_found' });
+
+  // No override and nothing recorded: not installed, with no sigma-execution call.
+  const bare = scanFixture();
+  const env = { BLACKDUCK_HOME: bare.home, POLARIS_SERVER_URL: 'https://polaris.example', POLARIS_ACCESS_TOKEN: 'tok' };
+  const wf = join(bare.home, 'mcp', 'innerloop', 'workflows', 'polaris-install-tools', 'versions', '0.0.22');
+  mkdirSync(wf, { recursive: true });
+  writeFileSync(join(wf, 'workflow.json'), '{}');
+  assert.deepEqual(await runSigmaBatch(['/work/a.js'], { env, workspaceRoot: bare.home }), { status: 'not_installed' });
+  assert.equal(readCalls(bare.bridge.calls).length, 0);
+});
+
+test('sigma: runSigmaBatch carries the fallback warning and removes its temporary folders', async () => {
+  const fx = scanFixture({ result: RESULT, console: fixtureText('sigma-stdout-findings.txt') });
+  const override = await runSigmaBatch(['/work/a.js'], { env: fx.env });
+  assert.equal(override.status === 'ok' && override.warning, undefined, 'no warning for an override Sigma');
+
+  // A recorded Sigma whose last install failed: resolveSigma falls back to it.
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'bd-scan-ws-')));
+  const env = { BLACKDUCK_HOME: fx.home, POLARIS_SERVER_URL: 'https://polaris.example' };
+  const linkFile = await scanLinkPath(env, root);
+  mkdirSync(dirname(linkFile), { recursive: true });
+  writeFileSync(linkFile, JSON.stringify({ applicationName: 'app', projectName: 'proj', username: 'jdoe' }));
+  const key = recordKey(env.POLARIS_SERVER_URL, { applicationName: 'app', projectName: 'proj', branchName: 'bdagent_jdoe' });
+  mkdirSync(dirname(recordPath(env)), { recursive: true });
+  writeFileSync(recordPath(env), JSON.stringify({ [key]: { path: fx.sigma, version: '2026.9.1', failed: { at: 'x', detail: 'offline' } } }));
+  const res = await runSigmaBatch(['/work/a.js'], { env, workspaceRoot: root });
+  assert.equal(res.status, 'ok');
+  assert.equal(
+    res.status === 'ok' && res.warning,
+    'Black Duck: the Sigma version could not be confirmed with Polaris (offline); scanned with the last installed Sigma 2026.9.1.',
+  );
+
+  // Per call, not a tmpdir listing: other test files run alongside and create their own folders.
+  for (const call of readCalls(fx.bridge.calls)) {
+    assert.ok(!existsSync(dirname(JSON.parse(call.input).data.sigma.result.filePath)), 'result folder removed');
+    assert.ok(!existsSync(dirname(call.home)), 'Bridge home removed');
+  }
+});
+
+// ---- Sigma still installing, or not installed ----
+import { defaultKey } from '../lib/sigma-install.mts';
+
+const URL = 'https://polaris.example';
+
+/** A fixture with no override: Sigma is resolved from the install record, so the install workflow must exist. */
+function installFixture(opts: Parameters<typeof scanFixture>[0] = {}) {
+  const fx = scanFixture(opts);
+  const wf = join(fx.home, 'mcp', 'innerloop', 'workflows', 'polaris-install-tools', 'versions', '0.0.22');
+  mkdirSync(wf, { recursive: true });
+  writeFileSync(join(wf, 'workflow.json'), '{}');
+  const env = { BLACKDUCK_HOME: fx.home, POLARIS_SERVER_URL: URL, POLARIS_ACCESS_TOKEN: 'tok' };
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'bd-scan-ws-')));
+  const hook = join(fx.home, 'hook');
+  const marker = join(hook, `sigma-install-${defaultKey(URL)}.pending`);
+  const record = () => {
+    mkdirSync(hook, { recursive: true });
+    writeFileSync(recordPath(env), JSON.stringify({ [defaultKey(URL)]: { path: fx.sigma, version: '2026.9.1', default: true } }));
+  };
+  const running = () => {
+    mkdirSync(hook, { recursive: true });
+    writeFileSync(marker, JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() }));
+  };
+  return { ...fx, env, root, marker, record, running };
 }
 
-test('runSigma reports not_found when the binary does not exist', async () => {
-  const res = await runSigma('/tmp/x.js', { sigmaPath: '/nonexistent/sigma' });
-  assert.deepEqual(res, { status: 'not_found' });
-});
+test('sigma: runSigmaBatch maps a pending Sigma and takes the wait out of the scan timeout', async () => {
+  const none = installFixture();
+  const notInstalled = await runSigmaBatch(['/work/a.js'], { env: none.env, workspaceRoot: none.root, installWaitMs: 5_000 });
+  assert.deepEqual(notInstalled, { status: 'not_installed' });
 
-test('runSigma passes the documented arguments and parses the output file', async () => {
-  const fixtureDir = join(dirname(fileURLToPath(import.meta.url)), 'fixtures');
-  const sigmaPath = fakeSigma(
-    // $1=analyze $2=--make-paths-absolute $3=-o $4=<out> $5=<file>
-    `[ "$1 $2 $3" = "analyze --make-paths-absolute -o" ] || exit 9\n` +
-      `[ "$5" = "/work/app/a.js" ] || exit 8\n` +
-      `cp "${fixtureDir}/multi.json" "$4"`,
-  );
-  const res = await runSigma('/work/app/a.js', { sigmaPath });
+  const slow = installFixture({ result: RESULT, console: fixtureText('sigma-stdout-clean.txt') });
+  slow.running();
+  const started = Date.now();
+  const installing = await runSigmaBatch(['/work/a.js'], { env: slow.env, workspaceRoot: slow.root, installWaitMs: 300 });
+  assert.deepEqual(installing, { status: 'installing' });
+  assert.ok(Date.now() - started < 1_500);
+  assert.equal(readCalls(slow.bridge.calls).length, 0, 'no sigma-execution call');
+
+  const fast = installFixture({ result: RESULT, console: fixtureText('sigma-stdout-clean.txt') });
+  fast.running();
+  setTimeout(() => {
+    fast.record();
+    rmSync(fast.marker, { force: true });
+  }, 300);
+  const lines: string[] = [];
+  const res = await runSigmaBatch(['/work/a.js'], { env: fast.env, workspaceRoot: fast.root, installWaitMs: 1_000, timeoutMs: 10_000, log: async (m) => void lines.push(m) });
   assert.equal(res.status, 'ok');
-  assert.equal(res.issues.length, 4);
-});
-
-test('runSigma reports error with detail when sigma exits non-zero', async () => {
-  const sigmaPath = fakeSigma('echo boom >&2; exit 3');
-  const res = await runSigma('/tmp/x.js', { sigmaPath });
-  assert.equal(res.status, 'error');
-  assert.match(res.detail!, /boom/);
-});
-
-test('runSigma reports error when sigma writes no output file', async () => {
-  const sigmaPath = fakeSigma('exit 0');
-  const res = await runSigma('/tmp/x.js', { sigmaPath });
-  assert.equal(res.status, 'error');
-  assert.match(res.detail!, /no output/i);
-});
-
-test('runSigma reports timeout when sigma runs too long', async () => {
-  const sigmaPath = fakeSigma('sleep 5');
-  const res = await runSigma('/tmp/x.js', { sigmaPath, timeoutMs: 200 });
-  assert.equal(res.status, 'timeout');
-});
-
-test('runSigmaBatch passes every path to one sigma call', async () => {
-  const fixtureDir = join(dirname(fileURLToPath(import.meta.url)), 'fixtures');
-  const logFile = join(tmp(), 'calls.log');
-  const sigmaPath = fakeSigma(
-    `echo "$# $*" >> "${logFile}"\n` + `cp "${fixtureDir}/multi.json" "$4"`,
-  );
-  const res = await runSigmaBatch(['/work/a.js', '/work/b.py', '/work/c.go'], { sigmaPath });
-  assert.equal(res.status, 'ok');
-  assert.equal(res.issues.length, 4);
-  const calls = readFileSync(logFile, 'utf8').trim().split('\n');
-  assert.equal(calls.length, 1);
-  const [argc, ...args] = calls[0].split(' ');
-  assert.equal(argc, '7');
-  assert.equal(args.slice(0, 3).join(' '), 'analyze --make-paths-absolute -o');
-  assert.deepEqual(args.slice(4), ['/work/a.js', '/work/b.py', '/work/c.go']);
-});
-
-test('runSigmaBatch reports crash for a signal exit with no output', async () => {
-  const sigmaPath = fakeSigma('kill -ABRT $$');
-  const res = await runSigmaBatch(['/tmp/x.js'], { sigmaPath });
-  assert.equal(res.status, 'crash');
-});
-
-test('runSigmaBatch reports crash for exit code 134 with no output', async () => {
-  const sigmaPath = fakeSigma('echo "fatal runtime error: stack overflow, aborting" >&2; exit 134');
-  const res = await runSigmaBatch(['/tmp/x.js'], { sigmaPath });
-  assert.equal(res.status, 'crash');
-  assert.match(res.detail!, /stack overflow/);
-});
-
-test('runSigmaBatch reports error, not crash, for exit 3 or for exit 134 that wrote output', async () => {
-  const plain = await runSigmaBatch(['/tmp/x.js'], { sigmaPath: fakeSigma('exit 3') });
-  assert.equal(plain.status, 'error');
-  const wroteOutput = await runSigmaBatch(['/tmp/x.js'], { sigmaPath: fakeSigma('echo "{}" > "$4"; exit 134') });
-  assert.equal(wroteOutput.status, 'error');
-});
-
-test('runSigmaBatch reports timeout, not crash, when killed by its timeout', async () => {
-  const sigmaPath = fakeSigma('sleep 5');
-  const res = await runSigmaBatch(['/tmp/x.js'], { sigmaPath, timeoutMs: 200 });
-  assert.equal(res.status, 'timeout');
-});
-
-test('runSigma removes its temporary output directory', async () => {
-  const before = readdirSync(tmpdir()).filter((n) => n.startsWith('bd-sigma-'));
-  const sigmaPath = fakeSigma('exit 3');
-  await runSigma('/tmp/x.js', { sigmaPath });
-  const after = readdirSync(tmpdir()).filter((n) => n.startsWith('bd-sigma-'));
-  assert.deepEqual(after.filter((n) => !before.includes(n) && !n.startsWith('bd-sigma-test-')), []);
-});
-
-const liveSigmaPath = process.env.BLACKDUCK_SIGMA_TEST_PATH ?? SIGMA_PATH;
-
-test('runSigma finds the command injection in a real vulnerable file', { skip: !existsSync(liveSigmaPath) }, async () => {
-  const dir = tmp();
-  const file = join(dir, 'vuln.js');
-  writeFileSync(
-    file,
-    'const { exec } = require("child_process");\nconst express = require("express");\nconst app = express();\n' +
-      'app.get("/run/:cmd", (req, res) => {\n  const command = req.params.cmd;\n  exec(command, (err, out) => res.send(out));\n});\n',
-  );
-  const res = await runSigma(file, { sigmaPath: liveSigmaPath });
-  assert.equal(res.status, 'ok');
-  const inj = res.issues.find((i) => i.id === 'os_cmd_injection_core_javascript');
-  assert.ok(inj, 'expected an os_cmd_injection issue');
-  assert.equal(inj.severity, 'critical');
-  assert.equal(inj.startLine, 6);
+  const timeout = Number(lines.join('\n').match(/requested 1 timeout (\d+)/)?.[1]);
+  assert.ok(timeout <= 9_800 && timeout >= 9_000, `timeout ${timeout} is timeoutMs minus the wait`);
 });

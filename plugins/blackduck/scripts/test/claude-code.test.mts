@@ -48,6 +48,8 @@ function setup({ repo = true, env = {} as Env, content = 'line1\nline2\nline3\nl
   const deps: Partial<HookDeps> = {
     base,
     env: { BLACKDUCK_SAST_DEBUG: '1', ...env },
+    startInstall: () => {},
+    sigmaNote: async () => null,
     runSigmaBatch: async (paths): Promise<ScanResult> => ({ status: 'ok', issues: lines.map((l) => ({ ...issue(l), file: paths[0]! })) }),
   };
   const log = () => (existsSync(logPath(base)) ? readFileSync(logPath(base), 'utf8') : '');
@@ -268,6 +270,22 @@ test('SessionStart announces that git scanning is off', async () => {
   assert.doesNotMatch(`${out.reason ?? ''}${out.systemMessage ?? ''}`, /BLACKDUCK_SAST_DISABLE_GIT_SCAN/);
 });
 
+test('SessionStart starts the Sigma install and does not wait for it', async () => {
+  const c = setup();
+  const roots: string[] = [];
+  const startInstall = (root: string) => void roots.push(root);
+  const start: HookInput = { hook_event_name: 'SessionStart', cwd: c.root, session_id: SESSION, source: 'startup' };
+  const out = await handle(start, { ...c.deps, startInstall });
+  assert.equal(out.systemMessage, SESSION_BANNER);
+  assert.deepEqual(roots, [c.root]);
+  assert.match(c.log(), /Sigma install started in the background/);
+
+  const off = await handle(start, { ...withEnv(c, { BLACKDUCK_SIGMA_PATH: '/opt/sigma' }), startInstall });
+  assert.equal(off.systemMessage, SESSION_BANNER);
+  assert.deepEqual(roots, [c.root], 'not started with BLACKDUCK_SIGMA_PATH set');
+  assert.match(c.log(), /Sigma install skipped: BLACKDUCK_SIGMA_PATH is set/);
+});
+
 test("a window's end follows the switch at its Post", async () => {
   // Pre off, Post on: discarded unchecked, no git process.
   {
@@ -301,4 +319,53 @@ test("a window's end follows the switch at its Post", async () => {
     assert.match(out.systemMessage ?? '', /package\.json/);
     assert.doesNotMatch(out.systemMessage ?? '', /git snapshot failed/);
   }
+});
+
+// ---- the SessionStart sentence about the Polaris default Sigma ----
+import { createHash } from 'node:crypto';
+import { defaultKey, defaultSigmaNote, recordPath } from '../lib/sigma-install.mts';
+
+const DEFAULT_SENTENCE = 'This workspace is not linked to a Polaris project, so the hook is using the Polaris default recommended Sigma';
+const SERVER = 'https://polaris.example';
+
+function noteFixture() {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'bd-note-home-')));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'bd-note-ws-')));
+  const env: Env = { BLACKDUCK_HOME: home, POLARIS_SERVER_URL: SERVER, POLARIS_ACCESS_TOKEN: 'tok' };
+  const sigma = join(home, 'sigma');
+  writeFileSync(sigma, '');
+  const record = (version: string) => {
+    mkdirSync(join(recordPath(env), '..'), { recursive: true });
+    writeFileSync(recordPath(env), JSON.stringify({ [defaultKey(SERVER)]: { path: sigma, version, default: true } }));
+  };
+  const link = () => {
+    const dir = join(home, 'mcp', 'projects', `${root.split('/').pop()!.replace(/[^A-Za-z0-9._-]/g, '_')}-${createHash('sha256').update(root).digest('hex').slice(0, 16)}`, 'polaris');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'polaris-init-state.json'), JSON.stringify({ applicationName: 'app', projectName: 'proj', username: 'jdoe' }));
+  };
+  return { home, root, env, record, link };
+}
+
+test('SessionStart names the Polaris default recommended Sigma for an unlinked workspace', async () => {
+  const fx = noteFixture();
+  assert.equal(await defaultSigmaNote(fx.env, fx.root), `${DEFAULT_SENTENCE}. Run /scan to link it.`, 'no entry yet: no version');
+  fx.record('2026.9.1');
+  assert.equal(await defaultSigmaNote(fx.env, fx.root), `${DEFAULT_SENTENCE} 2026.9.1. Run /scan to link it.`);
+  assert.equal(await defaultSigmaNote({ ...fx.env, BLACKDUCK_SIGMA_PATH: '/opt/sigma' }, fx.root), null);
+  assert.equal(await defaultSigmaNote({ ...fx.env, POLARIS_ACCESS_TOKEN: ' ' }, fx.root), null);
+  assert.equal(await defaultSigmaNote({ ...fx.env, POLARIS_SERVER_URL: undefined }, fx.root), null);
+  fx.link();
+  assert.equal(await defaultSigmaNote(fx.env, fx.root), null, 'a linked workspace');
+
+  const c = setup({ env: { BLACKDUCK_SAST_DISABLE_GIT_SCAN: '1' } });
+  const start: HookInput = { hook_event_name: 'SessionStart', cwd: c.root, session_id: SESSION, source: 'startup' };
+  const sentence = `${DEFAULT_SENTENCE} 2026.9.1. Run /scan to link it.`;
+  let started = 0;
+  const base = { ...c.deps, startInstall: () => void (started += 1), sigmaNote: async () => sentence };
+  assert.equal((await handle(start, base)).systemMessage, `${SESSION_BANNER} ${sentence} ${GIT_SCAN_OFF}`);
+  const git = setup();
+  const gitStart: HookInput = { ...start, cwd: git.root };
+  assert.equal((await handle(gitStart, { ...git.deps, sigmaNote: async () => sentence })).systemMessage, `${SESSION_BANNER} ${sentence}`);
+  assert.equal((await handle(gitStart, { ...git.deps, sigmaNote: async () => Promise.reject(new Error('boom')) })).systemMessage, SESSION_BANNER);
+  assert.equal(started, 1, 'startInstall is still called');
 });

@@ -8,9 +8,9 @@ import {
   bumpStopCycles, getStopCycles, listFailures, listManifests, loadTracked, markWarned, removeFailures, removeIfUnchanged,
   removeManifests, resetStopCycles,
 } from './state.mts';
-import type { Issue, NotAnalysed, ScanFailure, ScanResult, WorkspaceFailure } from './types.mts';
+import type { Coverage, Issue, NotAnalysed, NotAnalysedReason, ScanFailure, ScanResult, WorkspaceFailure } from './types.mts';
 
-export type RunSigmaBatch = (paths: string[], opts?: { timeoutMs?: number }) => Promise<ScanResult>;
+export type RunSigmaBatch = (paths: string[], opts?: { timeoutMs?: number; installWaitMs?: number }) => Promise<ScanResult>;
 import {
   blobId, changes, diffBlobs, diffTexts, discard, hasBlob, hashBlob, isGitWorkspace, readBlob, snapshot, WHOLE_FILE,
 } from './git-snapshot.mts';
@@ -417,6 +417,8 @@ export async function recordSearchedChange(ws: Workspace, file: string, ranges: 
 const MAX_STOP_CYCLES = 3;
 const BATCH_TIMEOUT_MS = 120_000; // per Sigma call; worst measured batch 71.9 s
 const SCAN_DEADLINE_MS = 150_000; // all Sigma calls in one Stop; below the 180 s Stop timeout in hooks.json
+const INSTALL_WAIT_MS = 30_000; // longest a Stop waits for a running Sigma install
+const INSTALL_RESERVE_MS = 90_000; // the wait never reaches into this much of the scan deadline: a batch needs it (worst measured 71.9 s)
 const MIN_CALL_MS = 1_000; // do not start a call with less left (Sigma start-up ~0.55 s)
 const NOT_ANALYSED_SHOWN = 5;
 const DEFAULT_MIN_SEVERITY = 'low';
@@ -474,6 +476,17 @@ function failureNote(scan: ScanFailure): string {
       return 'Black Duck Sigma crashed; the edited files were not checked.';
     case 'error':
       return `Black Duck Sigma failed: ${scan.detail ?? 'unknown error'}`;
+    case 'installing':
+      return 'Black Duck Sigma is still installing; edited files will be scanned at the next stop.';
+    case 'not_installed':
+      return 'Black Duck Sigma is not installed for this workspace yet, so edited code was not scanned. Start a new session to install it.';
+    case 'no_sigma':
+      return [
+        'Black Duck Sigma is not available, so edited code was not scanned.',
+        `Looked in: ${scan.missing.join(', ') || 'nothing'}.`,
+        `Failed: ${scan.failures.join('; ') || 'unknown'}.`,
+        'To fix: run scan once in this workspace so the Black Duck server can link it and install its Bridge workflows, and keep POLARIS_SERVER_URL and POLARIS_ACCESS_TOKEN set; or install Sigma yourself and set BLACKDUCK_SIGMA_PATH to the binary.',
+      ].join('\n');
     default:
       return unreachable(scan);
   }
@@ -495,6 +508,18 @@ function reasonLabel({ reason, detail }: NotAnalysed): string {
       return 'Sigma not found';
     case 'error':
       return detail ? `Sigma error: ${detail}` : 'Sigma error';
+    case 'no_sigma':
+      return 'Sigma not available';
+    case 'installing':
+      return 'Sigma still installing';
+    case 'not_installed':
+      return 'Sigma not installed';
+    case 'not scanned':
+      return 'Sigma did not scan it';
+    case 'coverage unconfirmed':
+      return "Sigma's file count does not confirm it was scanned";
+    case 'unsafe path':
+      return 'path contains a character the scan cannot pass';
     default:
       return unreachable(reason);
   }
@@ -503,6 +528,8 @@ function reasonLabel({ reason, detail }: NotAnalysed): string {
 // `failure` is a failure of the first call, which left every file unscanned.
 function notAnalysedNote(notAnalysed: NotAnalysed[], cwd: string, failure: ScanFailure | null): string | null {
   if (notAnalysed.length === 0) return null;
+  // The files are scanned at the next Stop, so there is nothing to list.
+  if (failure?.status === 'installing') return failureNote(failure);
   const names = notAnalysed.slice(0, NOT_ANALYSED_SHOWN).map((n) => `${relative(cwd, n.file) || n.file} (${reasonLabel(n)})`);
   const more = notAnalysed.length > NOT_ANALYSED_SHOWN ? `, … +${notAnalysed.length - NOT_ANALYSED_SHOWN} more` : '';
   const list = `Black Duck Sigma did not analyse ${notAnalysed.length} edited file(s), so they were not checked for security issues: ${names.join(', ')}${more}.`;
@@ -515,6 +542,8 @@ function snapshotFailureNote(failures: WorkspaceFailure[]): string | null {
   return `Black Duck: changes made by ${failures.length} shell command(s) could not be checked (git snapshot failed: ${details}).`;
 }
 
+const installing = (notAnalysed: NotAnalysed[]) => new Set(notAnalysed.filter((n) => n.reason === 'installing').map((n) => n.file));
+
 type ScanDeps = { runSigmaBatch: RunSigmaBatch; now: () => number };
 
 /**
@@ -524,9 +553,11 @@ type ScanDeps = { runSigmaBatch: RunSigmaBatch; now: () => number };
 async function scanEdits(
   edits: EditRecord[],
   { runSigmaBatch, now, t0, log }: ScanDeps & { t0: number; log: (msg: string) => Promise<void> },
-): Promise<{ results: Map<string, Issue[]>; notAnalysed: NotAnalysed[]; failure: ScanFailure | null }> {
+): Promise<{ results: Map<string, Issue[]>; notAnalysed: NotAnalysed[]; failure: ScanFailure | null; extra: string[] }> {
   const results = new Map<string, Issue[]>();
   const notAnalysed: NotAnalysed[] = [];
+  // One-line notes for the user, each given once per Stop.
+  const extra = new Set<string>();
   // Several recorded paths can resolve to one real file; it is scanned once and the result shared.
   const recordedByReal = new Map<string, string[]>();
   const skip = async (entry: NotAnalysed) => {
@@ -559,16 +590,24 @@ async function scanEdits(
     }
     call += 1;
     const started = now();
-    const scan = await runSigmaBatch(group, { timeoutMs: Math.min(BATCH_TIMEOUT_MS, left) });
+    // Only the first call waits for an install, and never into the reserve the scan itself needs.
+    const installWaitMs = call === 1 ? Math.max(0, Math.min(INSTALL_WAIT_MS, left - INSTALL_RESERVE_MS)) : 0;
+    const scan = await runSigmaBatch(group, { timeoutMs: Math.min(BATCH_TIMEOUT_MS, left), installWaitMs });
     await log(`sigma call ${call}: ${group.length} file(s) -> ${scan.status} in ${now() - started} ms`);
     if (scan.status === 'ok') {
+      if (scan.warning) extra.add(scan.warning);
       const byReal = new Map<string, Issue[]>(group.map((real) => [real, []]));
       for (const issue of scan.issues) {
         const bucket = byReal.get(issue.file);
         if (bucket) bucket.push(issue);
         else await log(`sigma reported an issue for an unrecorded file: ${issue.file}`);
       }
-      for (const [real, issues] of byReal) for (const file of recordedByReal.get(real) ?? []) results.set(file, issues);
+      const uncovered = await coverageGaps(group, byReal, scan.coverage, extra, log);
+      for (const [real, issues] of byReal) {
+        const gap = uncovered.get(real);
+        if (gap) await fail([real], gap);
+        else for (const file of recordedByReal.get(real) ?? []) results.set(file, issues);
+      }
       continue;
     }
     // Only a crash is caused by an input file, so only a crash is worth retrying on a subset.
@@ -583,7 +622,35 @@ async function scanEdits(
     if (call === 1 && scan.status !== 'crash') failure = scan;
     await fail(group, scan.status, scan.status === 'error' && !failure ? scan.detail : undefined);
   }
-  return { results, notAnalysed, failure };
+  return { results, notAnalysed, failure, extra: [...extra] };
+}
+
+/**
+ * The files of one call that Sigma's console does not confirm it analysed. A file with a finding is covered;
+ * one Sigma warned is missing is not scanned; when Sigma counted fewer files than it was given (less the
+ * missing ones), every file without a finding is unconfirmed. A higher count adds a note.
+ */
+async function coverageGaps(
+  group: string[],
+  byReal: Map<string, Issue[]>,
+  coverage: Coverage | undefined,
+  extra: Set<string>,
+  log: (msg: string) => Promise<void>,
+): Promise<Map<string, NotAnalysedReason>> {
+  const gaps = new Map<string, NotAnalysedReason>();
+  if (!coverage) return gaps;
+  for (const real of coverage.unsafe) gaps.set(real, 'unsafe path');
+  const missing = new Set(coverage.missing);
+  for (const real of group) if (missing.has(real)) gaps.set(real, 'not scanned');
+  const expected = coverage.requested - group.filter((real) => missing.has(real)).length;
+  const identified = coverage.identified ?? 0;
+  if (identified < expected) {
+    for (const real of group) if (!gaps.has(real) && !byReal.get(real)?.length) gaps.set(real, 'coverage unconfirmed');
+  } else if (identified > expected) {
+    extra.add(`Black Duck Sigma analysed ${identified} files for ${coverage.requested} requested.`);
+    await log(`WARN sigma analysed ${identified} files for ${coverage.requested} requested`);
+  }
+  return gaps;
 }
 
 const nowIso = () => new Date().toISOString();
@@ -639,8 +706,9 @@ export async function decide(ws: Workspace, deps: ScanDeps, displayDir: string, 
   const gitNote = snapshotFailureNote(failures);
 
   // Every allowing path removes only what it listed and reported; anything written meanwhile is for the next Stop.
-  const allow = async () => {
-    for (const edit of edits) await removeIfUnchanged(key, edit, base);
+  // `keep` are files left unscanned only because Sigma is still installing: the next Stop scans them.
+  const allow = async (keep: Set<string> = new Set()) => {
+    for (const edit of edits) if (!keep.has(edit.file)) await removeIfUnchanged(key, edit, base);
     await removeFailures(key, failures, base);
     await removeManifests(key, manifests, base);
     if (logging) await updateTracked(key, mergeTracked(loaded, tracked), base);
@@ -662,13 +730,16 @@ export async function decide(ws: Workspace, deps: ScanDeps, displayDir: string, 
     // One last scan, only so the third attempt can be judged fixed or unresolved.
     const scanned = await scanEdits(edits, { ...deps, t0, log });
     for (const [file, issues] of scanned.results) settle(reconcileFile(tracked, file, issues, nowIso()));
-    for (const { file } of scanned.notAnalysed) settle(flush(tracked, nowIso(), { file, failed: true }));
+    const keep = installing(scanned.notAnalysed);
+    for (const { file } of scanned.notAnalysed) if (!keep.has(file)) settle(flush(tracked, nowIso(), { file, failed: true }));
     settle(flush(tracked, nowIso()));
     await record();
-    await allow();
+    await allow(keep);
     await log(`round cap reached; final check logged ${outcomes.length} outcome(s); allowing stop`);
     const capNote = outcomes.some((o) => o.outcome === 'unresolved') ? CAP_MESSAGE : null;
-    return { notes: notes(capNote, notAnalysedNote(scanned.notAnalysed, displayDir, scanned.failure), gitNote, dependencyNote, deferred) };
+    return {
+      notes: notes(capNote, notAnalysedNote(scanned.notAnalysed, displayDir, scanned.failure), ...scanned.extra, gitNote, dependencyNote, deferred),
+    };
   }
 
   const floor = rank(minSeverity(env));
@@ -689,7 +760,9 @@ export async function decide(ws: Workspace, deps: ScanDeps, displayDir: string, 
     else findings.push(...mine.map((issue) => ({ file, issue })));
   }
   // A file that was not analysed stays recorded but is marked, so it is not reported again until edited again.
+  const keep = installing(scanned.notAnalysed);
   for (const { file, reason } of scanned.notAnalysed) {
+    if (reason === 'installing') continue;
     if (logging) settle(flush(tracked, nowIso(), { file, failed: true }));
     await markWarned(key, file, reason, base);
   }
@@ -698,9 +771,9 @@ export async function decide(ws: Workspace, deps: ScanDeps, displayDir: string, 
   if (findings.length === 0) {
     if (logging) settle(flush(tracked, nowIso()));
     await record();
-    await allow();
+    await allow(keep);
     await log(`decision=allow (no findings ${all ? 'in file' : 'on changed lines'})`);
-    return { notes: notes(note, gitNote, dependencyNote, deferred) };
+    return { notes: notes(note, ...scanned.extra, gitNote, dependencyNote, deferred) };
   }
   if (logging) {
     tracked = markShown(tracked, findings, nowIso());
@@ -709,7 +782,7 @@ export async function decide(ws: Workspace, deps: ScanDeps, displayDir: string, 
   await record();
   const round = await bumpStopCycles(key, base);
   await log(`decision=block round ${round}/${MAX_STOP_CYCLES} findings=${findings.length}`);
-  const reason = [buildReason(findings, displayDir, all), ...notes(note, gitNote, deferred)].join('\n\n');
+  const reason = [buildReason(findings, displayDir, all), ...notes(note, ...scanned.extra, gitNote, deferred)].join('\n\n');
   return { decision: 'block', reason };
 }
 

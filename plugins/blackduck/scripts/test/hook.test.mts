@@ -1,9 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, realpathSync, symlinkSync, writeFileSync, rmSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, realpathSync, symlinkSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { handle } from '../sast-hook.mts';
+import { platformSuffix } from '../lib/bridge.mts';
+import { installSigma } from '../lib/sigma-install.mts';
+import { fakeBridge } from './fake-bridge.mts';
 import { listEdits as listRecords, getStopCycles, scopeKey } from '../lib/state.mts';
 
 // Records without their base version, which these tests do not compare.
@@ -55,6 +59,8 @@ function setup(content = 'line1\nline2\nline3\nline4\n'): Harness {
   const deps: Partial<HookDeps> = {
     base,
     env: {},
+    startInstall: () => {},
+    sigmaNote: async () => null,
     runSigmaBatch: async (paths, opts) => {
       calls.push({ paths, opts });
       scans.push(...paths);
@@ -956,4 +962,165 @@ test('Edit and Write without a patch fall back to content search', async () => {
     process.stderr.write = write;
   }
   assert.deepEqual(stderr, []);
+});
+
+// ---- the default scan: Sigma through a fake Bridge ----
+import { recordKey, recordPath, scanLinkPath } from '../lib/sigma-install.mts';
+import { scanFixture } from './fake-bridge.mts';
+
+const CONSOLE = '"${sigma.execution.path}" analyze\nSigma version : 2026.9.1\n\nIdentified\n\n│File Type │Occurrences│\n├──────────┼───────────┤\n│JavaScript│          1│\n\n\nFound 1 issues in 1 second\n';
+
+/** The default runSigmaBatch, scanning `t.file` through a fake Bridge that reports one finding on line 2. */
+function bridged(t: Harness) {
+  const result = JSON.stringify({
+    issues: {
+      issues: [{
+        check_id: 'os_cmd_injection_core_javascript', fingerprint: 'fp1', summary: 'OS Command Injection',
+        severity: { level: 'CRITICAL' }, taxonomies: { cwe: ['78'] }, filepath: t.file,
+        location: { start: { line: 2 }, end: { line: 2 } }, desc: 'Tainted data reaches an OS command.', remediation: 'Sanitize the input.',
+      }],
+    },
+  });
+  const fx = scanFixture({ result, console: CONSOLE });
+  const { runSigmaBatch: _, ...deps } = t.deps;
+  return { fx, deps };
+}
+
+test('hook: a fallback Sigma adds the unconfirmed-version note', async () => {
+  const t = setup();
+  const { fx, deps } = bridged(t);
+  // Linked workspace whose recorded Sigma had a failed reinstall: resolveSigma falls back to it.
+  const env = { BLACKDUCK_HOME: fx.home, POLARIS_SERVER_URL: 'https://polaris.example' };
+  const link = await scanLinkPath(env, t.cwd);
+  mkdirSync(dirname(link), { recursive: true });
+  writeFileSync(link, JSON.stringify({ applicationName: 'app', projectName: 'proj', username: 'jdoe' }));
+  const key = recordKey(env.POLARIS_SERVER_URL, { applicationName: 'app', projectName: 'proj', branchName: 'bdagent_jdoe' });
+  mkdirSync(dirname(recordPath(env)), { recursive: true });
+  writeFileSync(recordPath(env), JSON.stringify({ [key]: { path: fx.sigma, version: '2026.9.1', failed: { at: 'x', detail: 'offline' } } }));
+  const live = { ...deps, env };
+  await handle(post(t.cwd, 'Edit', { file_path: t.file, new_string: 'line2' }), live);
+  const out = await handle(stop(t.cwd), live);
+  assert.equal(out.decision, 'block', 'the finding still blocks');
+  assert.match(out.reason!, /os_cmd_injection_core_javascript/);
+  assert.match(
+    out.reason!,
+    /Black Duck: the Sigma version could not be confirmed with Polaris \(offline\); scanned with the last installed Sigma 2026\.9\.1\./,
+  );
+});
+
+test('hook: the debug log holds the Sigma path, console output and result JSON', async () => {
+  const t = setup();
+  const { fx, deps } = bridged(t);
+  const live = { ...deps, env: { ...fx.env, BLACKDUCK_SAST_DEBUG: '1', POLARIS_ACCESS_TOKEN: 'tok-SECRET-789' } };
+  await handle(post(t.cwd, 'Edit', { file_path: t.file, new_string: 'line2' }), live);
+  const out = await handle(stop(t.cwd), live);
+  assert.equal(out.decision, 'block');
+  const log = logged(t).split('\n');
+  const line = (re: RegExp) => log.filter((l) => re.test(l));
+  assert.equal(line(new RegExp(`Sigma sigma ${fx.sigma.replaceAll('.', '\\.')} source override stage sigma-execution@0\\.0\\.13 requested 1`)).length, 1);
+  assert.equal(line(/Sigma console .*Identified .*│JavaScript│ +1│.*Found 1 issues in 1 second/).length, 1, 'console on one line');
+  assert.equal(line(/Sigma result \{"issues":\{"issues":\[\{"check_id":"os_cmd_injection_core_javascript"/).length, 1, 'result JSON on one line');
+  assert.doesNotMatch(logged(t), /tok-SECRET-789/);
+});
+
+// ---- Sigma still installing, or not installed ----
+
+const STILL_INSTALLING = 'Black Duck Sigma is still installing; edited files will be scanned at the next stop.';
+
+test('core: only the first Sigma call may wait, and never into the scan reserve', async () => {
+  const waits = async (clock: (call: number) => number, crashAfter = 0) => {
+    const t = setup();
+    for (let i = 0; i < 4; i++) await written(t, `w${i}.js`);
+    const seen: Array<number | undefined> = [];
+    t.setBatch((paths, opts) => {
+      seen.push(opts?.installWaitMs);
+      return crashAfter && seen.length <= crashAfter && paths.length > 1 ? { status: 'crash' } : ok();
+    });
+    let ticks = 0;
+    await handle(stop(t.cwd), { ...t.deps, now: () => clock(ticks++) });
+    return seen;
+  };
+  // Time left of the 150 s deadline when the first call starts: now() is 0 for the deadline start, then `used`.
+  const after = (used: number) => (i: number) => (i === 0 ? 0 : used);
+  assert.deepEqual(await waits(after(0)), [30_000]);
+  assert.deepEqual(await waits(after(50_000)), [10_000]);
+  assert.deepEqual(await waits(after(60_000)), [0]);
+  assert.deepEqual(await waits(after(100_000)), [0]);
+  const split = await waits(after(0), 1);
+  assert.equal(split[0], 30_000);
+  assert.ok(split.length > 1 && split.slice(1).every((w) => w === 0), `later calls wait 0: ${split.join()}`);
+});
+
+test('hook: a Stop while Sigma is installing keeps the edited files for the next Stop', async () => {
+  const t = setup();
+  const d = outcomeDeps(t);
+  const file = await written(t, 'a.js');
+  t.setBatch(() => ({ status: 'installing' }));
+  const first = await handle(stop(t.cwd), d.deps);
+  assert.equal(first.decision, undefined);
+  assert.equal(first.systemMessage, STILL_INSTALLING);
+  const kept = await listEdits(t.cwd, t.base);
+  assert.equal(kept.length, 1);
+  assert.equal(kept[0]!.file, file);
+  assert.equal('warned' in kept[0]!, false, 'not marked warned');
+  assert.deepEqual(outcomes(d.path), [], 'no outcome logged');
+
+  t.setBatch((paths) => ok([at(paths[0]!)]));
+  const second = await handle(stop(t.cwd), d.deps);
+  assert.equal(second.decision, 'block');
+  assert.match(second.reason!, /a\.js:2/);
+});
+
+test('hook: a workspace with no Sigma installed gets the restart note and its files are dropped', async () => {
+  const t = setup();
+  await written(t, 'a.js');
+  t.setBatch(() => ({ status: 'not_installed' }));
+  const out = await handle(stop(t.cwd), t.deps);
+  assert.equal(out.decision, undefined);
+  assert.match(out.systemMessage!, /Start a new session to install it\./);
+  assert.doesNotMatch(out.systemMessage!, /\/clear|\/compact/);
+  assert.match(out.systemMessage!, /a\.js \(Sigma not installed\)/);
+  assert.deepEqual(await listEdits(t.cwd, t.base), []);
+  t.calls.length = 0;
+  await handle(stop(t.cwd), t.deps);
+  assert.equal(t.calls.length, 0, 'the dropped file is not scanned again');
+});
+
+test('hook: a Stop with an install sleeping past the bound returns within it', async () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'bd-bound-home-')));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'bd-bound-ws-')));
+  const base = mkdtempSync(join(tmpdir(), 'bd-bound-state-'));
+  const sigma = join(home, 'tools', 'sigma', '2026.9.1', 'sigma');
+  mkdirSync(join(sigma, '..'), { recursive: true });
+  writeFileSync(sigma, '');
+  const bridgeDir = join(home, 'mcp', 'bridge', `bridge-cli-thin-client-3.0.199-${platformSuffix()}`);
+  mkdirSync(bridgeDir, { recursive: true });
+  writeFileSync(join(home, 'mcp', 'bridge', '.bridge-version'), '3.0.199');
+  const wf = join(home, 'mcp', 'innerloop', 'workflows', 'polaris-install-tools', 'versions', '0.0.22');
+  mkdirSync(wf, { recursive: true });
+  writeFileSync(join(wf, 'workflow.json'), '{}');
+  fakeBridge(bridgeDir, { sleepMs: 4_000, out: JSON.stringify({ data: { sigma: { execution: { path: sigma } } } }) });
+  const env = { BLACKDUCK_HOME: home, POLARIS_SERVER_URL: 'https://polaris.example', POLARIS_ACCESS_TOKEN: 'tok' };
+  const linkHash = createHash('sha256').update(root).digest('hex').slice(0, 16);
+  const linkDir = join(home, 'mcp', 'projects', `${root.split('/').pop()!.replace(/[^A-Za-z0-9._-]/g, '_')}-${linkHash}`, 'polaris');
+  mkdirSync(linkDir, { recursive: true });
+  writeFileSync(join(linkDir, 'polaris-init-state.json'), JSON.stringify({ applicationName: 'app', projectName: 'proj', username: 'jdoe' }));
+
+  const deps: Partial<HookDeps> = { base, env, startInstall: () => {}, sigmaNote: async () => null };
+  const file = join(root, 'a.js');
+  writeFileSync(file, 'line1\nline2\n');
+  await handle({ hook_event_name: 'PostToolUse', cwd: root, tool_name: 'Write', tool_input: { file_path: file, content: 'line1\nline2\n' } }, deps);
+
+  const install = installSigma(env, root);
+  const hookDir = join(home, 'hook');
+  for (let i = 0; i < 500 && !(existsSync(hookDir) && readdirSync(hookDir).some((f) => f.endsWith('.pending'))); i++) await new Promise((r) => setTimeout(r, 10));
+  let calls = 0;
+  // 150 s deadline less 58.5 s used leaves 91.5 s: the wait is 1.5 s.
+  const clock = () => (calls++ === 0 ? 0 : 58_500);
+  const started = Date.now();
+  const out = await handle(stop(root), { ...deps, now: clock });
+  assert.ok(Date.now() - started < 3_000, `took ${Date.now() - started} ms`);
+  assert.equal(out.systemMessage, STILL_INSTALLING);
+  assert.equal((await listEdits(root, base)).length, 1, 'the edit record remains');
+  await install;
 });

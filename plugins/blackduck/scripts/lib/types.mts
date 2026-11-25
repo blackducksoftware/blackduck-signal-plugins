@@ -21,9 +21,23 @@ export type ScanFailure =
   | { status: 'not_found' }
   | { status: 'timeout' }
   | { status: 'crash'; detail?: string }
-  | { status: 'error'; detail?: string };
+  | { status: 'error'; detail?: string }
+  /** No Sigma could be found or installed: the paths looked at and what failed. */
+  | { status: 'no_sigma'; missing: string[]; failures: string[] }
+  /** An install for this workspace is still running past the wait the Stop allowed. */
+  | { status: 'installing' }
+  /** Nothing is installed or installing for this workspace, although an install could run. */
+  | { status: 'not_installed' };
 
-export type ScanResult = { status: 'ok'; issues: Issue[] } | ScanFailure;
+/**
+ * What one Sigma call covered. `requested` counts the paths passed; `identified` is Sigma's own count of
+ * analysed files (null when it printed none); `missing` are paths Sigma warned do not exist; `unsafe` are
+ * paths kept out of the call because they cannot be passed safely.
+ */
+export type Coverage = { requested: number; identified: number | null; missing: string[]; unsafe: string[] };
+
+/** `coverage` is absent only from callers that cannot report it; `warning` is a one-line note for the user. */
+export type ScanResult = { status: 'ok'; issues: Issue[]; coverage?: Coverage; warning?: string } | ScanFailure;
 
 /** One hunk header: `oldLines` lines at `oldStart` became `newLines` lines at `newStart` (1-based). */
 export type Hunk = { oldStart: number; oldLines: number; newStart: number; newLines: number };
@@ -106,6 +120,19 @@ export type Outcome = {
 
 export type Env = Record<string, string | undefined>;
 
+/** The result of one Sigma install. `missing` lists paths looked at; `failures` says what failed. */
+export type InstallOutcome =
+  | { ok: true; path: string; version: string; downloaded: boolean }
+  | { ok: false; exit?: number | null; detail?: string; missing: string[]; failures: string[] };
+
+/** The Sigma a scan uses, or where the hook looked and what failed. */
+export type SigmaResolution =
+  | { path: string; source: 'override' }
+  | { path: string; version: string; source: 'installed' }
+  | { path: string; version: string; source: 'fallback'; warning: string }
+  | { missing: string[]; failures: string[] }
+  | { pending: 'installing' | 'not_installed'; waitedMs: number };
+
 /** Injectable dependencies of `handle`. */
 export type HookDeps = {
   /** State directory; defaults to the OS temp dir. */
@@ -114,6 +141,10 @@ export type HookDeps = {
   runSigmaBatch: typeof import('./sigma.mts').runSigmaBatch;
   /** Clock in milliseconds, for the scan deadline. */
   now: () => number;
+  /** Starts a Sigma install for the workspace root without waiting for it. */
+  startInstall: (root: string) => void;
+  /** The SessionStart sentence about the Polaris default Sigma for an unlinked workspace, or null. */
+  sigmaNote: (root: string) => Promise<string | null>;
 };
 
 export type NotScannableReason = 'missing' | 'unreadable' | 'empty';
@@ -121,6 +152,12 @@ export type NotScannableReason = 'missing' | 'unreadable' | 'empty';
 export type Scannability = { scannable: true; realPath: string } | { scannable: false; reason: NotScannableReason };
 
 /** Why a recorded file was not analysed: skipped before the call, lost to a failed call, or left over when the scan deadline passed. */
-export type NotAnalysedReason = NotScannableReason | ScanFailure['status'] | 'out of time';
+export type NotAnalysedReason =
+  | NotScannableReason
+  | ScanFailure['status']
+  | 'out of time'
+  | 'not scanned'
+  | 'coverage unconfirmed'
+  | 'unsafe path';
 
 export type NotAnalysed = { file: string; reason: NotAnalysedReason; detail?: string };

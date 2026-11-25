@@ -1,17 +1,30 @@
-// Runs the Stop handler against a real Sigma binary. Skipped when none is installed.
-// Set BLACKDUCK_SIGMA_TEST_PATH to point at a Sigma binary other than the hook's default.
+// Runs the Stop handler against a real Sigma through the Black Duck MCP's Bridge and its sigma-execution
+// workflow. Sigma is BLACKDUCK_SIGMA_TEST_PATH, else the one the hook would resolve; skipped without either.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { handle } from '../sast-hook.mts';
-import { runSigmaBatch, SIGMA_PATH } from '../lib/sigma.mts';
-import type { HookDeps } from '../lib/types.mts';
+import { findBridge, findWorkflow, sanitize } from '../lib/bridge.mts';
+import { runSigmaBatch } from '../lib/sigma.mts';
+import { resolveSigma } from '../lib/sigma-install.mts';
+import type { Env, HookDeps } from '../lib/types.mts';
 
-const sigmaPath = process.env.BLACKDUCK_SIGMA_TEST_PATH ?? SIGMA_PATH;
-const skip = !existsSync(sigmaPath);
-const live: HookDeps['runSigmaBatch'] = (paths, opts) => runSigmaBatch(paths, { ...opts, sigmaPath });
+async function liveSigma(): Promise<{ env: Env } | { skip: string }> {
+  if ('missing' in (await findBridge(process.env))) return { skip: 'no Black Duck MCP Bridge' };
+  if (!(await findWorkflow(process.env, 'sigma-execution'))) return { skip: 'sigma-execution not in the MCP cache' };
+  const pinned = sanitize(process.env.BLACKDUCK_SIGMA_TEST_PATH);
+  if (pinned) return { env: { ...process.env, BLACKDUCK_SIGMA_PATH: pinned } };
+  const { BLACKDUCK_SIGMA_PATH: _, ...env } = process.env;
+  const resolved = await resolveSigma(env, realpathSync(mkdtempSync(join(tmpdir(), 'bd-live-ws-'))));
+  return 'path' in resolved ? { env: { ...env, BLACKDUCK_SIGMA_PATH: resolved.path } } : { skip: 'no Sigma resolved' };
+}
+
+const found = await liveSigma();
+const skip = 'skip' in found ? found.skip : false;
+const env = 'env' in found ? found.env : {};
+const live: HookDeps['runSigmaBatch'] = (paths, opts) => runSigmaBatch(paths, { ...opts, env });
 
 const VULN_JS =
   'const { exec } = require("child_process");\nconst express = require("express");\nconst app = express();\n' +
@@ -50,7 +63,7 @@ public class Store {
 function workspace(): { cwd: string; deps: Partial<HookDeps> } {
   const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'bd-live-ws-')));
   const base = mkdtempSync(join(tmpdir(), 'bd-live-state-'));
-  return { cwd, deps: { base, env: {}, runSigmaBatch: live } };
+  return { cwd, deps: { base, env: {}, runSigmaBatch: live, startInstall: () => {} } };
 }
 
 // Writes the file and records it as Claude's Write, so every line counts as changed.
@@ -87,7 +100,7 @@ test('live: a data flow across two files edited in one turn is found', { skip },
   for (const file of [ctl, store]) {
     const alone = await live([file], {});
     assert.equal(alone.status, 'ok');
-    assert.ok(!alone.issues.some((i) => i.id === 'path_manipulation_core_java'), `${file} alone`);
+    assert.ok(alone.status === 'ok' && !alone.issues.some((i) => i.id === 'path_manipulation_core_java'), `${file} alone`);
   }
   const out = await stop(ws);
   assert.equal(out.decision, 'block');
