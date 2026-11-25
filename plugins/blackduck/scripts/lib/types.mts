@@ -68,6 +68,8 @@ export type WindowPre = {
   tree: string | null;
   /** Set only when `tree` is null. */
   manifests?: Record<string, string | null>;
+  /** Which listing found `manifests`; absent on windows written by older builds. */
+  listing?: 'git' | 'walk';
   /** Set when the snapshot failed inside a repository. */
   failed?: string;
   /** Strings from the caller, plus the session that opened the window. */

@@ -1,14 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { handle } from '../sast-hook.mts';
 import { GIT_SCAN_OFF, SESSION_BANNER, hunksFromPatch, type HookInput, type PatchHunk } from '../lib/claude-code.mts';
 import { watchGit } from '../lib/git-snapshot.mts';
 import { logPath } from '../lib/debug-log.mts';
-import { bashDir, listEdits, listManifests, scopeKey, storeDir, takeBashPre } from '../lib/state.mts';
+import { bashDir, listEdits, listManifests, saveBashPre, scopeKey, storeDir, takeBashPre } from '../lib/state.mts';
 import type { Env, HookDeps, Issue, ScanResult } from '../lib/types.mts';
 
 const SESSION = 'S1';
@@ -177,17 +177,30 @@ test('the git-scan switch turns off Bash code detection only', async () => {
   for (const value of ['1', 'TRUE', 'true']) {
     const c = setup({ env: { BLACKDUCK_SAST_DISABLE_GIT_SCAN: value } });
     const file = join(c.root, 'app.js');
-    await handle(bash('PreToolUse', c.root), c.deps);
+    const deep = join(c.root, 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h');
+    mkdirSync(deep, { recursive: true });
+    writeFileSync(join(deep, 'package.json'), '{}');
     const dir = bashDir(SESSION, 'T1', c.base);
-    assert.equal((await takeBashPre(dir))?.tree, null, `${value}: window opened with no tree`);
-    assert.ok(!existsSync(join(dir, 'git')), `${value}: no private index`);
-    writeFileSync(file, 'line1\nchanged\nline3\nline4\n');
-    writeFileSync(join(c.root, 'package.json'), '{"a":1}');
-    await handle(bash('PostToolUse', c.root), c.deps);
+    let pre: Awaited<ReturnType<typeof takeBashPre>> = null;
+    const spawnedByBash = await countGit(async () => {
+      await handle(bash('PreToolUse', c.root), c.deps);
+      pre = await takeBashPre(dir);
+      await saveBashPre(dir, pre!);
+      assert.ok(!existsSync(join(dir, 'git')), `${value}: no private index`);
+      writeFileSync(file, 'line1\nchanged\nline3\nline4\n');
+      writeFileSync(join(c.root, 'package.json'), '{"a":1}');
+      writeFileSync(join(deep, 'package.json'), '{"deep":1}');
+      await handle(bash('PostToolUse', c.root), c.deps);
+    });
+    assert.deepEqual(spawnedByBash, [], `${value}: no git process of any verb during Pre and Post`);
+    assert.equal(pre!.tree, null, `${value}: window opened with no tree`);
+    assert.equal(pre!.listing, 'walk', `${value}: dependency files listed by the tree walk`);
     assert.deepEqual(await listEdits(key(c), c.base), [], `${value}: Bash code change not recorded`);
     assert.deepEqual(await listManifests(key(c), c.base), [join(c.root, 'package.json')]);
     const out = await handle(stop(c.root), c.deps);
     assert.match(out.systemMessage ?? '', /package\.json/, `${value}: dependency change noted`);
+    assert.doesNotMatch(out.systemMessage ?? '', /h\/package\.json/, `${value}: file deeper than the walk not noted`);
+    assert.match(c.log(), /dependency files compared by tree walk/);
     assert.match(c.log(), /git scanning disabled/);
 
     const spawned = await countGit(async () => {
@@ -273,25 +286,42 @@ test('SessionStart starts the Sigma install and does not wait for it', async () 
   assert.match(c.log(), /Sigma install skipped: BLACKDUCK_SIGMA_PATH is set/);
 });
 
-test('a window ends the way its Pre opened it', async () => {
-  const c = setup();
-  const on = withEnv(c, { BLACKDUCK_SAST_DISABLE_GIT_SCAN: '1' });
-  const file = join(c.root, 'app.js');
-  await handle(bash('PreToolUse', c.root, 'A'), c.deps);
-  writeFileSync(file, 'line1\nchanged\nline3\nline4\n');
-  await handle(bash('PostToolUse', c.root, 'A'), on);
-  assert.deepEqual(await rangesOf(c, file), [{ start: 2, end: 2 }]);
+test("a window's end follows the switch at its Post", async () => {
+  // Pre off, Post on: discarded unchecked, no git process.
+  {
+    const c = setup();
+    const on = withEnv(c, { BLACKDUCK_SAST_DISABLE_GIT_SCAN: '1' });
+    const file = join(c.root, 'app.js');
+    await handle(bash('PreToolUse', c.root, 'A'), c.deps);
+    writeFileSync(file, 'line1\nchanged\nline3\nline4\n');
+    writeFileSync(join(c.root, 'package.json'), '{"a":1}');
+    const spawned = await countGit(() => handle(bash('PostToolUse', c.root, 'A'), on));
+    assert.deepEqual(spawned, [], 'no git process during the Post');
+    assert.deepEqual(await listEdits(key(c), c.base), []);
+    assert.deepEqual(await listManifests(key(c), c.base), []);
+    assert.ok(!existsSync(bashDir(SESSION, 'A', c.base)), 'window folder gone');
+    assert.match(c.log(), /window A discarded unchecked/);
+  }
 
-  await handle(bash('PreToolUse', c.root, 'B'), on);
-  writeFileSync(file, 'line1\nchanged\nline3\nfour\n');
-  await handle(bash('PostToolUse', c.root, 'B'), c.deps);
-  assert.deepEqual(await rangesOf(c, file), [{ start: 2, end: 2 }]);
-  const out = await handle(stop(c.root), c.deps);
-  assert.doesNotMatch(out.systemMessage ?? '', /git snapshot failed/);
+  // Pre on, Post off: compared by the tree walk only.
+  {
+    const c = setup();
+    const on = withEnv(c, { BLACKDUCK_SAST_DISABLE_GIT_SCAN: '1' });
+    const file = join(c.root, 'app.js');
+    await handle(bash('PreToolUse', c.root, 'B'), on);
+    writeFileSync(file, 'line1\nchanged\nline3\nfour\n');
+    writeFileSync(join(c.root, 'package.json'), '{"a":1}');
+    const spawned = await countGit(() => handle(bash('PostToolUse', c.root, 'B'), c.deps));
+    assert.deepEqual(spawned, [], 'no git process during the Post (no ls-files)');
+    assert.equal(await rangesOf(c, file), undefined, 'no record for app.js');
+    assert.deepEqual(await listManifests(key(c), c.base), [join(c.root, 'package.json')]);
+    const out = await handle(stop(c.root), c.deps);
+    assert.match(out.systemMessage ?? '', /package\.json/);
+    assert.doesNotMatch(out.systemMessage ?? '', /git snapshot failed/);
+  }
 });
 
 // ---- the SessionStart sentence about the Polaris default Sigma ----
-import { mkdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { defaultKey, defaultSigmaNote, recordPath } from '../lib/sigma-install.mts';
 

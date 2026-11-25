@@ -28,6 +28,11 @@ export function watchGit(fn: (args: string[]) => void): () => void {
   };
 }
 
+/** Lets other modules that spawn git themselves report the process to `watchGit`. */
+export function noteGitSpawn(args: string[]): void {
+  spawnSpy?.(args);
+}
+
 // Never throws and never writes to this process's stderr: every caller decides what a failure means.
 function git(args: string[], cwd: string, env?: NodeJS.ProcessEnv, maxBuffer = MAX_BUFFER): Promise<GitResult> {
   spawnSpy?.(args);
