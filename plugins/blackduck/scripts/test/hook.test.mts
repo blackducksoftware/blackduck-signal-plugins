@@ -1096,10 +1096,10 @@ test('hook: a Stop with an install sleeping past the bound returns within it', a
   const bridgeDir = join(home, 'mcp', 'bridge', `bridge-cli-thin-client-3.0.199-${platformSuffix()}`);
   mkdirSync(bridgeDir, { recursive: true });
   writeFileSync(join(home, 'mcp', 'bridge', '.bridge-version'), '3.0.199');
-  const wf = join(home, 'mcp', 'innerloop', 'workflows', 'polaris-install-tools', 'versions', '0.0.17');
+  const wf = join(home, 'mcp', 'innerloop', 'workflows', 'polaris-install-tools', 'versions', '0.0.22');
   mkdirSync(wf, { recursive: true });
   writeFileSync(join(wf, 'workflow.json'), '{}');
-  fakeBridge(bridgeDir, { sleepMs: 4_000, out: JSON.stringify({ data: { sigma: { execution: { path: sigma }, id: 'sigma:2026.9.1', exitCode: 0 } } }) });
+  fakeBridge(bridgeDir, { sleepMs: 4_000, out: JSON.stringify({ data: { sigma: { execution: { path: sigma } } } }) });
   const env = { BLACKDUCK_HOME: home, POLARIS_SERVER_URL: 'https://polaris.example', POLARIS_ACCESS_TOKEN: 'tok' };
   const linkHash = createHash('sha256').update(root).digest('hex').slice(0, 16);
   const linkDir = join(home, 'mcp', 'projects', `${root.split('/').pop()!.replace(/[^A-Za-z0-9._-]/g, '_')}-${linkHash}`, 'polaris');

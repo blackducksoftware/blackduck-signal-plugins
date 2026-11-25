@@ -69,6 +69,16 @@ export async function findWorkflow(env: Env, name: string): Promise<string | nul
   return null;
 }
 
+/** The stage to run, `<name>@<version>`, for the highest cached version; an absent or older one is missing. */
+export async function requireWorkflow(env: Env, name: string, min: string): Promise<{ stage: string } | { missing: string; failure: string }> {
+  const stage = await findWorkflow(env, name);
+  const dir = join(cacheDir(env), 'workflows', name);
+  if (!stage) return { missing: dir, failure: `${name} workflow not installed by the Black Duck MCP` };
+  const version = stage.slice(name.length + 1);
+  if (compareVersions(version, min) < 0) return { missing: join(dir, 'versions', version), failure: `${name} ${version} is too old: the hook needs ${min} or later` };
+  return { stage };
+}
+
 export type StageRun = { exit: number | null; timedOut: boolean; stdout: string; stderr: string; out: any };
 
 export type StageOptions = {

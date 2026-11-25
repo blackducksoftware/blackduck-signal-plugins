@@ -143,6 +143,16 @@ test('sigma: runSigmaBatch maps Bridge results to scan statuses', async () => {
   assert.ok(res2.status === 'no_sigma' && res2.failures.includes('sigma-execution workflow not installed by the Black Duck MCP'));
   assert.equal(readCalls(noWorkflow.bridge.calls).length, 0);
 
+  const old = scanFixture({ workflow: false });
+  const oldDir = join(old.home, 'mcp', 'innerloop', 'workflows', 'sigma-execution', 'versions', '0.0.12');
+  mkdirSync(oldDir, { recursive: true });
+  writeFileSync(join(oldDir, 'workflow.json'), '{}');
+  const res2b = await runSigmaBatch(['/work/a.js'], { env: old.env });
+  assert.equal(res2b.status, 'no_sigma');
+  assert.ok(res2b.status === 'no_sigma' && res2b.failures.includes('sigma-execution 0.0.12 is too old: the hook needs 0.0.13 or later'));
+  assert.ok(res2b.status === 'no_sigma' && res2b.missing.some((m) => m.endsWith(join('sigma-execution', 'versions', '0.0.12'))));
+  assert.equal(readCalls(old.bridge.calls).length, 0);
+
   const slow = scanFixture({ sleepMs: 5_000 });
   assert.equal((await runSigmaBatch(['/work/a.js'], { env: slow.env, timeoutMs: 300 })).status, 'timeout');
 
@@ -172,7 +182,7 @@ test('sigma: runSigmaBatch maps Bridge results to scan statuses', async () => {
   // No override and nothing recorded: not installed, with no sigma-execution call.
   const bare = scanFixture();
   const env = { BLACKDUCK_HOME: bare.home, POLARIS_SERVER_URL: 'https://polaris.example', POLARIS_ACCESS_TOKEN: 'tok' };
-  const wf = join(bare.home, 'mcp', 'innerloop', 'workflows', 'polaris-install-tools', 'versions', '0.0.17');
+  const wf = join(bare.home, 'mcp', 'innerloop', 'workflows', 'polaris-install-tools', 'versions', '0.0.22');
   mkdirSync(wf, { recursive: true });
   writeFileSync(join(wf, 'workflow.json'), '{}');
   assert.deepEqual(await runSigmaBatch(['/work/a.js'], { env, workspaceRoot: bare.home }), { status: 'not_installed' });
@@ -215,7 +225,7 @@ const URL = 'https://polaris.example';
 /** A fixture with no override: Sigma is resolved from the install record, so the install workflow must exist. */
 function installFixture(opts: Parameters<typeof scanFixture>[0] = {}) {
   const fx = scanFixture(opts);
-  const wf = join(fx.home, 'mcp', 'innerloop', 'workflows', 'polaris-install-tools', 'versions', '0.0.17');
+  const wf = join(fx.home, 'mcp', 'innerloop', 'workflows', 'polaris-install-tools', 'versions', '0.0.22');
   mkdirSync(wf, { recursive: true });
   writeFileSync(join(wf, 'workflow.json'), '{}');
   const env = { BLACKDUCK_HOME: fx.home, POLARIS_SERVER_URL: URL, POLARIS_ACCESS_TOKEN: 'tok' };

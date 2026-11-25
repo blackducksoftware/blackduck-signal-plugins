@@ -2,12 +2,14 @@
 import { access, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { cacheDir, findBridge, findWorkflow, runStage } from './bridge.mts';
+import { findBridge, requireWorkflow, runStage } from './bridge.mts';
 import { resolveSigma } from './sigma-install.mts';
 import type { Coverage, Env, Issue, ScanResult } from './types.mts';
 
 const DEFAULT_TIMEOUT_MS = 60_000;
 const STAGE = 'sigma-execution';
+/** The first version that appends no directory to the scan when `project.directory` is unset. */
+export const MIN_SIGMA_EXECUTION = '0.0.13';
 
 type Log = (msg: string) => Promise<void>;
 const noLog: Log = async () => {};
@@ -108,18 +110,19 @@ export async function runSigmaBatch(paths: string[], opts: SigmaBatchOptions = {
   if ('pending' in sigma) return { status: sigma.pending };
   if ('missing' in sigma) return { status: 'no_sigma', missing: sigma.missing, failures: sigma.failures };
   const bridge = await findBridge(env);
-  const stage = await findWorkflow(env, STAGE);
+  const workflow = await requireWorkflow(env, STAGE, MIN_SIGMA_EXECUTION);
   const missing: string[] = [];
   const failures: string[] = [];
   if ('missing' in bridge) {
     missing.push(...bridge.missing);
     failures.push('Black Duck MCP Bridge CLI not found');
   }
-  if (!stage) {
-    missing.push(join(cacheDir(env), 'workflows', STAGE));
-    failures.push(`${STAGE} workflow not installed by the Black Duck MCP`);
+  if ('missing' in workflow) {
+    missing.push(workflow.missing);
+    failures.push(workflow.failure);
   }
-  if ('missing' in bridge || !stage) return { status: 'no_sigma', missing, failures };
+  if ('missing' in bridge || 'missing' in workflow) return { status: 'no_sigma', missing, failures };
+  const { stage } = workflow;
 
   const outDir = await mkdtemp(join(tmpdir(), 'bd-sigma-'));
   const resultFile = join(outDir, 'result.json');

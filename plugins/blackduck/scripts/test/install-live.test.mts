@@ -7,8 +7,8 @@ import { execFileSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { cacheDir, findBridge, findWorkflow, sanitize } from '../lib/bridge.mts';
-import { installSigma, readScanLink, scanLinkPath } from '../lib/sigma-install.mts';
+import { cacheDir, compareVersions, findBridge, findWorkflow, sanitize } from '../lib/bridge.mts';
+import { installSigma, MIN_INSTALL_TOOLS, readScanLink, scanLinkPath } from '../lib/sigma-install.mts';
 import type { Env } from '../lib/types.mts';
 
 const root = process.env.BLACKDUCK_INSTALL_TEST_ROOT ?? process.cwd();
@@ -17,7 +17,10 @@ async function skipReason(): Promise<string | null> {
   const env = process.env;
   if (!sanitize(env.POLARIS_SERVER_URL) || !sanitize(env.POLARIS_ACCESS_TOKEN)) return 'POLARIS_SERVER_URL and POLARIS_ACCESS_TOKEN not set';
   if ('missing' in (await findBridge(env))) return 'no Black Duck MCP Bridge';
-  if (!(await findWorkflow(env, 'polaris-install-tools'))) return 'polaris-install-tools not in the MCP cache';
+  const stage = await findWorkflow(env, 'polaris-install-tools');
+  if (!stage) return 'polaris-install-tools not in the MCP cache';
+  const cached = stage.split('@')[1];
+  if (compareVersions(cached, MIN_INSTALL_TOOLS) < 0) return `cached polaris-install-tools ${cached} is older than ${MIN_INSTALL_TOOLS}`;
   if (!(await readScanLink(env, root))) return `no /scan link for ${root}`;
   return null;
 }
@@ -43,7 +46,8 @@ test('install-live: polaris-install-tools installs and then reuses Sigma', { ski
   const first = await installSigma(hookHome, root, async (m) => void log.push(m));
   assert.equal(first.ok, true, log.join('\n'));
   if (!first.ok) return;
-  assert.match(execFileSync(first.path, ['--version'], { encoding: 'utf8' }), new RegExp(first.version.replaceAll('.', '\\.')));
+  assert.notEqual(first.version, 'unknown');
+  assert.equal(execFileSync(first.path, ['--version'], { encoding: 'utf8' }).match(/^sigma\s+(\S+)/m)?.[1], first.version);
 
   const second = await installSigma(hookHome, root, async (m) => void log.push(m));
   assert.equal(second.ok && second.downloaded, false, 'second run reuses Sigma');
