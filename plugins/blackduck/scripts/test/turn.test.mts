@@ -43,7 +43,7 @@ test('turn: transitions open, keep and close turns as the table says', async () 
   };
   const stopEnd = async (blocked: boolean) => {
     const entries = await updateTurn(env, session, (s) => {
-      const r = endStop(s, blocked, 'scanned=1 findings=0 not_analysed=0 deferred=0');
+      const r = endStop(s, blocked, { scanned: 1, findings: 0, notAnalysed: 0, deferred: 0, capped: false });
       return { next: r.next, result: r.entries };
     });
     await write(logger, entries);
@@ -59,7 +59,7 @@ test('turn: transitions open, keep and close turns as the table says', async () 
   // UserPromptSubmit while closed opens the next turn with its prompt.
   assert.equal((await event({ event: 'UserPromptSubmit', promptId: 'p1' })).turn, 1);
   assert.deepEqual(take(), ['INFO turn=1 turn 1 started (prompt p1)']);
-  assert.deepEqual({ ...(await state()), startedAt: undefined }, { turn: 1, open: true, promptId: 'p1', startedAt: undefined, stops: 0 });
+  assert.deepEqual({ ...(await state()), startedAt: undefined }, { turn: 1, open: true, promptId: 'p1', startedAt: undefined, stops: 0, scanned: 0, notAnalysed: 0 });
 
   // Another event of the same prompt stays in the turn.
   assert.equal((await event({ event: 'PostToolUse', promptId: 'p1' })).turn, 1);
@@ -73,9 +73,10 @@ test('turn: transitions open, keep and close turns as the table says', async () 
   assert.equal(blocked.open, true);
   assert.equal(blocked.blocked, true);
   assert.equal(blocked.stops, 1);
+  assert.equal(blocked.scanned, 1);
   assert.equal((await event({ event: 'Stop', promptId: 'p1' })).turn, 1);
   await stopEnd(false);
-  assert.deepEqual(take(), ['INFO turn=1 turn 1 ended: stops=2 blocked=yes scanned=1 findings=0 not_analysed=0 deferred=0']);
+  assert.deepEqual(take(), ['INFO turn=1 turn 1 ended: stops=2 blocked=yes scanned=2 findings=0 not_analysed=0 deferred=0']);
   assert.equal((await state()).open, false);
 
   // Any other event while closed opens a turn without a prompt.

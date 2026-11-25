@@ -15,8 +15,13 @@ export function readLogs(home: string, set?: string, file = 'hook.log'): string 
     .join('');
 }
 
-export function logEnv(extra: Env = {}): { env: Env; home: string; read(set?: string): string; lines(set?: string): string[] } {
+export function logEnv(extra: Env = {}): {
+  env: Env;
+  home: string;
+  read(set?: string, file?: string): string;
+  lines(set?: string, file?: string): string[];
+} {
   const home = mkdtempSync(join(tmpdir(), 'bd-log-home-'));
-  const read = (set?: string) => readLogs(home, set);
-  return { env: { ...extra, BLACKDUCK_HOME: home }, home, read, lines: (set?: string) => read(set).split('\n').filter(Boolean) };
+  const read = (set?: string, file?: string) => readLogs(home, set, file);
+  return { env: { ...extra, BLACKDUCK_HOME: home }, home, read, lines: (set?: string, file?: string) => read(set, file).split('\n').filter(Boolean) };
 }

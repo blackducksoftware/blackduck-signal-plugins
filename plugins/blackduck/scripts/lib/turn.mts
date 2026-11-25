@@ -2,7 +2,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { withLock } from './lock.mts';
+import { withLock, type LockLogger } from './lock.mts';
 import { logsRoot } from './log.mts';
 import type { Env } from './types.mts';
 
@@ -19,6 +19,10 @@ export type TurnState = {
   blocked?: boolean;
   /** Stops seen in the open turn. */
   stops?: number;
+  /** Files with a scan result, summed over the open turn's Stops. */
+  scanned?: number;
+  /** Files not analysed (not counting those waiting for the install), summed over the open turn's Stops. */
+  notAnalysed?: number;
   /** Name of the log set the session last wrote to. */
   set?: string;
   project?: { server: string; application: string; project: string } | null;
@@ -54,7 +58,7 @@ export async function updateTurn<T>(
   env: Env,
   session: string,
   fn: (s: TurnState) => { next: TurnState; result: T },
-  opts: { lockWaitMs?: number } = {},
+  opts: { lockWaitMs?: number; logger?: LockLogger } = {},
 ): Promise<T> {
   const file = turnPath(env, session);
   await mkdir(dirname(file), { recursive: true, mode: 0o700 }).catch(ignore);
@@ -68,7 +72,7 @@ export async function updateTurn<T>(
         .catch(() => rm(tmp, { force: true }).catch(ignore));
       return result;
     },
-    { timeoutMs: opts.lockWaitMs ?? 1_000, staleMs: 5_000 },
+    { timeoutMs: opts.lockWaitMs ?? 1_000, staleMs: 5_000, logger: opts.logger },
   );
 }
 
@@ -83,7 +87,7 @@ export function startEvent(s: TurnState, ev: TurnEvent): { next: TurnState; entr
     next = closed(next);
   };
   const open = (started: (n: number) => string) => {
-    next = { ...closed(next), turn: next.turn + 1, open: true, promptId: ev.promptId, startedAt: new Date().toISOString(), stops: 0 };
+    next = { ...closed(next), turn: next.turn + 1, open: true, promptId: ev.promptId, startedAt: new Date().toISOString(), stops: 0, scanned: 0, notAnalysed: 0 };
     entries.push({ turn: next.turn, message: started(next.turn) });
   };
   const withoutPrompt = (n: number) => `turn ${n} started without a prompt (first event: ${ev.event})`;
@@ -106,12 +110,18 @@ export function startEvent(s: TurnState, ev: TurnEvent): { next: TurnState; entr
   return { next, entries, turn: next.turn };
 }
 
-/** The end of a Stop: a block keeps the turn open, a let-through Stop closes it with `summary`. */
-export function endStop(s: TurnState, blocked: boolean, summary: string): { next: TurnState; entries: TurnEntry[] } {
+/** What one Stop found: `scanned` and `notAnalysed` add up over a turn, `findings` and `deferred` are the last Stop's. */
+export type StopStats = { scanned: number; findings: number; notAnalysed: number; deferred: number; capped: boolean };
+
+/** The end of a Stop: a block keeps the turn open, a let-through Stop closes it with the turn's totals. */
+export function endStop(s: TurnState, blocked: boolean, stats: StopStats): { next: TurnState; entries: TurnEntry[] } {
   if (!s.open) return { next: s, entries: [] };
   const stops = (s.stops ?? 0) + 1;
-  if (blocked) return { next: { ...s, blocked: true, stops }, entries: [] };
-  const message = `turn ${s.turn} ended: stops=${stops} blocked=${s.blocked ? 'yes' : 'no'} ${summary}`;
+  const scanned = (s.scanned ?? 0) + stats.scanned;
+  const notAnalysed = (s.notAnalysed ?? 0) + stats.notAnalysed;
+  if (blocked) return { next: { ...s, blocked: true, stops, scanned, notAnalysed }, entries: [] };
+  const totals = `scanned=${scanned} findings=${stats.findings} not_analysed=${notAnalysed} deferred=${stats.deferred}${stats.capped ? ' round cap reached' : ''}`;
+  const message = `turn ${s.turn} ended: stops=${stops} blocked=${s.blocked ? 'yes' : 'no'} ${totals}`;
   return { next: closed(s), entries: [{ turn: s.turn, message }] };
 }
 

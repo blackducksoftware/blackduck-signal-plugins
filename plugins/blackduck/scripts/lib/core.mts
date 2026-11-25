@@ -39,16 +39,13 @@ export type Workspace = {
   git: boolean;
   /** The event's logger. */
   logger: Logger;
-  /** DEBUG entries through `logger`, until each call is given its level. */
-  log: (msg: string) => Promise<void>;
 };
 
 export function openWorkspace(
   root: string,
   session: string | undefined,
-  opts: { base?: string; env: Env; git?: boolean; logger?: Logger; log?: (msg: string) => Promise<void> },
+  opts: { base?: string; env: Env; git?: boolean; logger?: Logger },
 ): Workspace {
-  const logger = opts.logger ?? noLogger;
   return {
     root,
     key: scopeKey(root, session),
@@ -56,8 +53,7 @@ export function openWorkspace(
     base: opts.base,
     env: opts.env,
     git: opts.git ?? true,
-    logger,
-    log: opts.log ?? ((msg) => logger.debug(msg)),
+    logger: opts.logger ?? noLogger,
   };
 }
 
@@ -93,33 +89,34 @@ export async function beginWindow(ws: Workspace, id: string, meta?: Record<strin
   if (!ws.git) {
     const { manifests, listing } = await snapshotManifests(ws.root, { git: false });
     await saveBashPre(dir, { root: ws.root, tree: null, manifests, listing, ...extra });
-    await ws.log('pre: git scanning disabled; dependency files compared by tree walk');
+    await ws.logger.info(`Bash ${id}: window opened (dependency listing: git scanning off)`);
     return;
   }
   const snap = await snapshot(ws.root, join(dir, 'git'), store(ws));
   if (snap.reason === undefined) {
     await saveBashPre(dir, { root: ws.root, tree: snap.tree, ...extra });
-    await ws.log('pre: git snapshot');
+    await ws.logger.info(`Bash ${id}: window opened (git snapshot)`);
     return;
   }
   const detail = snap.reason === 'failed' ? snap.detail : null;
   const failed = detail === null ? {} : { failed: detail };
   const { manifests, listing } = await snapshotManifests(ws.root);
   await saveBashPre(dir, { root: ws.root, tree: null, manifests, listing, ...failed, ...extra });
-  await ws.log(
-    detail !== null
-      ? `pre: git snapshot failed (${detail}); dependency files compared by file listing`
-      : 'pre: not a git workspace; dependency files compared by tree walk',
-  );
+  if (detail !== null) {
+    await ws.logger.warn(`Bash ${id}: git snapshot failed; dependency files compared by listing`);
+    await ws.logger.debug(`Bash ${id}: git snapshot failure detail: ${detail}`);
+  } else {
+    await ws.logger.info(`Bash ${id}: window opened (dependency listing: not a git workspace)`);
+  }
 }
 
 /** End a window: snapshot again, diff, record every change, then discard the window. Each event follows the git-scan switch as it is when it runs. */
 export async function endWindow(ws: Workspace, id: string): Promise<void> {
   const dir = bashDir(ws.session, id, ws.base);
   // Whoever claims the window records it; a Stop recovering the same window finds nothing left.
-  const pre = await claimBashPre(dir);
+  const pre = await claimBashPre(dir, ws.logger);
   if (!pre) {
-    await ws.log('skipped: no snapshot taken before this command');
+    await ws.logger.info(`Bash ${id}: no window to close`);
     return;
   }
   try {
@@ -138,7 +135,7 @@ async function settleWindow(ws: Workspace, dir: string, id: string, pre: WindowP
   const at = windowWorkspace(ws, pre);
   // Each event follows the switch as it is now: with it on, no git process runs, so a git-opened window is dropped.
   if (!at.git && (pre.tree !== null || pre.listing !== 'walk')) {
-    await at.log(`git scanning disabled; window ${id} discarded unchecked`);
+    await at.logger.info(`Bash ${id}: git scanning disabled; window discarded unchecked`);
     return 0;
   }
   if (pre.tree === null) {
@@ -155,7 +152,7 @@ async function settleWindow(ws: Workspace, dir: string, id: string, pre: WindowP
     await failWindow(at, id, diff.failed);
     return 0;
   }
-  await recordFromDiff(at, diff.list);
+  await recordFromDiff(at, id, diff.list);
   return diff.list.length;
 }
 
@@ -170,9 +167,9 @@ export async function markBackground(ws: Workspace, id: string, meta: Record<str
     await endWindow(ws, id);
     return;
   }
-  const marked = await updateBashPre(dir, async (current) => ({ ...current, meta: { ...current.meta, ...meta } }));
-  await ws.log(
-    marked ? `${id} running in background; changes deferred to the Stop after it ends` : 'skipped: no snapshot taken before this command',
+  const marked = await updateBashPre(dir, async (current) => ({ ...current, meta: { ...current.meta, ...meta } }), ws.logger);
+  await ws.logger.info(
+    marked ? `Bash ${id}: running in background; changes deferred to the Stop after it ends` : `Bash ${id}: no window to close`,
   );
 }
 
@@ -224,7 +221,7 @@ async function recoverWindows(ws: Workspace, running: Running, { now, t0 }: { no
   const { plans, waiting } = await planRecovery(ws, running);
   for (const [i, { dir, pre, label }] of plans.entries()) {
     if (t0 + SCAN_DEADLINE_MS - now() < RECOVERY_RESERVE_MS) {
-      await ws.log(`recovery deferred: ${plans.length - i} window(s) left for the next Stop`);
+      await ws.logger.info(`recovery deferred: ${plans.length - i} window(s) left for the next Stop`);
       break;
     }
     const id = pre.id ?? dir;
@@ -240,19 +237,19 @@ async function recoverWindows(ws: Workspace, running: Running, { now, t0 }: { no
           await failWindow(at, id, diff.failed);
           return null;
         }
-        await recordFromDiff(at, diff.list);
+        await recordFromDiff(at, id, diff.list);
         count = diff.list.length;
         return { ...current, tree: after.tree };
-      });
-      await ws.log(`recovered background command ${id} so far: ${count} file(s)`);
+      }, ws.logger);
+      await ws.logger.info(`recovered background command ${id} so far: ${count} file(s)`);
       continue;
     }
     // The first to claim the window records it: a Post arriving during this Stop finds nothing left.
-    const claimed = await claimBashPre(dir);
+    const claimed = await claimBashPre(dir, ws.logger);
     if (!claimed) continue;
     try {
       const count = await settleWindow(ws, dir, id, claimed);
-      await ws.log(`recovered ${label} command ${id}: ${count} file(s)`);
+      await ws.logger.info(`recovered ${label} command ${id}: ${count} file(s)`);
     } finally {
       await discard(dir);
     }
@@ -266,12 +263,14 @@ async function endWithoutTree(ws: Workspace, id: string, pre: WindowPre): Promis
   const changed = changedManifests(pre.manifests ?? {}, manifests);
   for (const file of changed) await recordManifest(ws.key, file, ws.base);
   if (pre.failed) await failWindow(ws, id, pre.failed);
-  await ws.log(changed.length ? `changed dependency files: ${changed.join(', ')}` : 'changed no dependency files');
+  await ws.logger.info(`Bash ${id}: changed ${changed.length} file(s): 0 code recorded, ${changed.length} dependency`);
+  if (changed.length) await ws.logger.debug(`Bash ${id}: changed dependency files: ${changed.join(', ')}`);
 }
 
 async function failWindow(ws: Workspace, id: string, detail: string): Promise<void> {
   await recordFailure(ws.key, { name: id, root: ws.root, detail }, ws.base);
-  await ws.log(`git snapshot failed: ${detail}`);
+  await ws.logger.warn(`git snapshot failed for command ${id}`);
+  await ws.logger.debug(`git snapshot failure detail: ${detail}`);
 }
 
 // ---- recording ----
@@ -281,16 +280,16 @@ async function shiftFromBase(ws: Workspace, existing: EditRecord, newSha: string
   if (existing.base && (await hasBlob(ws.root, store(ws), existing.base))) {
     const hunks = await diffBlobs(ws.root, store(ws), existing.base, newSha);
     if (hunks) return shiftRanges(existing.ranges, hunks);
-    await ws.log(`${existing.file} diff failed; whole file`);
+    await ws.logger.warn(`${existing.file} diff failed; whole file`);
     return [{ ...WHOLE_FILE }];
   }
-  await ws.log(`${existing.file} base version unavailable; whole file`);
+  await ws.logger.warn(`${existing.file} base version unavailable; whole file`);
   return [{ ...WHOLE_FILE }];
 }
 
 /** Records the changes between two snapshots: dependency files, renames, deletes and code ranges. */
-async function recordFromDiff(ws: Workspace, list: FileChange[]): Promise<void> {
-  const { key, base, env } = ws;
+async function recordFromDiff(ws: Workspace, id: string, list: FileChange[]): Promise<void> {
+  const { key, base, env, logger } = ws;
   const tracking = outcomesPath(env) !== null;
   const renames: Array<[string, string]> = [];
   const outcomes: Outcome[] = [];
@@ -303,17 +302,17 @@ async function recordFromDiff(ws: Workspace, list: FileChange[]): Promise<void> 
       await recordManifest(key, file, base);
       dependency += 1;
     }
-    if (kind === 'renamed' && oldFile && (await moveEdit(key, oldFile, file, base))) {
+    if (kind === 'renamed' && oldFile && (await moveEdit(key, oldFile, file, base, logger))) {
       renames.push([oldFile, file]);
-      await ws.log(`${oldFile} renamed to ${file}; record moved`);
+      await logger.debug(`${oldFile} renamed to ${file}; record moved`);
     }
     if (kind === 'deleted' && (await listEdits(key, base)).some((e) => e.file === file)) {
       // A deliberate delete is not a scan failure: drop the record so Stop reports nothing missing.
       deleted.push(file);
-      await removeEdit(key, file, base);
-      await ws.log(`${file} deleted; record dropped`);
+      await removeEdit(key, file, base, logger);
+      await logger.debug(`${file} deleted; record dropped`);
     }
-    if (change.diffFailed) await ws.log(`${file} diff failed; whole file`);
+    if (change.diffFailed) await logger.warn(`${file} diff failed; whole file`);
     if (kind === 'modified' || kind === 'renamed') {
       await lockEdit(
         key,
@@ -329,12 +328,13 @@ async function recordFromDiff(ws: Workspace, list: FileChange[]): Promise<void> 
           await writeEditUnlocked(key, { file, ranges: mergeRanges([...shifted, ...ranges]), base: newSha }, base);
         },
         base,
+        logger,
       );
     } else if (kind === 'added' && ranges.length > 0) {
-      await lockEdit(key, file, () => recordEditUnlocked(key, file, ranges, base, newSha), base);
+      await lockEdit(key, file, () => recordEditUnlocked(key, file, ranges, base, newSha), base, logger);
     }
     if (ranges.length > 0) {
-      await ws.log(`${file} recorded ${spans(ranges)}`);
+      await logger.debug(`${file} recorded ${spans(ranges)}`);
       code += 1;
     }
   }
@@ -352,10 +352,11 @@ async function recordFromDiff(ws: Workspace, list: FileChange[]): Promise<void> 
         return next;
       },
       base,
+      logger,
     );
     await writeOutcomes(env, outcomes, { sessionId: ws.session, workspace: ws.root });
   }
-  await ws.log(`changed ${list.length} file(s): ${code} code recorded, ${dependency} dependency`);
+  await logger.info(`Bash ${id}: changed ${list.length} file(s): ${code} code recorded, ${dependency} dependency`);
 }
 
 /** The id of `content` as a snapshot of `file` would give it: written to the session store in a git workspace. */
@@ -402,12 +403,13 @@ export async function recordContentChange(
       } else if (git) {
         earlier = await shiftFromBase(ws, existing, afterId);
       } else {
-        await ws.log(`${file} base version unchecked (not a git workspace)`);
+        await ws.logger.debug(`${file} base version unchecked (not a git workspace)`);
         earlier = shiftRanges(existing.ranges, change.hunks);
       }
       await writeEditUnlocked(key, { file, ranges: mergeRanges([...earlier, ...change.added]), base: afterId }, base);
     },
     base,
+    ws.logger,
   );
   return true;
 }
@@ -415,7 +417,7 @@ export async function recordContentChange(
 /** Records `ranges` found by searching the file's content; `after` sets the record's base version. */
 export async function recordSearchedChange(ws: Workspace, file: string, ranges: Range[], after: string | null): Promise<void> {
   const blob = after === null ? undefined : await blobOf(ws, file, after);
-  await lockEdit(ws.key, file, () => recordEditUnlocked(ws.key, file, ranges, ws.base, blob), ws.base);
+  await lockEdit(ws.key, file, () => recordEditUnlocked(ws.key, file, ranges, ws.base, blob), ws.base, ws.logger);
 }
 
 // ---- the Stop decision ----
@@ -558,7 +560,7 @@ type ScanDeps = { runSigmaBatch: RunSigmaBatch; now: () => number };
  */
 async function scanEdits(
   edits: EditRecord[],
-  { runSigmaBatch, now, t0, log }: ScanDeps & { t0: number; log: (msg: string) => Promise<void> },
+  { runSigmaBatch, now, t0, logger }: ScanDeps & { t0: number; logger: Logger },
 ): Promise<{ results: Map<string, Issue[]>; notAnalysed: NotAnalysed[]; failure: ScanFailure | null; extra: string[] }> {
   const results = new Map<string, Issue[]>();
   const notAnalysed: NotAnalysed[] = [];
@@ -568,7 +570,9 @@ async function scanEdits(
   const recordedByReal = new Map<string, string[]>();
   const skip = async (entry: NotAnalysed) => {
     notAnalysed.push(entry);
-    await log(`${entry.file} not analysed: ${reasonLabel(entry)}`);
+    // The log never carries Sigma's detail: it is written once per call at DEBUG, not once per file.
+    const message = `${entry.file} not analysed: ${reasonLabel({ ...entry, detail: undefined })}`;
+    await (entry.reason === 'installing' ? logger.info(message) : logger.warn(message));
   };
 
   for (const { file, ranges, warned } of edits) {
@@ -578,7 +582,7 @@ async function scanEdits(
       await skip({ file, reason: verdict.reason });
       continue;
     }
-    await log(`scanning ${file} ranges ${spans(ranges)}`);
+    await logger.debug(`scanning ${file} ranges ${spans(ranges)}`);
     recordedByReal.set(verdict.realPath, [...(recordedByReal.get(verdict.realPath) ?? []), file]);
   }
 
@@ -599,16 +603,16 @@ async function scanEdits(
     // Only the first call waits for an install, and never into the reserve the scan itself needs.
     const installWaitMs = call === 1 ? Math.max(0, Math.min(INSTALL_WAIT_MS, left - INSTALL_RESERVE_MS)) : 0;
     const scan = await runSigmaBatch(group, { timeoutMs: Math.min(BATCH_TIMEOUT_MS, left), installWaitMs });
-    await log(`sigma call ${call}: ${group.length} file(s) -> ${scan.status} in ${now() - started} ms`);
+    await logger.debug(`sigma call ${call}: ${group.length} file(s) -> ${scan.status} in ${now() - started} ms`);
     if (scan.status === 'ok') {
       if (scan.warning) extra.add(scan.warning);
       const byReal = new Map<string, Issue[]>(group.map((real) => [real, []]));
       for (const issue of scan.issues) {
         const bucket = byReal.get(issue.file);
         if (bucket) bucket.push(issue);
-        else await log(`sigma reported an issue for an unrecorded file: ${issue.file}`);
+        else await logger.warn(`sigma reported an issue for an unrecorded file: ${issue.file}`);
       }
-      const uncovered = await coverageGaps(group, byReal, scan.coverage, extra, log);
+      const uncovered = await coverageGaps(group, byReal, scan.coverage, extra, logger);
       for (const [real, issues] of byReal) {
         const gap = uncovered.get(real);
         if (gap) await fail([real], gap);
@@ -616,14 +620,16 @@ async function scanEdits(
       }
       continue;
     }
+    // The detail is Sigma's or Bridge's text: DEBUG only, once per failing call.
+    if (scan.status === 'crash' && scan.detail) await logger.debug(`sigma crash: ${scan.detail}`);
     // Only a crash is caused by an input file, so only a crash is worth retrying on a subset.
     if (scan.status === 'crash' && group.length > 1) {
-      await log(`sigma crashed on ${group.length} files; splitting`);
+      await logger.debug(`sigma crashed on ${group.length} files; splitting`);
       const mid = Math.ceil(group.length / 2);
       queue.push(group.slice(0, mid), group.slice(mid));
       continue;
     }
-    if (scan.status === 'error') await log(`sigma error: ${scan.detail}`);
+    if (scan.status === 'error') await logger.debug(`sigma error: ${scan.detail}`);
     // A failed first call left every file unscanned: the note leads with it once, so the per-file labels stay short.
     if (call === 1 && scan.status !== 'crash') failure = scan;
     await fail(group, scan.status, scan.status === 'error' && !failure ? scan.detail : undefined);
@@ -641,7 +647,7 @@ async function coverageGaps(
   byReal: Map<string, Issue[]>,
   coverage: Coverage | undefined,
   extra: Set<string>,
-  log: (msg: string) => Promise<void>,
+  logger: Logger,
 ): Promise<Map<string, NotAnalysedReason>> {
   const gaps = new Map<string, NotAnalysedReason>();
   if (!coverage) return gaps;
@@ -654,7 +660,7 @@ async function coverageGaps(
     for (const real of group) if (!gaps.has(real) && !byReal.get(real)?.length) gaps.set(real, 'coverage unconfirmed');
   } else if (identified > expected) {
     extra.add(`Black Duck Sigma analysed ${identified} files for ${coverage.requested} requested.`);
-    await log(`WARN sigma analysed ${identified} files for ${coverage.requested} requested`);
+    await logger.warn(`sigma analysed ${identified} files for ${coverage.requested} requested`);
   }
   return gaps;
 }
@@ -673,10 +679,14 @@ function manifestNotice(files: string[], cwd: string): string | null {
 
 const notes = (...parts: Array<string | null | undefined>) => parts.filter(Boolean) as string[];
 
-/** The counts a Stop reports for its turn. */
-export type StopSummary = { scanned: number; findings: number; notAnalysed: number; deferred: number };
+/**
+ * The counts a Stop reports for its turn. `scanned` is the files with a scan result, `findings` the findings on changed
+ * lines at or above the severity floor (found, whether or not the Stop shows them), `notAnalysed` the files without a result
+ * except those waiting for the install, and `deferred` the files and commands whose scan waits for a later Stop.
+ */
+export type StopSummary = { scanned: number; findings: number; notAnalysed: number; deferred: number; capped: boolean };
 
-export type Decision = ({ decision: 'block'; reason: string } | { notes: string[] }) & { summary?: StopSummary };
+export type Decision = ({ decision: 'block'; reason: string } | { notes: string[] }) & { summary: StopSummary };
 
 // Applies decide's own changes to the tracked issues on top of whatever was written since it loaded them.
 function mergeTracked(loaded: Tracked, mine: Tracked): (current: Tracked) => Tracked {
@@ -690,14 +700,25 @@ function mergeTracked(loaded: Tracked, mine: Tracked): (current: Tracked) => Tra
 
 /** The Stop decision: scan the records, return a block and reason, or notes. `displayDir` only shapes paths in text. */
 export async function decide(ws: Workspace, deps: ScanDeps, displayDir: string, running?: Running): Promise<Decision> {
-  const { key, base, env, log } = ws;
+  const { key, base, env, logger } = ws;
   const t0 = deps.now();
   let waiting = 0;
   if (ws.git) waiting = await recoverWindows(ws, running ?? { known: false, tasks: [] }, { now: deps.now, t0 });
-  else await log('recovery skipped: git scanning disabled');
+  else await logger.debug('recovery skipped: git scanning disabled');
   const deferred =
     waiting > 0 ? `Black Duck: ${waiting} background command(s) still running; their changes will be scanned when they finish.` : null;
-  const summary = (scanned: number, findings: number, notAnalysed: number): StopSummary => ({ scanned, findings, notAnalysed, deferred: waiting });
+  // Files that only wait for the install count as deferred, not as not analysed: the next Stop scans them.
+  const summary = (scan: { results: Map<string, Issue[]>; notAnalysed: NotAnalysed[] } | null, findings: number, capped: boolean): StopSummary => {
+    const waitingForInstall = scan ? installing(scan.notAnalysed).size : 0;
+    return {
+      scanned: scan?.results.size ?? 0,
+      findings,
+      notAnalysed: scan ? scan.notAnalysed.filter((n) => n.reason !== 'installing').length : 0,
+      deferred: waiting + waitingForInstall,
+      capped,
+    };
+  };
+  const cycles = await getStopCycles(key, base);
   // Outcome tracking (BLACKDUCK_SAST_OUTCOMES_FILE) is entirely skipped when the feed is off.
   const tracking = outcomesPath(env) !== null;
   const loaded: Tracked = tracking ? await loadTracked(key, base) : {};
@@ -718,44 +739,60 @@ export async function decide(ws: Workspace, deps: ScanDeps, displayDir: string, 
   // Every allowing path removes only what it listed and reported; anything written meanwhile is for the next Stop.
   // `keep` are files left unscanned only because Sigma is still installing: the next Stop scans them.
   const allow = async (keep: Set<string> = new Set()) => {
-    for (const edit of edits) if (!keep.has(edit.file)) await removeIfUnchanged(key, edit, base);
+    for (const edit of edits) if (!keep.has(edit.file)) await removeIfUnchanged(key, edit, base, logger);
     await removeFailures(key, failures, base);
     await removeManifests(key, manifests, base);
-    if (tracking) await updateTracked(key, mergeTracked(loaded, tracked), base);
-    await resetStopCycles(key, base);
+    if (tracking) await updateTracked(key, mergeTracked(loaded, tracked), base, logger);
+    await resetStopCycles(key, base, logger);
   };
+
+  // The Stop's one INFO result, written on every return path. `round` is the one this Stop is, 3 at most.
+  const report = (decision: 'allow' | 'block', s: StopSummary, round: number) =>
+    logger.info(
+      `Stop: decision=${decision} files=${edits.length} scanned=${s.scanned} findings=${s.findings} not_analysed=${s.notAnalysed} ` +
+        `deferred=${s.deferred} round=${round}/${MAX_STOP_CYCLES}${s.capped ? ' cap reached' : ''}` +
+        `${failures.length ? ` git snapshot failures=${failures.length}` : ''}${manifests.length ? ` dependency files=${manifests.length}` : ''}`,
+    );
+  const floor = rank(minSeverity(env));
+  const all = wholeFile(env);
+  const reportable = (issues: Issue[], ranges: Range[]) => issues.filter((i) => rank(i.severity) >= floor && (all || overlaps(i, ranges)));
+  const round = Math.min(cycles + 1, MAX_STOP_CYCLES);
 
   if (edits.length === 0) {
     await allow();
-    await log('no edits recorded; allowing stop');
-    return { notes: notes(gitNote, dependencyNote, deferred), summary: summary(0, 0, 0) };
+    const s = summary(null, 0, false);
+    await report('allow', s, round);
+    return { notes: notes(gitNote, dependencyNote, deferred), summary: s };
   }
 
-  if ((await getStopCycles(key, base)) >= MAX_STOP_CYCLES) {
+  if (cycles >= MAX_STOP_CYCLES) {
     if (!tracking) {
+      // No scan runs: nothing is scanned and no finding is known.
       await allow();
-      await log('round cap reached; allowing stop');
-      return { notes: notes(CAP_MESSAGE, gitNote, dependencyNote, deferred), summary: summary(0, 0, 0) };
+      const s = summary(null, 0, true);
+      await report('allow', s, round);
+      return { notes: notes(CAP_MESSAGE, gitNote, dependencyNote, deferred), summary: s };
     }
     // One last scan, only so the third attempt can be judged fixed or unresolved.
-    const scanned = await scanEdits(edits, { ...deps, t0, log });
+    const scanned = await scanEdits(edits, { ...deps, t0, logger });
     for (const [file, issues] of scanned.results) settle(reconcileFile(tracked, file, issues, nowIso()));
     const keep = installing(scanned.notAnalysed);
     for (const { file } of scanned.notAnalysed) if (!keep.has(file)) settle(flush(tracked, nowIso(), { file, failed: true }));
     settle(flush(tracked, nowIso()));
     await record();
     await allow(keep);
-    await log(`round cap reached; final check logged ${outcomes.length} outcome(s); allowing stop`);
+    await logger.debug(`round cap reached; final check logged ${outcomes.length} outcome(s)`);
     const capNote = outcomes.some((o) => o.outcome === 'unresolved') ? CAP_MESSAGE : null;
+    const found = edits.reduce((n, { file, ranges }) => n + reportable(scanned.results.get(file) ?? [], ranges).length, 0);
+    const s = summary(scanned, found, true);
+    await report('allow', s, round);
     return {
       notes: notes(capNote, notAnalysedNote(scanned.notAnalysed, displayDir, scanned.failure), ...scanned.extra, gitNote, dependencyNote, deferred),
-      summary: summary(edits.length, 0, scanned.notAnalysed.length),
+      summary: s,
     };
   }
 
-  const floor = rank(minSeverity(env));
-  const all = wholeFile(env);
-  const scanned = await scanEdits(edits, { ...deps, t0, log });
+  const scanned = await scanEdits(edits, { ...deps, t0, logger });
   const findings: Array<{ file: string; issue: Issue }> = [];
   for (const edit of edits) {
     const { file, ranges } = edit;
@@ -763,11 +800,11 @@ export async function decide(ws: Workspace, deps: ScanDeps, displayDir: string, 
     if (!issues) continue;
     // "Fixed" is judged on everything Sigma returned, before any line or severity filtering.
     if (tracking) settle(reconcileFile(tracked, file, issues, nowIso()));
-    const mine = issues.filter((i) => rank(i.severity) >= floor && (all || overlaps(i, ranges)));
-    await log(`${file}: ${issues.length} issues from sigma, ${mine.length} reported (${all ? 'anywhere in file' : 'on changed lines'}, severity >= ${minSeverity(env)})`);
+    const mine = reportable(issues, ranges);
+    await logger.debug(`${file}: ${issues.length} issues from sigma, ${mine.length} reported (${all ? 'anywhere in file' : 'on changed lines'}, severity >= ${minSeverity(env)})`);
     // A file with a tracked issue that merely moved stays on the list so it is rescanned.
     const stillTracked = Object.values(tracked).some((r) => r.file === file);
-    if (mine.length === 0 && !stillTracked) await removeIfUnchanged(key, edit, base);
+    if (mine.length === 0 && !stillTracked) await removeIfUnchanged(key, edit, base, logger);
     else findings.push(...mine.map((issue) => ({ file, issue })));
   }
   // A file that was not analysed stays recorded but is marked, so it is not reported again until edited again.
@@ -775,7 +812,7 @@ export async function decide(ws: Workspace, deps: ScanDeps, displayDir: string, 
   for (const { file, reason } of scanned.notAnalysed) {
     if (reason === 'installing') continue;
     if (tracking) settle(flush(tracked, nowIso(), { file, failed: true }));
-    await markWarned(key, file, reason, base);
+    await markWarned(key, file, reason, base, logger);
   }
   const note = notAnalysedNote(scanned.notAnalysed, displayDir, scanned.failure);
 
@@ -783,18 +820,20 @@ export async function decide(ws: Workspace, deps: ScanDeps, displayDir: string, 
     if (tracking) settle(flush(tracked, nowIso()));
     await record();
     await allow(keep);
-    await log(`decision=allow (no findings ${all ? 'in file' : 'on changed lines'})`);
-    return { notes: notes(note, ...scanned.extra, gitNote, dependencyNote, deferred), summary: summary(edits.length, 0, scanned.notAnalysed.length) };
+    const s = summary(scanned, 0, false);
+    await report('allow', s, round);
+    return { notes: notes(note, ...scanned.extra, gitNote, dependencyNote, deferred), summary: s };
   }
   if (tracking) {
     tracked = markShown(tracked, findings, nowIso());
-    await updateTracked(key, mergeTracked(loaded, tracked), base);
+    await updateTracked(key, mergeTracked(loaded, tracked), base, logger);
   }
   await record();
-  const round = await bumpStopCycles(key, base);
-  await log(`decision=block round ${round}/${MAX_STOP_CYCLES} findings=${findings.length}`);
+  const blockRound = await bumpStopCycles(key, base, logger);
+  const s = summary(scanned, findings.length, false);
+  await report('block', s, blockRound);
   const reason = [buildReason(findings, displayDir, all), ...notes(note, ...scanned.extra, gitNote, deferred)].join('\n\n');
-  return { decision: 'block', reason, summary: summary(edits.length, findings.length, scanned.notAnalysed.length) };
+  return { decision: 'block', reason, summary: s };
 }
 
 /** The content of the record's base version, when it is readable from the session store. */

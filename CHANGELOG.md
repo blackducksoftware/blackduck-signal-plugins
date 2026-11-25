@@ -6,7 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
-- Work in progress
+### Added
+- The security hook writes a log of each session under `<BLACKDUCK_HOME or ~/.blackduck>/hook/logs/`, one folder per linked Polaris application and project and a shared `no-project` folder, with an errors-only `hook-error.log`
+- `BLACKDUCK_HOOK_LOG_LEVEL` (`error`, `warn`, `info`, `debug`; default `info`) sets how much the hook logs
+- At `info` the log records the result of each hook event, Stop and turn, and each Sigma install and scan, without code, finding text or prompt text; `debug` adds how each result was reached and Sigma's full output
+- Lock faults, uncovered files, failed snapshots and failed installs are logged at `warn` and `error`
+
+### Removed
+- `BLACKDUCK_SAST_DEBUG` and the debug log it wrote to the OS temp folder; use `BLACKDUCK_HOOK_LOG_LEVEL=debug`
+- `BLACKDUCK_AGENTIC_HOOK_LOG`; the outcome feed is now set with `BLACKDUCK_SAST_OUTCOMES_FILE`
 
 ## [1.0.0] - 2026-10-07
 ### Added

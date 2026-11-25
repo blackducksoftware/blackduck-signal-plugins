@@ -81,9 +81,11 @@ test('lifecycle: a prompt turn with an edit and a let-through Stop reads start t
   const lines = c.lines();
   const info = lines.filter((l) => l.level === 'INFO').map((l) => l.msg);
   assert.match(info[0]!, /^session start source=startup workspace=\S+ project=none server=-$/);
-  assert.equal(info[1], 'turn 1 started (prompt p1)');
-  assert.match(info.at(-1)!, /^turn 1 ended: stops=1 blocked=no scanned=1 findings=0 not_analysed=0 deferred=0$/);
-  const fromStart = (l: Line) => l.msg.startsWith('session start') || l.msg.startsWith('SessionStart: ');
+  const started = info.indexOf('turn 1 started (prompt p1)');
+  assert.ok(started > 0, 'the turn starts after the session start');
+  assert.ok(info.findIndex((m) => m.startsWith('Write ')) > started, 'the edit result is inside the turn');
+  assert.match(info.at(-1)!,/^turn 1 ended: stops=1 blocked=no scanned=1 findings=0 not_analysed=0 deferred=0$/);
+  const fromStart = (l: Line) => l.msg.startsWith('session start') || l.msg.startsWith('SessionStart: ') || l.msg.startsWith('Sigma install ');
   for (const l of lines) assert.equal(l.turn, fromStart(l) ? '-' : '1', l.msg);
   for (const l of lines) assert.equal(l.session, SESSION);
 });
@@ -104,7 +106,7 @@ test('lifecycle: a blocked Stop and its re-check are one turn', async () => {
   const ended = lines.filter((l) => /^turn \d+ ended/.test(l.msg));
   assert.deepEqual(
     ended.map((l) => `${l.turn} ${l.msg}`),
-    ['1 turn 1 ended: stops=2 blocked=yes scanned=1 findings=0 not_analysed=0 deferred=0'],
+    ['1 turn 1 ended: stops=2 blocked=yes scanned=2 findings=0 not_analysed=0 deferred=0'],
   );
   assert.ok(!lines.some((l) => l.msg.includes('prompt changed')));
 });
@@ -114,7 +116,7 @@ test('lifecycle: a turn without a prompt, and an interrupted turn, are opened an
   await handle(c.write('app.js'), c.deps);
   let lines = c.lines();
   assert.equal(lines[0]!.msg, 'turn 1 started without a prompt (first event: PostToolUse)', 'before the event’s other entries');
-  assert.ok(lines.slice(1).length > 0 && lines.slice(1).every((l) => l.msg.startsWith('PostToolUse: ')));
+  assert.ok(lines.slice(1).length > 0 && lines.slice(1).every((l) => l.msg.startsWith('PostToolUse: ') || /^Write \S+: /.test(l.msg)));
 
   const at = (msg: string) => c.lines().findIndex((l) => l.msg === msg);
   await handle(c.event('UserPromptSubmit', { prompt_id: 'p2' }), c.deps);
@@ -145,7 +147,7 @@ test('lifecycle: subagent entries name the agent', async () => {
   await handle(c.write('c.js', { prompt_id: 'p1' }), c.deps);
 
   const lines = c.lines();
-  const about = (name: string) => lines.filter((l) => l.msg.includes(`/${name} `));
+  const about = (name: string) => lines.filter((l) => l.msg.includes(`/${name}: `));
   for (const name of ['a.js', 'b.js', 'c.js']) assert.ok(about(name).length > 0, name);
   for (const l of [...about('a.js'), ...about('c.js')]) assert.equal(l.agent, 'main', l.msg);
   for (const l of about('b.js')) assert.equal(l.agent, 'Explore(a1)', l.msg);
@@ -221,10 +223,10 @@ test("lifecycle: the background install logs to its session's log set", async ()
   assert.equal(run.status, 0, run.stderr);
   assert.deepEqual(sets(home), [PROJECT_SET]);
   const lines = parse(readLogs(home, PROJECT_SET));
-  assert.ok(lines.some((l) => /^SigmaInstall installed /.test(l.msg)), lines.map((l) => l.msg).join('\n'));
+  assert.ok(lines.some((l) => l.level === 'INFO' && /^Sigma install: installed /.test(l.msg)), lines.map((l) => l.msg).join('\n'));
   for (const l of lines) {
     assert.deepEqual([l.session, l.turn, l.agent], ['S1', '-', 'install'], l.msg);
-    assert.match(l.msg, /^SigmaInstall /);
+    assert.match(l.msg, /^Sigma install/);
   }
 
   const spawned: string[][] = [];

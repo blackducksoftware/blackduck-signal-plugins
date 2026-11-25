@@ -366,7 +366,7 @@ test('debug log shows the ranges recorded by PostToolUse', async () => {
   assert.match(log, /session=S1/);
   assert.match(log, /Edit/);
   assert.match(log, /app\.js/);
-  assert.match(log, /recorded 3-3/);
+  assert.match(log, /PostToolUse: Edit \S+app\.js: ranges 3-3/);
 });
 
 test('debug log explains why an edit was ignored', async () => {
@@ -375,7 +375,7 @@ test('debug log explains why an edit was ignored', async () => {
   assert.match(logged(t), /skipped.*not a code file/i);
 
   await handle(post(t.cwd, 'Bash', { command: 'ls' }), debugDeps(t));
-  assert.match(logged(t), /Bash skipped.*no snapshot/i);
+  assert.match(logged(t), /Bash \S+: no window to close/);
 
   await handle(post(t.cwd, 'Edit', { file_path: t.file, new_string: 'not in file' }), debugDeps(t));
   assert.match(logged(t), /skipped.*no changed lines/i);
@@ -400,7 +400,7 @@ test('debug log shows the Stop scan and its outcome', async () => {
 test('debug log records a clean stop, a sigma failure, and the round cap', async () => {
   const t = setup();
   assert.deepEqual(await handle(stop(t.cwd), debugDeps(t)), {});
-  assert.match(logged(t), /no edits recorded/i);
+  assert.match(logged(t), /Stop: decision=allow files=0 scanned=0 findings=0 /);
 
   await handle(post(t.cwd, 'Edit', { file_path: t.file, new_string: 'line2' }), t.deps);
   t.setResult({ status: 'error', detail: 'license expired' });
@@ -411,7 +411,7 @@ test('debug log records a clean stop, a sigma failure, and the round cap', async
   t.setResult({ status: 'ok', issues: [issue()] });
   for (let i = 0; i < 3; i++) await handle(stop(t.cwd), t.deps);
   await handle(stop(t.cwd), debugDeps(t));
-  assert.match(logged(t), /round cap/i);
+  assert.match(logged(t), /Stop: decision=allow files=1 scanned=0 findings=0 not_analysed=0 deferred=0 round=3\/3 cap reached/);
 });
 
 test('debug log records SessionStart cleanup', async () => {
@@ -1022,15 +1022,19 @@ test('hook: the debug log holds the Sigma path, console output and result JSON',
   const text = readLogs(fx.home);
   const log = text.split('\n');
   const line = (re: RegExp) => log.filter((l) => re.test(l));
-  assert.equal(line(new RegExp(`Stop: Sigma sigma ${fx.sigma.replaceAll('.', '\\.')} source override stage sigma-execution@0\\.0\\.13 requested 1`)).length, 1);
+  assert.equal(line(new RegExp(`Stop: Sigma batch: ${fx.sigma.replaceAll('.', '\\.')} source override stage sigma-execution@0\\.0\\.13 requested 1`)).length, 1);
+  assert.equal(line(/\[INFO\] session=- turn=- agent=main Sigma scan: sigma=\S+ source=override given=1 scanned=1 findings=1 exit=0\/0 status=ok in \d+ ms$/).length, 1);
   // Each line of the console output is its own prefixed log line.
   const prefixed = /^\S+ \S+ \[DEBUG\] session=- turn=- agent=main /;
-  for (const re of [/Stop: Sigma console /, /Identified$/, /│JavaScript│ +1│$/, /Found 1 issues in 1 second$/]) {
+  for (const re of [/Stop: Sigma console stdout:$/, /Identified$/, /│JavaScript│ +1│$/, /Found 1 issues in 1 second$/]) {
     const found = line(re);
     assert.equal(found.length, 1, String(re));
     assert.match(found[0]!, prefixed, String(re));
   }
-  assert.equal(line(/Stop: Sigma result \{"issues":\{"issues":\[\{"check_id":"os_cmd_injection_core_javascript"/).length, 1, 'result JSON on one line');
+  // The result follows its heading on lines of its own, in full.
+  const heading = log.findIndex((l) => /Stop: Sigma result:$/.test(l));
+  assert.ok(heading >= 0, 'result heading');
+  assert.match(log[heading + 1]!, /^\S+ \S+ \[DEBUG\] session=- turn=- agent=main \{"issues":\{"issues":\[\{"check_id":"os_cmd_injection_core_javascript"/);
   assert.doesNotMatch(text, /tok-SECRET-789/);
 });
 

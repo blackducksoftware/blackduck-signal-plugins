@@ -130,7 +130,8 @@ export type SigmaResolution =
   | { path: string; source: 'override' }
   | { path: string; version: string; source: 'installed' }
   | { path: string; version: string; source: 'fallback'; warning: string }
-  | { missing: string[]; failures: string[] }
+  /** `installDetail` is the failed install's recorded detail, which `failures` also quotes; a log keeps it at DEBUG. */
+  | { missing: string[]; failures: string[]; installDetail?: string }
   | { pending: 'installing' | 'not_installed'; waitedMs: number };
 
 /** Injectable dependencies of `handle`. */

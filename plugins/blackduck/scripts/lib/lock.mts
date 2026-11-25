@@ -2,7 +2,9 @@ import { mkdir, open, rm, stat } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
-export type LockOptions = { staleMs?: number; timeoutMs?: number; log?: (msg: string) => Promise<void> };
+/** The part of a hook logger a lock needs. */
+export type LockLogger = { warn(msg: string): Promise<void>; debug(msg: string): Promise<void> };
+export type LockOptions = { staleMs?: number; timeoutMs?: number; logger?: LockLogger };
 
 const STALE_MS = 10_000;
 const TIMEOUT_MS = 5_000;
@@ -16,8 +18,12 @@ const jitter = () => 5 + Math.floor(Math.random() * 46);
 export async function withLock<T>(path: string, fn: () => Promise<T>, opts: LockOptions = {}): Promise<T> {
   const lock = `${path}.lock`;
   const staleMs = opts.staleMs ?? STALE_MS;
-  const deadline = Date.now() + (opts.timeoutMs ?? TIMEOUT_MS);
+  const timeoutMs = opts.timeoutMs ?? TIMEOUT_MS;
+  const started = Date.now();
+  const deadline = started + timeoutMs;
   let held = false;
+  // Set at the first contention: a wait is time spent behind another holder, not the time to create the folder.
+  let contendedAt: number | null = null;
   await mkdir(dirname(lock), { recursive: true }).catch(() => {});
   for (;;) {
     try {
@@ -27,21 +33,24 @@ export async function withLock<T>(path: string, fn: () => Promise<T>, opts: Lock
     } catch (err) {
       // Anything but contention (a read-only folder, say) cannot be waited out.
       if ((err as NodeJS.ErrnoException).code !== 'EEXIST') {
-        await opts.log?.(`lock unavailable on ${path}`);
+        await opts.logger?.warn(`lock unavailable on ${path} (${(err as NodeJS.ErrnoException).code ?? 'unknown'}); ran unlocked`);
         break;
       }
+      contendedAt ??= Date.now();
     }
     const mtime = await stat(lock).then((s) => s.mtimeMs, () => null);
     if (mtime !== null && Date.now() - mtime > staleMs) {
       await rm(lock, { force: true });
+      await opts.logger?.debug(`stale lock taken over on ${path}`);
       continue;
     }
     if (Date.now() >= deadline) {
-      await opts.log?.(`lock timeout on ${path}`);
+      await opts.logger?.warn(`lock timeout on ${path} after ${Date.now() - started} ms; ran unlocked`);
       break;
     }
     await sleep(jitter());
   }
+  if (held && contendedAt !== null) await opts.logger?.debug(`lock waited ${Date.now() - contendedAt} ms on ${path}`);
   try {
     return await fn();
   } finally {

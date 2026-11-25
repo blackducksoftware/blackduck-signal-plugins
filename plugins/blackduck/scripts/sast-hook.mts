@@ -5,10 +5,10 @@ import { spawn, type SpawnOptions } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dispatch, errorMessage, logSetFor, workspaceRoot, type HookInput, type HookOutput } from './lib/claude-code.mts';
-import { createLogger } from './lib/log.mts';
+import { createLogger, errorSummary } from './lib/log.mts';
 import { runSigmaBatch as defaultRunSigmaBatch } from './lib/sigma.mts';
 import { defaultSigmaNote, installSigma, readScanLink } from './lib/sigma-install.mts';
-import type { HookDeps } from './lib/types.mts';
+import type { Env, HookDeps } from './lib/types.mts';
 
 export const INSTALL_FLAG = '--install-sigma';
 
@@ -73,17 +73,22 @@ async function main() {
   process.stdout.write(`${JSON.stringify(output)}\n`);
 }
 
-async function installMain(root: string | undefined, session: string | undefined) {
-  const env = process.env;
+/** The detached install: its entries go to the session's log set, with the session but no turn. Never rejects. */
+export async function installMain(
+  root: string | undefined,
+  session: string | undefined,
+  deps: { env?: Env; installSigma?: typeof installSigma } = {},
+): Promise<void> {
+  const env = deps.env ?? process.env;
+  const install = deps.installSigma ?? installSigma;
   const link = root ? await readScanLink(env, root).catch(() => null) : null;
-  // The install outlives the turn, so its entries carry the session but no turn.
   const logger = createLogger(env, logSetFor(env, link), { session: session || undefined, agent: 'install' });
-  const log = (msg: string) => logger.debug(`SigmaInstall ${msg}`);
   try {
-    if (root) await installSigma(env, root, log);
-    else await log('no workspace root given');
+    if (root) await install(env, root, logger);
+    else await logger.error('Sigma install not run: no workspace root given');
   } catch (err) {
-    await log(`install crashed: ${err instanceof Error ? err.message : err}`);
+    await logger.error(`Sigma install crashed: ${errorSummary(err)}`);
+    await logger.debug(`error message: ${errorMessage(err)}`);
   }
 }
 

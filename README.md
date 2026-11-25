@@ -61,6 +61,25 @@ export POLARIS_SERVER_URL="https://your-polaris-instance.com"
 export POLARIS_ACCESS_TOKEN="your-access-token"
 ```
 
+## Hook logs
+
+The security hook keeps a log of what it did in each Claude Code session, so you can see what it scanned and why a Stop was or was not blocked.
+
+**Where.** Logs are under `<BLACKDUCK_HOME or ~/.blackduck>/hook/logs/`. Each Polaris application and project that `/scan` has linked a workspace to has its own folder, `<application>--<project>--<hash>/`. Sessions in a workspace that is not linked share the `no-project/` folder.
+
+**Files.** Each folder holds:
+- `hook.log`, every entry at or above the log level;
+- `hook-error.log`, errors only;
+- up to five rotated copies of each, gzipped, made when a file reaches 20 MB.
+
+A folder with no writes for a year is removed.
+
+**Level.** Set `BLACKDUCK_HOOK_LOG_LEVEL` to `error`, `warn`, `info` or `debug`. The default is `info`, which records the result of each hook event, each Stop and each turn, and the outcome of each Sigma install and scan, using only paths, counts and statuses. `debug` adds how each result was reached, including Sigma's full console output and result.
+
+A `debug` log can hold the code that was scanned and any credentials in it. Review it before you share it.
+
+**Outcome feed.** `BLACKDUCK_SAST_OUTCOMES_FILE`, set to an absolute path, names a file to which the hook appends one JSON line for each finding it showed Claude and how it ended. It is separate from the logs above.
+
 ## Version History
 
 See [CHANGELOG.md](CHANGELOG.md) for detailed version history and changes.

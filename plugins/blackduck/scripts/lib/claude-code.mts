@@ -110,7 +110,7 @@ async function openLog(input: HookInput, deps: HookDeps, event: string): Promise
       const r = startEvent(s, { event, promptId: input.prompt_id, source: input.source });
       const from = s.set !== undefined && s.set !== name ? { name: s.set, set: previousSet(s) } : null;
       return { next: { ...r.next, set: name, project }, result: { ...r, from } };
-    });
+    }, { logger: base });
     const logger = base.with({ turn: step.turn });
     await writeEntries(base, step.entries);
     if (step.from) {
@@ -196,16 +196,17 @@ async function onSessionStart(input: HookInput, deps: HookDeps, logger: Logger):
   const cleared = input.source === 'startup' || input.source === 'clear';
   if (cleared) await clearSession(ws.key, deps.base);
   await pruneStale(STALE_STATE_MS, deps.base);
-  await ws.log(`source=${input.source ?? '-'} ${cleared ? 'cleared own state' : 'kept state'}, pruned stale`);
+  await logger.debug(`source=${input.source ?? '-'} ${cleared ? 'cleared own state' : 'kept state'}, pruned stale`);
   if (sanitize(deps.env.BLACKDUCK_SIGMA_PATH)) {
-    await ws.log('Sigma install skipped: BLACKDUCK_SIGMA_PATH is set');
+    await logger.info('Sigma install skipped: BLACKDUCK_SIGMA_PATH is set');
   } else {
     // Not awaited: a cold install takes about 16 s.
     deps.startInstall(ws.root, input.session_id);
-    await ws.log('Sigma install started in the background');
+    await logger.info('Sigma install started in the background');
   }
   const note = await deps.sigmaNote(ws.root).catch(async (err) => {
-    await ws.log(`sigma note failed: ${err instanceof Error ? err.message : err}`);
+    await logger.warn(`sigma note failed: ${errorSummary(err)}`);
+    await logger.debug(`error message: ${errorMessage(err)}`);
     return null;
   });
   return { systemMessage: [SESSION_BANNER, note, ws.git ? null : GIT_SCAN_OFF].filter(Boolean).join(' ') };
@@ -223,22 +224,21 @@ function windowMeta(input: HookInput): Record<string, string> {
 
 async function onBashPre(input: HookInput, deps: HookDeps, logger: Logger): Promise<HookOutput> {
   const ws = await workspace(input, deps, logger);
-  await beginWindow({ ...ws, log: (m) => ws.log(`Bash ${m}`) }, windowId(input), windowMeta(input));
+  await beginWindow(ws, windowId(input), windowMeta(input));
   return {};
 }
 
 // Also runs for PostToolUseFailure: a command that exits non-zero has still changed files.
 async function onBashPost(input: HookInput, deps: HookDeps, logger: Logger): Promise<HookOutput> {
   const ws = await workspace(input, deps, logger);
-  const log = { ...ws, log: (m: string) => ws.log(`Bash ${m}`) };
   const task = input.tool_response?.backgroundTaskId;
   if (typeof task === 'string' && task !== '') {
     const meta: Record<string, string> = { background: task };
     if (typeof input.tool_input?.command === 'string') meta.command = input.tool_input.command;
-    await markBackground(log, windowId(input), meta);
+    await markBackground(ws, windowId(input), meta);
     return {};
   }
-  await endWindow(log, windowId(input));
+  await endWindow(ws, windowId(input));
   return {};
 }
 
@@ -259,21 +259,28 @@ export function runningTasks(input: HookInput): Running {
 async function onEditWrite(input: HookInput, deps: HookDeps, logger: Logger): Promise<HookOutput> {
   const { tool_name: tool, tool_input: args = {}, cwd } = input;
   const ws = await workspace(input, deps, logger);
-  const log = ws.log;
-  if (tool !== 'Edit' && tool !== 'Write') return log(`skipped: tool ${tool}`).then(() => ({}));
-  if (!args.file_path) return log(`skipped: ${tool} without file_path`).then(() => ({}));
+  // One INFO result per event: `<tool> <file|->: …`. The file is `-` when the event names none.
+  const result = async (file: string, text: string): Promise<HookOutput> => {
+    await logger.info(`${tool ?? '-'} ${file}: ${text}`);
+    return {};
+  };
+  if (tool !== 'Edit' && tool !== 'Write') return result('-', `skipped (tool ${tool ?? '-'})`);
+  if (!args.file_path) return result('-', 'skipped (no file_path)');
   const file = await real(isAbsolute(args.file_path) ? args.file_path : resolve(cwd, args.file_path));
   if (isManifestFile(file)) {
     await recordManifest(ws.key, file, deps.base);
-    return log(`${file} is a dependency file; noted for the stop notice`).then(() => ({}));
+    return result(file, 'dependency file noted');
   }
-  if (!isCodeFile(file)) return log(`skipped: ${file} is not a code file`).then(() => ({}));
+  if (!isCodeFile(file)) return result(file, 'skipped (not a code file)');
 
   const after = await readFile(file, 'utf8').catch(() => null);
   const response = input.tool_response ?? {};
   const original = typeof response.originalFile === 'string' ? response.originalFile : null;
   const patch = response.structuredPatch;
-  const done = (ranges: Range[], how: string) => log(`${tool} ${file} recorded ${spans(ranges) || 'no new lines'} (${how})`).then(() => ({}));
+  const done = async (ranges: Range[], how: string) => {
+    await logger.debug(`${tool} ${file}: ranges ${spans(ranges) || 'none'}`);
+    return result(file, `recorded (${how})`);
+  };
 
   if (isValidPatch(patch)) {
     const { hunks, ranges } = hunksFromPatch(patch);
@@ -281,16 +288,16 @@ async function onEditWrite(input: HookInput, deps: HookDeps, logger: Logger): Pr
     await recordContentChange(ws, file, original, after ?? '', { hunks, added: ranges });
     return done(ranges, 'ranges from patch');
   }
-  if (Array.isArray(patch) && patch.length > 0) await log(`${tool} ${file} patch shape not recognised`);
+  if (Array.isArray(patch) && patch.length > 0) await logger.debug(`${tool} ${file}: patch shape not recognised`);
 
   const git = await usesGit(ws);
   if (git && after !== null) {
     if (original !== null && (await recordContentChange(ws, file, original, after))) {
-      return log(`${tool} ${file} recorded (ranges from git diff)`).then(() => ({}));
+      return result(file, 'recorded (ranges from git diff)');
     }
     const baseContent = original === null ? await recordBaseContent(ws, file) : null;
     if (baseContent !== null && (await recordContentChange(ws, file, baseContent, after))) {
-      return log(`${tool} ${file} recorded (ranges from git diff (record base))`).then(() => ({}));
+      return result(file, 'recorded (ranges from git diff (record base))');
     }
   }
 
@@ -298,10 +305,10 @@ async function onEditWrite(input: HookInput, deps: HookDeps, logger: Logger): Pr
   if (tool === 'Write') {
     ranges = rangesForWrite(args.content ?? '');
   } else {
-    if (after === null) return log(`skipped: cannot read ${file}`).then(() => ({}));
+    if (after === null) return result(file, 'skipped (cannot read)');
     ranges = rangesForEdit(after, args.new_string ?? '');
   }
-  if (ranges.length === 0) return log(`skipped: ${tool} ${file} has no changed lines to track`).then(() => ({}));
+  if (ranges.length === 0) return result(file, 'skipped (no changed lines)');
   await recordSearchedChange(ws, file, ranges, after);
   return done(ranges, 'ranges from content search');
 }
@@ -309,16 +316,14 @@ async function onEditWrite(input: HookInput, deps: HookDeps, logger: Logger): Pr
 async function onStop(input: HookInput, deps: HookDeps, logger: Logger): Promise<HookOutput> {
   const ws = await workspace(input, deps, logger);
   await logger.debug(`stop (continuation: ${input.stop_hook_active === true})`);
-  const runSigmaBatch: HookDeps['runSigmaBatch'] = (paths, opts) => deps.runSigmaBatch(paths, { ...opts, log: (m) => logger.debug(`Sigma ${m}`) });
+  const runSigmaBatch: HookDeps['runSigmaBatch'] = (paths, opts) => deps.runSigmaBatch(paths, { ...opts, log: logger });
   const decision = await decide(ws, { runSigmaBatch, now: deps.now }, input.cwd, runningTasks(input));
   const blocked = 'decision' in decision;
   if (input.session_id) {
-    const s = decision.summary;
-    const counts = `scanned=${s?.scanned ?? 0} findings=${s?.findings ?? 0} not_analysed=${s?.notAnalysed ?? 0} deferred=${s?.deferred ?? 0}`;
     const entries = await updateTurn(deps.env, input.session_id, (state) => {
-      const r = endStop(state, blocked, counts);
+      const r = endStop(state, blocked, decision.summary);
       return { next: r.next, result: r.entries };
-    }).catch(() => []);
+    }, { logger }).catch(() => []);
     await writeEntries(logger, entries);
   }
   if ('decision' in decision) return { decision: 'block', reason: decision.reason };
