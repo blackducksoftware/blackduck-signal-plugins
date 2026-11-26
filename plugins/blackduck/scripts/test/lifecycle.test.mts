@@ -254,7 +254,7 @@ test("lifecycle: the background install logs to its session's log set", async ()
   const bridgeDir = join(home, 'mcp', 'bridge', `bridge-cli-thin-client-3.0.199-${platformSuffix()}`);
   mkdirSync(bridgeDir, { recursive: true });
   writeFileSync(join(home, 'mcp', 'bridge', '.bridge-version'), '3.0.199');
-  const wf = join(home, 'mcp', 'innerloop', 'workflows', 'polaris-install-tools', 'versions', '0.0.17');
+  const wf = join(home, 'mcp', 'innerloop', 'workflows', 'polaris-install-tools', 'versions', '0.0.22');
   mkdirSync(wf, { recursive: true });
   writeFileSync(join(wf, 'workflow.json'), '{}');
   fakeBridge(bridgeDir, { out: JSON.stringify({ data: { sigma: { execution: { path: sigma }, id: 'sigma:2026.9.1', exitCode: 0 } } }) });

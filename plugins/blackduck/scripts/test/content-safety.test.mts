@@ -92,7 +92,7 @@ test('content safety: seeded credentials, code and prompt text stay out of INFO,
   const file = (name: string) => join(root, name);
   const fx = scanFixture({ result: result(file('app.js')), console: CONSOLE, consoleErr: `stderr ${CRED} ${CODE}\n` });
   const bridgeDir = dirname(fx.bridge.path);
-  const wf = join(fx.home, 'mcp', 'innerloop', 'workflows', 'polaris-install-tools', 'versions', '0.0.17');
+  const wf = join(fx.home, 'mcp', 'innerloop', 'workflows', 'polaris-install-tools', 'versions', '0.0.22');
   mkdirSync(wf, { recursive: true });
   writeFileSync(join(wf, 'workflow.json'), '{}');
 
@@ -151,7 +151,8 @@ test('content safety: seeded credentials, code and prompt text stay out of INFO,
   await handle(ev('SessionStart', { source: 'resume' }), deps({ sigmaNote: async () => Promise.reject(new Error(boomText)) }));
   await installMain(root, SESSION, { env, installSigma: async () => Promise.reject(new Error(boomText)) });
 
-  // Bridge output: the install fails with the seeds in its output, and the next Stop finds no Sigma and no earlier good one.
+  // Bridge output: the install fails with the seeds in its output, the first ERROR line (the record's failure detail) carries
+  // two of them and the last line none, and the next Stop finds no Sigma and no earlier good one.
   const noSigma: Env = { ...env };
   delete noSigma.BLACKDUCK_SIGMA_PATH;
   bridge({
@@ -160,9 +161,10 @@ test('content safety: seeded credentials, code and prompt text stay out of INFO,
     stdout: [
       `GET https://dl.example/sigma?Signature=${CRED}`,
       `polaris.accessToken = ****${CRED}`,
+      `ERROR install ${CRED} ${CODE}`,
       `token ${ENVCRED}`,
       `code ${CODE}`,
-      `last line ${CRED} ${CODE}`,
+      'Adapter failed',
     ].join('\n') + '\n',
   });
   const install = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', hookScript, INSTALL_FLAG, root, SESSION], {
