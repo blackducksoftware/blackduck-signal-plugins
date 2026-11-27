@@ -1,10 +1,13 @@
-import { test } from 'node:test';
+import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, mkdtempSync, existsSync } from 'node:fs';
+import fs, { chmodSync, mkdirSync, mkdtempSync, existsSync, readdirSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { captureLogger } from './helpers/capture-logger.mts';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { stateDir, storeDir, recordEdit, listEdits, clearSession, bumpStopCycles, getStopCycles } from '../lib/state.mts';
+import {
+  stateDir, storeDir, recordEdit, listEdits, clearSession, bumpStopCycles, getStopCycles, stateRoot, checkStateRoot, writeEditUnlocked,
+} from '../lib/state.mts';
 
 const base = () => mkdtempSync(join(tmpdir(), 'bd-state-test-'));
 
@@ -401,4 +404,70 @@ test('updateTracked is a locked load-modify-save', async () => {
   const b = base();
   await updateTracked('/work/a', () => ({ fp: { file: 'f' } }) as never, b);
   assert.deepEqual(Object.keys(await loadTracked('/work/a', b)), ['fp']);
+});
+
+test('stateRoot resolves under the Black Duck home', () => {
+  assert.equal(stateRoot({ BLACKDUCK_HOME: '/h' }), join('/h', 'hook', 'state'));
+  const fallback = join(homedir(), '.blackduck', 'hook', 'state');
+  for (const v of [undefined, '', '  ', '${user_config.blackduck_home}']) assert.equal(stateRoot({ BLACKDUCK_HOME: v }), fallback, String(v));
+});
+
+test('pruneStale removes old scratch and probe leftovers', async () => {
+  const b = base();
+  const past = new Date(Date.now() - 3 * 24 * 3600 * 1000);
+  for (const name of ['blackduck-sigma-tmp-old', 'blackduck-sigma-probe-old.tmp']) {
+    if (name.endsWith('.tmp')) writeFileSync(join(b, name), 'probe');
+    else mkdirSync(join(b, name));
+    utimesSync(join(b, name), past, past);
+  }
+  mkdirSync(join(b, 'blackduck-sigma-tmp-new'));
+  writeFileSync(join(b, 'blackduck-sigma-probe-new.tmp'), 'probe');
+  await pruneStale(24 * 3600 * 1000, b);
+  assert.deepEqual(readdirSync(b).sort(), ['blackduck-sigma-probe-new.tmp', 'blackduck-sigma-tmp-new']);
+});
+
+test('checkStateRoot reports whether the root can be written', async () => {
+  const parent = base();
+  const root = join(parent, 'state');
+  assert.deepEqual(await checkStateRoot(root), { ok: true });
+  assert.ok(existsSync(root));
+  if (process.platform !== 'win32') assert.equal(statSync(root).mode & 0o077, 0);
+  assert.deepEqual(readdirSync(root), []);
+
+  const blocked = join(parent, 'blocked');
+  writeFileSync(blocked, 'a file');
+  const failed = await checkStateRoot(blocked);
+  assert.equal(failed.ok, false);
+  assert.ok(!failed.ok && failed.code.length > 0);
+
+  const calls: string[] = [];
+  const reject = (name: string) => async () => {
+    calls.push(name);
+    throw Object.assign(new Error(name), { code: 'EACCES' });
+  };
+  const rmMock = mock.method(fs.promises, 'rm', reject('rm'));
+  const chmodMock = mock.method(fs.promises, 'chmod', reject('chmod'));
+  syncBuiltinESMExports();
+  try {
+    assert.deepEqual(await checkStateRoot(root, { chmod: true }), { ok: true });
+  } finally {
+    rmMock.mock.restore();
+    chmodMock.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.deepEqual(calls.sort(), ['chmod', 'rm']);
+  const [probe] = readdirSync(root);
+  assert.ok(probe!.startsWith('blackduck-sigma-probe-'));
+  assert.ok(statSync(join(root, probe!)).size > 0);
+});
+
+test('a failed state write leaves no temporary file', async () => {
+  const b = base();
+  const record = (file: string) => ({ file, ranges: [{ start: 1, end: 2 }] });
+  await writeEditUnlocked('/work/a', record('/work/a/kept.js'), b);
+  mkdirSync(editPath('/work/a', '/work/a/x.js', b), { recursive: true });
+  await assert.rejects(writeEditUnlocked('/work/a', record('/work/a/x.js'), b));
+  const dir = join(stateDir('/work/a', b), 'edits');
+  assert.deepEqual(readdirSync(dir).filter((n) => n.endsWith('.tmp')), []);
+  assert.deepEqual(await listEdits('/work/a', b), [record('/work/a/kept.js')]);
 });

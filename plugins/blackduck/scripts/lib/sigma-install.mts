@@ -8,6 +8,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { blackduckHome, findBridge, mcpHome, requireWorkflow, runStage, sanitize, serverOrigin, type BridgeLookup, type StageRun } from './bridge.mts';
 import { isStale, withInstallLock, type InstallLockOptions } from './install-lock.mts';
 import { noLogger, type Logger } from './log.mts';
+import { stateRoot } from './state.mts';
 import type { Env, InstallOutcome, SigmaResolution } from './types.mts';
 
 /** The start of the no-Sigma failure that quotes the failed install's detail; a log writes this alone above DEBUG. */
@@ -194,7 +195,7 @@ export async function installSigma(env: Env, workspaceRoot: string, logger: Logg
         await logger.debug(`Sigma install: bridge ${bridge.path} (${bridge.version}) stage ${stage} server ${serverOrigin(serverUrl)}`);
         await logger.debug(link ? `Sigma install: mode linked ${link.applicationName}/${link.projectName}` : 'Sigma install: mode default (no /scan link)');
         const timeoutMs = opts.timeoutMs ?? INSTALL_TIMEOUT_MS;
-        const run = await runStage(bridge.path, stage, data, { env, timeoutMs, secretEnv: { BRIDGE_polaris_accessToken: token } });
+        const run = await runStage(bridge.path, stage, data, { env, timeoutMs, scratchRoot: stateRoot(env), secretEnv: { BRIDGE_polaris_accessToken: token } });
         const found = await installedSigma(run, env);
         if (found) {
           const { path, version } = found;

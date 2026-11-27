@@ -4,8 +4,9 @@ import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { platformSuffix } from '../lib/bridge.mts';
+import { stateRoot } from '../lib/state.mts';
 import { snapshot, takeOverStale, withInstallLock } from '../lib/install-lock.mts';
 import { defaultKey, defaultSigmaNote, installLockPath, installSigma, readScanLink, recordKey, recordPath, resolveSigma, scanLinkPath } from '../lib/sigma-install.mts';
 import type { Env } from '../lib/types.mts';
@@ -103,6 +104,10 @@ test("sigma-install: installSigma sends the link's application and project, with
   });
   assert.doesNotMatch(call.input, /version|toolIds|onboarding|branch|accessToken/);
   assert.equal(call.token, TOKEN);
+  const folder = dirname(call.home);
+  assert.equal(dirname(folder), stateRoot(fx.env));
+  assert.ok(basename(folder).startsWith('blackduck-sigma-tmp-'));
+  assert.deepEqual(readdirSync(stateRoot(fx.env)).filter((n) => n.startsWith('blackduck-sigma-tmp-')), []);
 
   const key = recordKey('https://polaris.example', { ...LINK, branchName: '' });
   assert.equal(records(fx.env)[key].path, fx.sigma);

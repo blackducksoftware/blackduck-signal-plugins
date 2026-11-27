@@ -10,7 +10,7 @@ import { createLogger, errorSummary, removeIdleSets, setName, type Logger, type 
 import { isManifestFile } from './manifests.mts';
 import { mergeRanges, rangesForEdit, rangesForWrite } from './ranges.mts';
 import { readScanLink, type ScanLink } from './sigma-install.mts';
-import { clearSession, pruneStale, recordManifest, STALE_STATE_MS } from './state.mts';
+import { checkStateRoot, clearSession, pruneStale, recordManifest, STALE_STATE_MS } from './state.mts';
 import type { LockLogger } from './lock.mts';
 import { endStop, removeIdleSessions, startEvent, updateTurn, type TurnEntry, type TurnState } from './turn.mts';
 import type { Env, HookDeps, Hunk, Range } from './types.mts';
@@ -43,7 +43,12 @@ export type HookOutput = { decision?: 'block'; reason?: string; systemMessage?: 
 export const SESSION_BANNER = 'Black Duck: this session is protected. Platform security guardrails have been injected, and your changes are scanned for security issues.';
 export const GIT_SCAN_OFF = 'Git scanning is off (BLACKDUCK_SAST_DISABLE_GIT_SCAN): changes made by shell commands are not scanned; only Edit and Write changes are.';
 
-export const gitScanDisabled = (env: Env) =>
+export const stateNotWritable = (dir: string, code: string) =>
+  `Black Duck: the hook cannot write its state folder ${dir} (${code}), so changes in this session are not scanned.`;
+export const stopNotScanned = (dir: string, code: string) =>
+  `Black Duck: changes in this turn were not scanned: the hook cannot write its state folder ${dir} (${code}).`;
+
+export const gitScanDisabled =(env: Env) =>
   ['1', 'true'].includes(String(env.BLACKDUCK_SAST_DISABLE_GIT_SCAN ?? '').toLowerCase());
 
 const real = (path: string) => realpath(path).catch(() => resolve(path));
@@ -193,6 +198,7 @@ export function isValidPatch(patch: unknown): patch is PatchHunk[] {
 
 async function onSessionStart(input: HookInput, deps: HookDeps, logger: Logger): Promise<HookOutput> {
   const ws = await workspace(input, deps, logger);
+  const root = await checkStateRoot(ws.base, { chmod: true });
   const set = logger.set;
   const url = sanitize(deps.env.POLARIS_SERVER_URL);
   const project = set.kind === 'project' ? `${set.application}/${set.project}` : 'none';
@@ -200,10 +206,14 @@ async function onSessionStart(input: HookInput, deps: HookDeps, logger: Logger):
   // Not awaited: a year-long sweep, once per session start.
   void removeIdleSets(deps.env);
   void removeIdleSessions(deps.env);
-  const cleared = input.source === 'startup' || input.source === 'clear';
-  if (cleared) await clearSession(ws.key, deps.base);
-  await pruneStale(STALE_STATE_MS, deps.base);
-  await logger.debug(`source=${input.source ?? '-'} ${cleared ? 'cleared own state' : 'kept state'}, pruned stale`);
+  if (root.ok) {
+    const cleared = input.source === 'startup' || input.source === 'clear';
+    if (cleared) await clearSession(ws.key, ws.base);
+    await pruneStale(STALE_STATE_MS, ws.base);
+    await logger.debug(`source=${input.source ?? '-'} ${cleared ? 'cleared own state' : 'kept state'}, pruned stale`);
+  } else {
+    await logger.error(`state folder not writable (${root.code}): ${ws.base}`);
+  }
   if (sanitize(deps.env.BLACKDUCK_SIGMA_PATH)) {
     await logger.info('Sigma install skipped: BLACKDUCK_SIGMA_PATH is set');
   } else {
@@ -216,7 +226,7 @@ async function onSessionStart(input: HookInput, deps: HookDeps, logger: Logger):
     await logger.debug(`error message: ${errorMessage(err)}`);
     return null;
   });
-  return { systemMessage: [SESSION_BANNER, note, ws.git ? null : GIT_SCAN_OFF].filter(Boolean).join(' ') };
+  return { systemMessage: [SESSION_BANNER, root.ok ? null : stateNotWritable(ws.base, root.code), note, ws.git ? null : GIT_SCAN_OFF].filter(Boolean).join(' ') };
 }
 
 const windowId = (input: HookInput) => input.tool_use_id ?? 'none';
@@ -275,7 +285,7 @@ async function onEditWrite(input: HookInput, deps: HookDeps, logger: Logger): Pr
   if (!args.file_path) return result('-', 'skipped (no file_path)');
   const file = await real(isAbsolute(args.file_path) ? args.file_path : resolve(cwd, args.file_path));
   if (isManifestFile(file)) {
-    await recordManifest(ws.key, file, deps.base);
+    await recordManifest(ws.key, file, ws.base);
     return result(file, 'dependency file noted');
   }
   if (!isCodeFile(file)) return result(file, 'skipped (not a code file)');
@@ -323,6 +333,18 @@ async function onEditWrite(input: HookInput, deps: HookDeps, logger: Logger): Pr
 async function onStop(input: HookInput, deps: HookDeps, logger: Logger): Promise<HookOutput> {
   const ws = await workspace(input, deps, logger);
   await logger.debug(`stop (continuation: ${input.stop_hook_active === true})`);
+  const root = await checkStateRoot(ws.base);
+  if (!root.ok) {
+    await logger.error(`state folder not writable (${root.code}): ${ws.base}; Stop not scanned`);
+    if (input.session_id) {
+      const none = { scanned: 0, findings: 0, notAnalysed: 0, deferred: 0, capped: false };
+      await updateTurn(deps.env, input.session_id, (state) => {
+        const r = endStop(state, false, none);
+        return { next: r.next, result: r.entries };
+      }, { logger, after: (entries) => writeEntries(logger, entries) }).catch(() => {});
+    }
+    return { systemMessage: stopNotScanned(ws.base, root.code) };
+  }
   const runSigmaBatch: HookDeps['runSigmaBatch'] = (paths, opts) => deps.runSigmaBatch(paths, { ...opts, log: logger });
   const decision = await decide(ws, { runSigmaBatch, now: deps.now }, input.cwd, runningTasks(input));
   const blocked = 'decision' in decision;

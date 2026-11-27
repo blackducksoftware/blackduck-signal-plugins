@@ -20,7 +20,7 @@ import { changedManifests, snapshotManifests } from './manifest-snapshot.mts';
 import { addedLines, rangesForWrite, shiftRanges, mergeRanges } from './ranges.mts';
 import {
   bashDir, claimBashPre, listWindows, lockEdit, moveEdit, readEditUnlocked, recordChangeUnlocked, recordEditUnlocked,
-  recordFailure, recordManifest, removeEdit, saveBashPre, scopeKey, STALE_STATE_MS, storeDir, takeBashPre, updateBashPre,
+  recordFailure, recordManifest, removeEdit, saveBashPre, scopeKey, STALE_STATE_MS, stateRoot, storeDir, takeBashPre, updateBashPre,
   updateTracked, writeEditUnlocked, listEdits,
 } from './state.mts';
 import { flush, renameFile } from './tracking.mts';
@@ -32,8 +32,8 @@ export type Workspace = {
   root: string;
   key: string;
   session?: string;
-  /** State directory; defaults to the OS temp dir. */
-  base?: string;
+  /** State root; `stateRoot(env)` unless a test sets one. */
+  base: string;
   env: Env;
   /** False: treat the root as a non-git folder (no snapshot, no blob store, no recovery). */
   git: boolean;
@@ -50,7 +50,7 @@ export function openWorkspace(
     root,
     key: scopeKey(root, session),
     session,
-    base: opts.base,
+    base: opts.base ?? stateRoot(opts.env),
     env: opts.env,
     git: opts.git ?? true,
     logger: opts.logger ?? noLogger,
@@ -382,7 +382,7 @@ export async function recordContentChange(
   let own: { hunks: Hunk[]; added: Range[] } | null = hint ?? null;
   if (!own && before === null) own = { hunks: [], added: rangesForWrite(after) };
   if (!own) {
-    const hunks = await diffTexts(before ?? '', after);
+    const hunks = await diffTexts(before ?? '', after, ws.base);
     if (!hunks) return false;
     own = { hunks, added: addedLines(hunks) };
   }

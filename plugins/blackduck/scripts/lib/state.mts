@@ -1,14 +1,19 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { chmod, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { blackduckHome } from './bridge.mts';
 import { withLock, type LockLogger } from './lock.mts';
 import { mergeRanges, shiftRanges } from './ranges.mts';
-import type { EditRecord, Hunk, NotAnalysedReason, Range, Tracked, WindowPre, WorkspaceFailure } from './types.mts';
+import type { EditRecord, Env, Hunk, NotAnalysedReason, Range, Tracked, WindowPre, WorkspaceFailure } from './types.mts';
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 
 const DIR_PREFIX = 'blackduck-sigma-';
+
+const DIR_MODE = 0o700;
+
+/** The hook's state root under the Black Duck home. Never the OS temp folder. */
+export const stateRoot = (env: Env) => join(blackduckHome(env), 'hook', 'state');
 
 /** State folders, and command windows, untouched for this long are abandoned. */
 export const STALE_STATE_MS = 7 * 24 * 3600 * 1000;
@@ -20,23 +25,51 @@ export function scopeKey(workspace: string, sessionId?: string): string {
 }
 
 // One file per edited file, so parallel hooks never share a file.
-export function stateDir(workspace: string, base: string = tmpdir()): string {
+export function stateDir(workspace: string, base: string): string {
   return join(base, `${DIR_PREFIX}${sha(workspace).slice(0, 8)}`);
 }
 
 /** The session object store: snapshots and content blobs, kept until `pruneStale` removes the session folder. */
-export const storeDir = (workspace: string, base: string = tmpdir()) => join(stateDir(workspace, base), 'objects');
+export const storeDir = (workspace: string, base: string) => join(stateDir(workspace, base), 'objects');
 
-const editsDir = (workspace: string, base?: string) => join(stateDir(workspace, base), 'edits');
-const manifestsDir = (workspace: string, base?: string) => join(stateDir(workspace, base), 'manifests');
-const failuresDir = (workspace: string, base?: string) => join(stateDir(workspace, base), 'failures');
-const cyclesFile = (workspace: string, base?: string) => join(stateDir(workspace, base), 'stop-cycles');
-const trackedFile = (workspace: string, base?: string) => join(stateDir(workspace, base), 'tracked.json');
+const editsDir = (workspace: string, base: string) => join(stateDir(workspace, base), 'edits');
+const manifestsDir = (workspace: string, base: string) => join(stateDir(workspace, base), 'manifests');
+const failuresDir = (workspace: string, base: string) => join(stateDir(workspace, base), 'failures');
+const cyclesFile = (workspace: string, base: string) => join(stateDir(workspace, base), 'stop-cycles');
+const trackedFile = (workspace: string, base: string) => join(stateDir(workspace, base), 'tracked.json');
 
 async function writeAtomic(path: string, data: string): Promise<void> {
   const tmp = `${path}.${randomUUID()}.tmp`;
-  await writeFile(tmp, data);
-  await rename(tmp, path);
+  try {
+    await writeFile(tmp, data);
+    await rename(tmp, path);
+  } catch (err) {
+    await rm(tmp, { force: true }).catch(() => {});
+    throw err;
+  }
+}
+
+export type RootCheck = { ok: true } | { ok: false; code: string };
+
+/**
+ * Creates the root owner-only and writes and removes a small file in it. `chmod` re-applies the mode to an existing root.
+ * Only a failed mkdir or write counts as not writable. Never throws.
+ */
+export async function checkStateRoot(base: string, opts: { chmod?: boolean } = {}): Promise<RootCheck> {
+  const probe = join(base, `${DIR_PREFIX}probe-${randomUUID()}.tmp`);
+  try {
+    await mkdir(base, { recursive: true, mode: DIR_MODE });
+    // A few bytes, not an empty file, so a full disk or exhausted quota fails the write more often.
+    await writeFile(probe, 'probe');
+  } catch (err) {
+    await rm(probe, { force: true }).catch(() => {});
+    return { ok: false, code: (err as NodeJS.ErrnoException)?.code ?? 'unknown' };
+  }
+  // Neither failure means the root cannot be written: pruneStale sweeps a leftover probe,
+  // and a root owned by another user can still be writable.
+  if (opts.chmod) await chmod(base, DIR_MODE).catch(() => {});
+  await rm(probe, { force: true }).catch(() => {});
+  return { ok: true };
 }
 
 // Parsed file contents; unchecked, callers validate the shape.
@@ -48,26 +81,26 @@ const readJson = async (path: string): Promise<any> => {
   }
 };
 
-export const editPath = (workspace: string, file: string, base: string = tmpdir()) =>
+export const editPath = (workspace: string, file: string, base: string) =>
   join(editsDir(workspace, base), `${sha(file).slice(0, 16)}.json`);
 
 const isRecord = (r: any): r is EditRecord => r && typeof r.file === 'string' && Array.isArray(r.ranges);
 
 // ---- unlocked bodies: callers already hold the record's lock ----
 
-export async function readEditUnlocked(workspace: string, file: string, base: string = tmpdir()): Promise<EditRecord | null> {
+export async function readEditUnlocked(workspace: string, file: string, base: string): Promise<EditRecord | null> {
   const record = await readJson(editPath(workspace, file, base));
   return isRecord(record) ? record : null;
 }
 
 /** Replaces the record, which also clears its `warned` mark. */
-export async function writeEditUnlocked(workspace: string, record: EditRecord, base: string = tmpdir()): Promise<void> {
-  await mkdir(editsDir(workspace, base), { recursive: true });
+export async function writeEditUnlocked(workspace: string, record: EditRecord, base: string): Promise<void> {
+  await mkdir(editsDir(workspace, base), { recursive: true, mode: DIR_MODE });
   const { file, ranges, base: blob } = record;
   await writeAtomic(editPath(workspace, file, base), JSON.stringify(blob ? { file, ranges, base: blob } : { file, ranges }));
 }
 
-export async function recordEditUnlocked(workspace: string, file: string, ranges: Range[], base: string = tmpdir(), blob?: string): Promise<void> {
+export async function recordEditUnlocked(workspace: string, file: string, ranges: Range[], base: string, blob?: string): Promise<void> {
   const existing = await readEditUnlocked(workspace, file, base);
   await writeEditUnlocked(workspace, { file, ranges: mergeRanges([...(existing?.ranges ?? []), ...ranges]), base: blob ?? existing?.base }, base);
 }
@@ -77,7 +110,7 @@ export async function recordChangeUnlocked(
   file: string,
   hunks: Hunk[],
   added: Range[],
-  base: string = tmpdir(),
+  base: string,
   blob?: string,
 ): Promise<void> {
   const existing = await readEditUnlocked(workspace, file, base);
@@ -86,18 +119,18 @@ export async function recordChangeUnlocked(
   await writeEditUnlocked(workspace, { file, ranges: mergeRanges([...shiftRanges(earlier, hunks), ...added]), base: blob ?? existing?.base }, base);
 }
 
-export async function removeEditUnlocked(workspace: string, file: string, base: string = tmpdir()): Promise<void> {
+export async function removeEditUnlocked(workspace: string, file: string, base: string): Promise<void> {
   await rm(editPath(workspace, file, base), { force: true });
 }
 
 // ---- locked wrappers ----
 
 /** Runs `fn` holding the lock of `file`'s record. `fn` may call only unlocked bodies. */
-export function lockEdit<T>(workspace: string, file: string, fn: () => Promise<T>, base: string = tmpdir(), logger?: LockLogger): Promise<T> {
+export function lockEdit<T>(workspace: string, file: string, fn: () => Promise<T>, base: string, logger?: LockLogger): Promise<T> {
   return withLock(editPath(workspace, file, base), fn, { logger });
 }
 
-export function recordEdit(workspace: string, file: string, ranges: Range[], base: string = tmpdir(), blob?: string, logger?: LockLogger): Promise<void> {
+export function recordEdit(workspace: string, file: string, ranges: Range[], base: string, blob?: string, logger?: LockLogger): Promise<void> {
   return lockEdit(workspace, file, () => recordEditUnlocked(workspace, file, ranges, base, blob), base, logger);
 }
 
@@ -107,21 +140,21 @@ export function recordChange(
   file: string,
   hunks: Hunk[],
   added: Range[],
-  base: string = tmpdir(),
+  base: string,
   blob?: string,
   logger?: LockLogger,
 ): Promise<void> {
   return lockEdit(workspace, file, () => recordChangeUnlocked(workspace, file, hunks, added, base, blob), base, logger);
 }
 
-export function removeEdit(workspace: string, file: string, base: string = tmpdir(), logger?: LockLogger): Promise<void> {
+export function removeEdit(workspace: string, file: string, base: string, logger?: LockLogger): Promise<void> {
   return lockEdit(workspace, file, () => removeEditUnlocked(workspace, file, base), base, logger);
 }
 
 const sameRanges = (a: Range[], b: Range[]) => a.length === b.length && a.every((r, i) => r.start === b[i]!.start && r.end === b[i]!.end);
 
 /** Removes the record only if it still equals `listed` (same base and ranges). True when removed. */
-export function removeIfUnchanged(workspace: string, listed: EditRecord, base: string = tmpdir(), logger?: LockLogger): Promise<boolean> {
+export function removeIfUnchanged(workspace: string, listed: EditRecord, base: string, logger?: LockLogger): Promise<boolean> {
   return lockEdit(
     workspace,
     listed.file,
@@ -136,7 +169,7 @@ export function removeIfUnchanged(workspace: string, listed: EditRecord, base: s
   );
 }
 
-export async function listEdits(workspace: string, base: string = tmpdir()): Promise<EditRecord[]> {
+export async function listEdits(workspace: string, base: string): Promise<EditRecord[]> {
   let names;
   try {
     names = await readdir(editsDir(workspace, base));
@@ -152,7 +185,7 @@ export async function listEdits(workspace: string, base: string = tmpdir()): Pro
 }
 
 // Marks a recorded file as already reported not analysed, so later Stops skip it until it is edited again.
-export function markWarned(workspace: string, file: string, reason: NotAnalysedReason, base: string = tmpdir(), logger?: LockLogger): Promise<void> {
+export function markWarned(workspace: string, file: string, reason: NotAnalysedReason, base: string, logger?: LockLogger): Promise<void> {
   return lockEdit(
     workspace,
     file,
@@ -167,7 +200,7 @@ export function markWarned(workspace: string, file: string, reason: NotAnalysedR
 }
 
 // A recorded file was renamed: its ranges and base move to the new path. False when `from` has no record.
-export async function moveEdit(workspace: string, from: string, to: string, base: string = tmpdir(), logger?: LockLogger): Promise<boolean> {
+export async function moveEdit(workspace: string, from: string, to: string, base: string, logger?: LockLogger): Promise<boolean> {
   // Both locks, in path order, so two moves cannot wait on each other.
   const [first, second] = [from, to].sort((a, b) => editPath(workspace, a, base).localeCompare(editPath(workspace, b, base)));
   return lockEdit(
@@ -194,15 +227,15 @@ export async function moveEdit(workspace: string, from: string, to: string, base
 
 // ---- dependency files ----
 
-const manifestPath = (workspace: string, file: string, base?: string) => join(manifestsDir(workspace, base), `${sha(file).slice(0, 16)}.json`);
+const manifestPath = (workspace: string, file: string, base: string) => join(manifestsDir(workspace, base), `${sha(file).slice(0, 16)}.json`);
 
 // Dependency files changed. Only the path is kept; the file itself is never scanned.
-export async function recordManifest(workspace: string, file: string, base: string = tmpdir()): Promise<void> {
-  await mkdir(manifestsDir(workspace, base), { recursive: true });
+export async function recordManifest(workspace: string, file: string, base: string): Promise<void> {
+  await mkdir(manifestsDir(workspace, base), { recursive: true, mode: DIR_MODE });
   await writeAtomic(manifestPath(workspace, file, base), JSON.stringify({ file }));
 }
 
-export async function listManifests(workspace: string, base: string = tmpdir()): Promise<string[]> {
+export async function listManifests(workspace: string, base: string): Promise<string[]> {
   let names;
   try {
     names = await readdir(manifestsDir(workspace, base));
@@ -218,19 +251,19 @@ export async function listManifests(workspace: string, base: string = tmpdir()):
 }
 
 /** Removes the named entries only; an entry added since they were listed stays. */
-export async function removeManifests(workspace: string, files: string[], base: string = tmpdir()): Promise<void> {
+export async function removeManifests(workspace: string, files: string[], base: string): Promise<void> {
   for (const file of files) await rm(manifestPath(workspace, file, base), { force: true });
 }
 
 // ---- workspace failures ----
 
-export async function recordFailure(workspace: string, failure: WorkspaceFailure, base: string = tmpdir()): Promise<void> {
-  await mkdir(failuresDir(workspace, base), { recursive: true });
+export async function recordFailure(workspace: string, failure: WorkspaceFailure, base: string): Promise<void> {
+  await mkdir(failuresDir(workspace, base), { recursive: true, mode: DIR_MODE });
   const { root, detail } = failure;
   await writeAtomic(join(failuresDir(workspace, base), `${sha(failure.name).slice(0, 16)}.json`), JSON.stringify({ root, detail }));
 }
 
-export async function listFailures(workspace: string, base: string = tmpdir()): Promise<WorkspaceFailure[]> {
+export async function listFailures(workspace: string, base: string): Promise<WorkspaceFailure[]> {
   let names;
   try {
     names = await readdir(failuresDir(workspace, base));
@@ -246,7 +279,7 @@ export async function listFailures(workspace: string, base: string = tmpdir()): 
 }
 
 /** Removes the listed failure files by their `name`. */
-export async function removeFailures(workspace: string, failures: WorkspaceFailure[], base: string = tmpdir()): Promise<void> {
+export async function removeFailures(workspace: string, failures: WorkspaceFailure[], base: string): Promise<void> {
   for (const { name } of failures) await rm(join(failuresDir(workspace, base), name), { force: true });
 }
 
@@ -254,12 +287,12 @@ export async function removeFailures(workspace: string, failures: WorkspaceFailu
 
 // One folder per command window, keyed by session and window id only, so a `cd` inside the command does not lose it.
 // It holds the before-state and the window's private git index.
-export function bashDir(sessionId: string | undefined, windowId: string, base: string = tmpdir()): string {
+export function bashDir(sessionId: string | undefined, windowId: string, base: string): string {
   return join(base, `${DIR_PREFIX}bash-${sha(`${sessionId ?? 'none'}\u0000${windowId}`).slice(0, 16)}`);
 }
 
 export async function saveBashPre(dir: string, pre: WindowPre): Promise<void> {
-  await mkdir(dir, { recursive: true });
+  await mkdir(dir, { recursive: true, mode: DIR_MODE });
   await writeAtomic(join(dir, 'pre.json'), JSON.stringify(pre));
 }
 
@@ -299,7 +332,7 @@ export async function updateBashPre(dir: string, fn: (pre: WindowPre) => Promise
 }
 
 /** Every command window on disk, with the age of its before-state. Windows of any session and root. */
-export async function listWindows(base: string = tmpdir()): Promise<Array<{ dir: string; pre: WindowPre; ageMs: number }>> {
+export async function listWindows(base: string): Promise<Array<{ dir: string; pre: WindowPre; ageMs: number }>> {
   let names;
   try {
     names = await readdir(base);
@@ -317,37 +350,37 @@ export async function listWindows(base: string = tmpdir()): Promise<Array<{ dir:
 
 // ---- stop cycles and tracked issues ----
 
-export async function getStopCycles(workspace: string, base: string = tmpdir()): Promise<number> {
+export async function getStopCycles(workspace: string, base: string): Promise<number> {
   const n = Number.parseInt(await readFile(cyclesFile(workspace, base), 'utf8').catch(() => '0'), 10);
   return Number.isNaN(n) ? 0 : n;
 }
 
-export function bumpStopCycles(workspace: string, base: string = tmpdir(), logger?: LockLogger): Promise<number> {
+export function bumpStopCycles(workspace: string, base: string, logger?: LockLogger): Promise<number> {
   return withLock(cyclesFile(workspace, base), async () => {
     const next = (await getStopCycles(workspace, base)) + 1;
-    await mkdir(stateDir(workspace, base), { recursive: true });
+    await mkdir(stateDir(workspace, base), { recursive: true, mode: DIR_MODE });
     await writeAtomic(cyclesFile(workspace, base), String(next));
     return next;
   }, { logger });
 }
 
-export function resetStopCycles(workspace: string, base: string = tmpdir(), logger?: LockLogger): Promise<void> {
+export function resetStopCycles(workspace: string, base: string, logger?: LockLogger): Promise<void> {
   return withLock(cyclesFile(workspace, base), () => rm(cyclesFile(workspace, base), { force: true }), { logger });
 }
 
 // Issues shown to Claude and awaiting an outcome (see tracking.mts). Lives and dies with the session folder.
-export async function loadTracked(workspace: string, base: string = tmpdir()): Promise<Tracked> {
+export async function loadTracked(workspace: string, base: string): Promise<Tracked> {
   const tracked = await readJson(trackedFile(workspace, base));
   return tracked && typeof tracked === 'object' && !Array.isArray(tracked) ? tracked : {};
 }
 
-export async function saveTracked(workspace: string, tracked: Tracked, base: string = tmpdir()): Promise<void> {
-  await mkdir(stateDir(workspace, base), { recursive: true });
+export async function saveTracked(workspace: string, tracked: Tracked, base: string): Promise<void> {
+  await mkdir(stateDir(workspace, base), { recursive: true, mode: DIR_MODE });
   await writeAtomic(trackedFile(workspace, base), JSON.stringify(tracked));
 }
 
 /** A locked load-modify-save of the tracked issues. */
-export function updateTracked(workspace: string, fn: (tracked: Tracked) => Tracked, base: string = tmpdir(), logger?: LockLogger): Promise<Tracked> {
+export function updateTracked(workspace: string, fn: (tracked: Tracked) => Tracked, base: string, logger?: LockLogger): Promise<Tracked> {
   return withLock(trackedFile(workspace, base), async () => {
     const next = fn(await loadTracked(workspace, base));
     await saveTracked(workspace, next, base);
@@ -356,7 +389,7 @@ export function updateTracked(workspace: string, fn: (tracked: Tracked) => Track
 }
 
 /** A new session: drops records, failures, dependency notes, tracked issues and the counter; keeps the object store. */
-export async function clearSession(workspace: string, base: string = tmpdir()): Promise<void> {
+export async function clearSession(workspace: string, base: string): Promise<void> {
   for (const path of [editsDir(workspace, base), manifestsDir(workspace, base), failuresDir(workspace, base)]) {
     await rm(path, { recursive: true, force: true });
   }
@@ -367,7 +400,7 @@ export async function clearSession(workspace: string, base: string = tmpdir()): 
 const mtimeMs = (path: string) => stat(path).then((s) => s.mtimeMs, () => 0);
 
 // Removes state folders untouched for maxAgeMs (abandoned by crashed or finished sessions).
-export async function pruneStale(maxAgeMs: number, base: string = tmpdir()): Promise<void> {
+export async function pruneStale(maxAgeMs: number, base: string): Promise<void> {
   let names;
   try {
     names = await readdir(base);

@@ -1,10 +1,11 @@
 // Scans through Bridge's sigma-execution workflow, with the Sigma that resolveSigma finds.
-import { access, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { access, readdir, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { findBridge, requireWorkflow, runStage } from './bridge.mts';
 import { noLogger, type Logger } from './log.mts';
+import { makeScratch } from './scratch.mts';
 import { LAST_INSTALL_FAILED, resolveSigma } from './sigma-install.mts';
+import { stateRoot } from './state.mts';
 import type { Coverage, Env, Issue, ScanResult } from './types.mts';
 
 const DEFAULT_TIMEOUT_MS = 60_000;
@@ -152,7 +153,7 @@ export async function runSigmaBatch(paths: string[], opts: SigmaBatchOptions = {
     return result;
   };
 
-  const outDir = await mkdtemp(join(tmpdir(), 'bd-sigma-'));
+  const outDir = await makeScratch(stateRoot(env));
   const resultFile = join(outDir, 'result.json');
   try {
     const data = {
@@ -168,6 +169,7 @@ export async function runSigmaBatch(paths: string[], opts: SigmaBatchOptions = {
     const run = await runStage(bridge.path, stage, data, {
       env,
       timeoutMs: scanTimeoutMs,
+      scratchRoot: stateRoot(env),
       log: (m) => logger.debug(`Sigma ${m}`),
       readHome: async (home) => void (output = await readConsole(home)),
     });
