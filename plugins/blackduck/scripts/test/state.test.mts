@@ -327,18 +327,13 @@ test('state: a lock fault in a state function is logged at WARN', async () => {
   }
 });
 
-test('state: a lock that cannot be created is logged at WARN with the error code', { skip: process.getuid?.() === 0 }, async () => {
+test('state: a lock that cannot be created is logged at WARN with the error code', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'bd-lock-ro-'));
+  writeFileSync(join(dir, 'locked'), ''); // a file where the lock's folder should be: fails as root too
   const path = join(dir, 'locked', 'record.json');
-  makeDir(join(dir, 'locked'));
-  chmodSync(join(dir, 'locked'), 0o500);
-  try {
-    const logger = captureLogger();
-    assert.equal(await withLock(path, async () => 'ran', { logger }), 'ran');
-    assert.deepEqual(logger.messages('WARN'), [`lock unavailable on ${path} (EACCES); ran unlocked`]);
-  } finally {
-    chmodSync(join(dir, 'locked'), 0o700);
-  }
+  const logger = captureLogger();
+  assert.equal(await withLock(path, async () => 'ran', { logger }), 'ran');
+  assert.deepEqual(logger.messages('WARN'), [`lock unavailable on ${path} (ENOTDIR); ran unlocked`]);
 });
 
 test('lock: a stale lock that cannot be removed is waited on like a held one, then the work runs unlocked', async (t) => {

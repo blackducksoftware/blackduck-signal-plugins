@@ -6,7 +6,8 @@
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
     "test": "node --disable-warning=ExperimentalWarning --test --test-timeout=60000 --test-reporter=spec plugins/blackduck/scripts/test/*.test.mts",
-    "test:ci": "node --disable-warning=ExperimentalWarning --test --test-timeout=60000 --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=junit.xml plugins/blackduck/scripts/test/*.test.mts"
+    "test:ci": "node --disable-warning=ExperimentalWarning --test --test-timeout=60000 --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=junit.xml plugins/blackduck/scripts/test/*.test.mts",
+    "test:live": "node --disable-warning=ExperimentalWarning --test --test-timeout=60000 --test-reporter=spec plugins/blackduck/scripts/test/*.live.mts"
   },
   "devDependencies": {
     "@types/node": "^24",

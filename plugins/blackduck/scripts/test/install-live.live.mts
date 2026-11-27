@@ -1,18 +1,16 @@
-// Live: needs the Black Duck MCP's Bridge with polaris-install-tools cached, a /scan link for
-// BLACKDUCK_INSTALL_TEST_ROOT (default: the current folder), and POLARIS_SERVER_URL and
-// POLARIS_ACCESS_TOKEN. Sigma and the install record go under a scratch HOME; ~/.blackduck is only read.
+// Live: needs the Black Duck MCP's Bridge with polaris-install-tools 0.0.22 or later cached, and POLARIS_SERVER_URL
+// and POLARIS_ACCESS_TOKEN. Installs the Polaris default Sigma into a scratch HOME, so ~/.blackduck is only read.
+// Run by `npm run test:live`, not by CI.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, realpathSync } from 'node:fs';
+import { mkdtempSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { cacheDir, compareVersions, findBridge, findWorkflow, sanitize } from '../lib/bridge.mts';
-import { installSigma, MIN_INSTALL_TOOLS, readScanLink, scanLinkPath } from '../lib/sigma-install.mts';
+import { installSigma, MIN_INSTALL_TOOLS } from '../lib/sigma-install.mts';
 import type { Env } from '../lib/types.mts';
 import { captureLogger } from './helpers/capture-logger.mts';
-
-const root = process.env.BLACKDUCK_INSTALL_TEST_ROOT ?? process.cwd();
 
 async function skipReason(): Promise<string | null> {
   const env = process.env;
@@ -22,7 +20,6 @@ async function skipReason(): Promise<string | null> {
   if (!stage) return 'polaris-install-tools not in the MCP cache';
   const cached = stage.split('@')[1];
   if (compareVersions(cached, MIN_INSTALL_TOOLS) < 0) return `cached polaris-install-tools ${cached} is older than ${MIN_INSTALL_TOOLS}`;
-  if (!(await readScanLink(env, root))) return `no /scan link for ${root}`;
   return null;
 }
 
@@ -30,9 +27,10 @@ const reason = await skipReason();
 
 test('install-live: polaris-install-tools installs and then reuses Sigma', { skip: reason ?? false, timeout: 900_000 }, async () => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'bd-install-live-')));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'bd-install-live-ws-')));
   const bridge = await findBridge(process.env);
   if ('missing' in bridge) return;
-  // The MCP's Bridge and cache by override; Bridge's tools (under HOME), the link and the record in scratch.
+  // The MCP's Bridge and cache by override; Bridge's tools (under HOME) and the install record in scratch.
   const hookHome: Env = {
     ...process.env,
     HOME: home,
@@ -40,13 +38,11 @@ test('install-live: polaris-install-tools installs and then reuses Sigma', { ski
     BLACKDUCK_MCP_BRIDGE_PATH: bridge.path,
     BLACKDUCK_MCP_BRIDGE_CACHE_DIR: cacheDir(process.env),
   };
-  const link = await scanLinkPath(hookHome, root);
-  mkdirSync(dirname(link), { recursive: true });
-  copyFileSync(await scanLinkPath(process.env, root), link);
   const log = captureLogger();
   const first = await installSigma(hookHome, root, log);
   assert.equal(first.ok, true, log.text());
   if (!first.ok) return;
+  assert.match(log.text(), /Sigma install: mode default \(no \/scan link\)/);
   assert.notEqual(first.version, 'unknown');
   assert.equal(execFileSync(first.path, ['--version'], { encoding: 'utf8' }).match(/^sigma\s+(\S+)/m)?.[1], first.version);
 
