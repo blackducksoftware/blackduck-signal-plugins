@@ -1,19 +1,19 @@
 ---
 name: fetch
-description: List security issues from Black Duck Security and show the details of one issue. Use when the user asks to see, list, or fetch issues, vulnerabilities, findings, or their scan results, or asks about a specific issue. Covers two cases - the user's own scan results from this workspace, and the issues on any branch of a Polaris project (the linked project, or one the user names).
-argument-hint: "[issue ID | branch | application and project | filter]"
+description: List security issues from Black Duck Security and show the details of one issue. Use when the user asks to see, list, or fetch issues, vulnerabilities, findings, or their scan results, or asks about a specific issue. Covers two cases - the user's own scan results from this workspace, and the issues on any branch of a Polaris project (from the linked project, or one the user names).
+argument-hint: "[scan-results | application and project | filter]"
 ---
 
 # Fetch issues from Polaris
 
-Lists issues from Polaris, first page only, most severe first, and shows the details of a single issue on request.
+Lists issues from Polaris a page at a time, most severe first, and shows the details of a single issue on request.
 
 There are two workflows. Decide which one applies before calling any tool.
 
 | Workflow | The user wants | Source of the issues |
 | --- | --- | --- |
-| **Fetch my scan results** | The results of the scan they ran from this workspace | The scan results branch in the project linked by `scan` (from `run_polaris_status`) |
-| **Fetch issues from a branch** | The issues on any other branch of a project, explicitly not their own scan results | The branch the user picks, in the linked project or in a project they name |
+| **Fetch my scan results** | The results of the scan they ran from this workspace | The scan results branch in the project resolved from the `run_polaris_status` tool |
+| **Fetch issues from any branch** | The issues on any other branch of a project, explicitly not their own scan results | The branch the user picks, in the linked project or in a project they name |
 
 ## Workflows process
 
@@ -22,7 +22,7 @@ There are two workflows. Decide which one applies before calling any tool.
   1.1 Check the workspace state
   1.2 Find the scan branch (only if the branch ID is missing)
   1.3 List the issues
-2. Workflow: Fetch issues from a branch
+2. Workflow: Fetch issues from any branch
   2.1 Pick and link the project
   2.2 Pick the branch
   2.3 List the issues
@@ -31,22 +31,16 @@ There are two workflows. Decide which one applies before calling any tool.
 
 ## When to use
 
-- The user asks to see, list, or fetch issues, vulnerabilities, findings, or scan results.
-- The user asks about a specific issue, by ID or one already listed.
-- The `scan` skill hands off to this one after a scan (workflow A).
-
-## When not to use
-
-- The user wants a scan. Use `/scan`.
-- The user wants an issue fixed. Use `/fix`.
-- Never change an issue in Polaris (dismiss, assign, set a fix-by date).
+- The user asks to see, list, or fetch security issues, vulnerabilities, findings, or scan results.
+- The user asks about a specific issue or one already listed.
+- The `/scan` skill hands off to this one after a scan (workflow A).
 
 ## Choose the workflow
 
 | The user says or does | Workflow |
 | --- | --- |
 | Just ran a scan, or mentions "my scan", "the scan results", "what did the scan find", "my changes" | Fetch my scan results |
-| Names a branch ("issues on main", "what's in the release branch"), or a project ("issues in webgoat", "project X of application Y"), or asks to compare with another branch | Fetch issues from a branch |
+| Names a branch ("issues on main", "what's in the release branch"), or a project ("issues in webgoat", "project X of application Y"), or asks to compare with another branch | Fetch issues from any branch |
 | Asks for issues with no scope ("show me the issues", "fetch issues") | **Ask** |
 
 When it is unclear, ask one short question and wait for the answer: your own scan results from this workspace, or the issues on a branch of the project? Do not guess, and do not run both.
@@ -59,7 +53,7 @@ The user's scan results live on their own branch in the project that `scan` link
 
 Call `run_polaris_status` with the absolute workspace path. It is the only source of the linked project and scan branch.
 
-- **`initialized: false`:** the workspace is not linked, so there are **no scan results**. Say so and offer `/scan` (which links the workspace first).
+- **`initialized: false`:** the workspace is not linked, so there are **no scan results**. Say so and offer `/scan`.
 - **Initialized:** you need `projectId` and `scanResultsBranchId`. Use `projectName` and `scanResultsBranchName` when talking to the user.
 - **Initialized but no `scanResultsBranchId`:** no scan has completed since the workspace was last linked. Say so and offer `/scan`. If `scanResultsBranchName` is present but the ID is not, go to A2.
 
@@ -93,7 +87,7 @@ Defaults, unless the user asks for something else:
 
 When the user asks for a subset ("only critical", "new issues compared to main"), change only the `filter` value, as described in "Filters". Keep the other parameters.
 
-## 2. Workflow: Fetch issues from a branch
+## 2. Workflow: Fetch issues from any branch
 
 Lists the issues on a branch of a project that is **not** the user's own scan results.
 
@@ -101,7 +95,7 @@ The workspace must be linked to a Polaris project, so that what the user looks a
 
 ### 2.1 Pick and link the project
 
-Call `run_polaris_status` with the absolute workspace path. Keep the result. Do not call it again before linking: it can prompt the user a second time.
+Call `run_polaris_status` with the absolute workspace path. Keep the result. 
 
 - **Linked (`initialized: true`), and the user named no project or named the linked one:** use the linked project (`projectId`, `projectName`) and say which one.
 - **Linked, and the user named a different project:** resolve it (see "Lookups"), then ask whether to switch (see "Switching the link"). Do not switch without an answer.
@@ -156,7 +150,7 @@ For both workflows:
 
 1. Say what you looked at: application, project, and branch (names, not IDs). In workflow B, when the project is not the one linked to this workspace, add that it is a different project from the one scans go to.
 2. Give the **total count** first (`itemCount` in the response, not the number of issues on the page).
-3. Then one line per issue: severity, issue type, file and line.
+3. Then the issues in tables. Read `${CLAUDE_SKILL_DIR}/../../references/results-table.md` and follow it for the columns, severity icons and numbering. The list can mix both scan types: split the rows into a SAST table (rows with `checker`) and an SCA table (rows with `component-name`), keeping the order returned. Keep each issue's ID in context, but never show it.
 4. If there are more than shown, say how many remain.
 5. End with one next step: details of an issue, or assist to fix one.
 
@@ -191,13 +185,23 @@ Combining: add the conditions one after another, each after a `;`. For example, 
 triage:status=in=('not-dismissed');occurrence:severity=in=('critical','high');occurrence:ext-violated-policy-ids=null=true
 ```
 
-### Comparing with another branch
+### Comparing with another Polaris branch
 
 `<branchId>` is the ID of the branch to compare against. It is not the `branchId` parameter of `list_issues`, which stays the branch whose issues you are listing: the scan results branch in workflow A, and in workflow B the branch picked in B2.
 
 - The user names the branch to compare with ("new compared to main"). If they did not, ask which one; do not assume the default branch.
 - Find its ID with `get_branches` in the Polaris MCP, using the `projectId` of the project you are fetching from (from status in workflow A, from B1 in workflow B). Match the name **exactly** in the results, with the same note on `+` as in A2. If there is no exact match, show the closest names and ask. Never guess an ID.
 - Say which branch you compared with, by name, when you present the results.
+
+## Load more
+
+When the user asks for more issues or the rest of a listing already shown, continue that listing. Do not start a new one.
+
+- Call `list_issues` again with the same `projectId`, `branchId`, `filter` and `sort` as the listing being continued, `first: 10`, and the `cursor` from that listing's response. Do not rebuild the filter from the defaults: after a scan, the filter includes the scan type.
+- Keep each listing's filter and next-page `cursor` in context, so you can continue it.
+- Continue the `#` numbering from the last row shown (see `results-table.md`).
+- Say how many issues remain. If the response has no next-page cursor, say there are no more issues.
+- If you no longer have the cursor and filter (for example, in a new session), say so and run the listing again from the start.
 
 ## Issue details
 
@@ -212,6 +216,7 @@ Say what happened in plain language and what the user should do. Do not retry in
 ## Rules
 
 - Never guess between the two workflows. Ask.
+- Don't surface the workflow names to the user. They are for your internal use only.
 - Call `run_polaris_init` only in workflow "Fetch my scan results": to link a workspace that is not linked (tell the user), or to switch after the user agreed to the consequences. Never switch silently.
 - Workflow "Fetch my scan results" never lists the user's own scan results branch. That is workflow "Fetch my scan results".
 - Talk in names (application, project, branch), not IDs.
