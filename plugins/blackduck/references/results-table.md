@@ -2,8 +2,8 @@
 
 Show issues from `list_issues` as one table per scan type. Every field is an entry in the issue's `occurrenceProperties` (`key` / `value`).
 
-- One table per scan type that has issues: **SAST first, then SCA**. Put a short heading above each, with the scan type and its total count (`itemCount`).
-- If a scan type has no issues, skip its table and say so in one line.
+- Put the scan type and the number of rows shown in each heading. Show a total (itemCount) only when the call was filtered to that scan type; otherwise state the overall total once above the tables.
+- Say a scan type has no issues only when a call filtered to that type returned itemCount 0. Otherwise skip the table without comment.
 - Keep the order `list_issues` returned (most severe first).
 - If a field is missing or empty, show `—`.
 - Never show issue IDs in the tables. Remember each row's issue ID, so a later request ("details on 3") can use it.
@@ -14,6 +14,7 @@ A single counter across both tables, so the user can refer to any row by number.
 
 - SAST rows are numbered from **1**.
 - SCA rows continue from the last SAST row shown. With no SAST rows, SCA starts at 1.
+- When continuing a listing ("load more"), carry on from the last row number already shown instead of restarting at 1, so a number always points at the same issue.
 - Count the rows you show, not `itemCount`.
 
 ## Severity

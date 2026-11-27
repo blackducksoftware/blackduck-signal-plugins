@@ -1,7 +1,6 @@
 ---
 name: scan
 description: Run a Black Duck Security scan and list the findings. By default runs the SAST, IaC, and secrets scanners on the user's modified files, or SCA on the project's dependencies when asked. Use for any request for a security scan, review, or check of code changes or dependencies.
-argument-hint: "[sast|sca]"
 ---
 
 # Scan with Black Duck Security
@@ -137,7 +136,8 @@ Both scan types end here. The scan result identifies the project and the Polaris
    - then the **top 10** in tables. Read `${CLAUDE_SKILL_DIR}/../../references/results-table.md` and follow it for the columns, severity icons and numbering.
 4. Close with a single natural-language line offering next steps. 
    - If there are more than 10 issues: "There are N more issues I can load, and I can pull up details on any of the ones above." If there are 10 or fewer: "I can pull up details on any of these issues."
-   - If the user asks for more issues or details on one, use the `fetch` skill.
+   - If the user asks for more issues, use the `fetch` skill's "Load more" rule to continue this listing: same project, branch, filter and sort, with the next-page `cursor` from this response. Keep the filter and cursor in context.
+   - If the user asks for details on one issue, use the `fetch` skill.
 
 If there are zero issues, say so plainly and say what was scanned.
 
