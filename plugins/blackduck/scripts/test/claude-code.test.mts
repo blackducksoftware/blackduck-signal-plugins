@@ -5,7 +5,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { handle } from '../sast-hook.mts';
-import { GIT_SCAN_OFF, SESSION_BANNER, hunksFromPatch, type HookInput, type PatchHunk } from '../lib/claude-code.mts';
+import { GIT_SCAN_OFF, SESSION_BANNER, hunksFromPatch, stateNotWritable, stopNotScanned, type HookInput, type PatchHunk } from '../lib/claude-code.mts';
 import { watchGit } from '../lib/git-snapshot.mts';
 import { logEnv } from './helpers/log-env.mts';
 import { bashDir, listEdits, listManifests, saveBashPre, scopeKey, storeDir, takeBashPre } from '../lib/state.mts';
@@ -461,4 +461,46 @@ test('hook: a Stop writes one result line and the turn end carries the totals', 
   assert.ok(lines.includes('Stop: decision=allow files=0 scanned=0 findings=0 not_analysed=0 deferred=1 round=1/3'), lines.join('\n'));
   assert.equal(lines.filter((m) => m === 'Bash BG: still running; deferred to a later Stop').length, 1, lines.join('\n'));
   assert.ok(lines.some((m) => /^turn 1 ended: stops=1 blocked=no scanned=0 findings=0 not_analysed=0 deferred=1$/.test(m)), lines.join('\n'));
+});
+
+test('SessionStart reports an unwritable state folder', async () => {
+  const c = setup();
+  const blocked = join(c.base, 'blocked');
+  writeFileSync(blocked, 'a file');
+  const deps = { ...c.deps, base: blocked };
+  const out = await handle({ hook_event_name: 'SessionStart', cwd: c.root, session_id: SESSION, source: 'startup' }, deps);
+  const error = entries(c.log()).find((e) => e.level === 'ERROR' && e.msg.startsWith('state folder not writable'));
+  assert.ok(error, c.log());
+  const code = /\((\w+)\)/.exec(error.msg)![1]!;
+  assert.equal(out.systemMessage, `${SESSION_BANNER} ${stateNotWritable(blocked, code)}`);
+  assert.equal(readFileSync(blocked, 'utf8'), 'a file');
+});
+
+test('Stop reports an unwritable state folder and does not scan', async () => {
+  const c = setup({ env: { BLACKDUCK_HOOK_LOG_LEVEL: 'info' } });
+  const file = join(c.root, 'app.js');
+  writeFileSync(file, 'line1\nchanged\nline3\nline4\n');
+  await handle(edit(c.root, file, 'changed', { structuredPatch: replaceLine2 }), c.deps);
+  assert.equal((await listEdits(key(c), c.base)).length, 1);
+
+  let scans = 0;
+  const blocked = join(c.base, 'blocked');
+  writeFileSync(blocked, 'a file');
+  const deps: Partial<HookDeps> = {
+    ...c.deps,
+    base: blocked,
+    runSigmaBatch: async () => {
+      scans++;
+      return { status: 'ok', issues: [] };
+    },
+  };
+  const out = await handle(stop(c.root), deps);
+  const error = entries(c.log()).find((e) => e.level === 'ERROR' && e.msg.includes('Stop not scanned'));
+  assert.ok(error, c.log());
+  const code = /\((\w+)\)/.exec(error.msg)![1]!;
+  assert.deepEqual(out, { systemMessage: stopNotScanned(blocked, code) });
+  assert.equal(scans, 0);
+  const ended = entries(c.log()).map((e) => e.msg).filter((m) => m.startsWith('turn 1 ended'));
+  assert.equal(ended.length, 1);
+  assert.match(ended[0]!, /scanned=0 /);
 });

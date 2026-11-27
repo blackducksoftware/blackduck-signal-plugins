@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { blackduckHome, cacheDir, findBridge, findWorkflow, mcpHome, platformSuffix, runStage } from '../lib/bridge.mts';
 import { fakeBridge, readCalls } from './fake-bridge.mts';
 
@@ -61,6 +61,7 @@ test('bridge: runStage passes the token only in the environment and removes its 
     const run = await runStage(bridge.path, 'polaris-install-tools@0.0.17', { polaris: { serverUrl: 'u' } }, {
       env,
       timeoutMs: 10_000,
+      scratchRoot: scratch('bd-bridge-root-'),
       secretEnv: { BRIDGE_polaris_accessToken: token },
     });
     assert.equal(run.exit, code);
@@ -91,13 +92,14 @@ test('bridge: runStage drops every inherited BRIDGE_ key, in any letter case', a
     PATH: process.env.PATH,
   };
   const token = 'tok-SECRET-123';
-  await runStage(bridge.path, 's@1', {}, { env: inherited, timeoutMs: 10_000, secretEnv: { BRIDGE_polaris_accessToken: token } });
+  const scratchRoot = scratch('bd-bridge-root-');
+  await runStage(bridge.path, 's@1', {}, { env: inherited, timeoutMs: 10_000, scratchRoot, secretEnv: { BRIDGE_polaris_accessToken: token } });
   const install = readCalls(bridge.calls).at(-1);
   assert.deepEqual(install.bridgeKeys, ['BRIDGE_CACHE_DIR', 'BRIDGE_polaris_accessToken']);
   assert.equal(install.token, token);
   assert.equal(install.polarisToken, null);
 
-  await runStage(bridge.path, 's@1', {}, { env: inherited, timeoutMs: 10_000 });
+  await runStage(bridge.path, 's@1', {}, { env: inherited, timeoutMs: 10_000, scratchRoot });
   const scan = readCalls(bridge.calls).at(-1);
   assert.deepEqual(scan.bridgeKeys, ['BRIDGE_CACHE_DIR']);
   assert.equal(scan.token, null);
@@ -105,7 +107,23 @@ test('bridge: runStage drops every inherited BRIDGE_ key, in any letter case', a
 
 test('bridge: runStage reports a timeout', async () => {
   const bridge = fakeBridge(scratch('bd-bridge-slow-'), { sleepMs: 5_000 });
-  const run = await runStage(bridge.path, 's@1', {}, { env: {}, timeoutMs: 200 });
+  const run = await runStage(bridge.path, 's@1', {}, { env: {}, timeoutMs: 200, scratchRoot: scratch('bd-bridge-root-') });
   assert.equal(run.timedOut, true);
   assert.notEqual(run.exit, 0);
+});
+
+test('bridge: runStage makes its folder under scratchRoot and removes it', async () => {
+  const scratchRoot = scratch('bd-bridge-root-');
+  const leftovers = () => readdirSync(scratchRoot).filter((n) => n.startsWith('blackduck-sigma-tmp-'));
+  for (const code of [0, 1]) {
+    const bridge = fakeBridge(scratch('bd-bridge-scratch-'), { code, out: '{"data":{}}' });
+    const run = await runStage(bridge.path, 's@1', {}, { env: {}, timeoutMs: 10_000, scratchRoot });
+    assert.equal(run.exit, code);
+    const call = readCalls(bridge.calls).at(-1);
+    const folder = dirname(call.home);
+    assert.equal(dirname(folder), scratchRoot);
+    assert.ok(basename(folder).startsWith('blackduck-sigma-tmp-'));
+    assert.equal(dirname(call.argv[call.argv.indexOf('--input') + 1]), folder);
+    assert.deepEqual(leftovers(), [], `exit ${code}`);
+  }
 });

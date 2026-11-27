@@ -1,9 +1,9 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFile, mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { copyFile, mkdir, rm, stat, writeFile } from 'node:fs/promises';
 import { delimiter, join, resolve } from 'node:path';
 import { mergeRanges, rangesForWrite } from './ranges.mts';
+import { makeScratch } from './scratch.mts';
 import type { FileChange, Hunk, Range } from './types.mts';
 
 export const MAX_DIFFED_FILES = 200;
@@ -171,10 +171,10 @@ export async function diffBlobs(cwd: string, store: string, a: string, b: string
 }
 
 /** Zero-context hunks from `before` to `after`. Needs the git binary, not a repository. Null on failure. */
-export async function diffTexts(before: string, after: string): Promise<Hunk[] | null> {
+export async function diffTexts(before: string, after: string, scratchRoot: string): Promise<Hunk[] | null> {
   let dir: string | null = null;
   try {
-    dir = await mkdtemp(join(tmpdir(), 'blackduck-sigma-diff-'));
+    dir = await makeScratch(scratchRoot);
     await writeFile(join(dir, 'a'), before);
     await writeFile(join(dir, 'b'), after);
     const diff = await git(['diff', '--no-index', '-U0', ...DIFF_FLAGS, '--', 'a', 'b'], dir);

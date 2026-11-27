@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beginWindow, decide, endWindow, openWorkspace, recordContentChange, type Workspace } from '../lib/core.mts';
-import { listEdits, recordEdit, storeDir } from '../lib/state.mts';
+import { listEdits, recordEdit, stateRoot, storeDir } from '../lib/state.mts';
 import { captureLogger } from './helpers/capture-logger.mts';
 import { logEnv } from './helpers/log-env.mts';
 import type { Issue, ScanResult } from '../lib/types.mts';
@@ -321,4 +321,10 @@ test('core: the Stop that reaches the round cap reports its numbers whether or n
   const on = await rounds({ BLACKDUCK_SAST_OUTCOMES_FILE: feed });
   assert.deepEqual(on.capped.summary, { scanned: 2, findings: 2, notAnalysed: 0, deferred: 0, capped: true });
   assert.equal(on.lines[3], 'Stop: decision=allow files=2 scanned=2 findings=2 not_analysed=0 deferred=0 round=3/3 cap reached');
+});
+
+test('openWorkspace defaults base to the state root', () => {
+  const { env } = logEnv();
+  assert.equal(openWorkspace('/w', 'S1', { env }).base, stateRoot(env));
+  assert.equal(openWorkspace('/w', 'S1', { env, base: '/b' }).base, '/b');
 });

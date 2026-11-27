@@ -136,7 +136,7 @@ export type SigmaResolution =
 
 /** Injectable dependencies of `handle`. */
 export type HookDeps = {
-  /** State directory; defaults to the OS temp dir. */
+  /** State root; `stateRoot(env)` when unset. Only tests set it. */
   base?: string;
   env: Env;
   runSigmaBatch: typeof import('./sigma.mts').runSigmaBatch;

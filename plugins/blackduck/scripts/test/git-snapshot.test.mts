@@ -4,7 +4,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
-import { MAX_DIFFED_FILES, changes, discard, snapshot } from '../lib/git-snapshot.mts';
+import { MAX_DIFFED_FILES, changes, diffTexts, discard, snapshot } from '../lib/git-snapshot.mts';
 import type { FileChange } from '../lib/types.mts';
 
 const temp = () => realpathSync(mkdtempSync(join(tmpdir(), 'git-snapshot-test-')));
@@ -378,4 +378,10 @@ test('an LFS-filtered file is snapshotted without running the filter', async () 
   assert.deepEqual(all.map((c) => [c.kind, c.file]), [['modified', join(repo, 'a.bin')]]);
   assert.equal(existsSync(marker), false, 'the LFS clean filter did not run');
   assert.equal(objectFiles(repo), objectsBefore);
+});
+
+test('diffTexts works in, and removes, a scratch folder under its root', async () => {
+  const root = temp();
+  assert.deepEqual(await diffTexts('a\n', 'b\n', root), [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1 }]);
+  assert.deepEqual(readdirSync(root).filter((n) => n.startsWith('blackduck-sigma-tmp-')), []);
 });

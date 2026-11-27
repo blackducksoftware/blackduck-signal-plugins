@@ -1,9 +1,10 @@
 // The Black Duck MCP server's Bridge CLI and workflow cache, read in place. The layout is the MCP's:
 // the hook never installs Bridge or its workflows.
 import { execFile } from 'node:child_process';
-import { readdir, readFile, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
-import { homedir, tmpdir } from 'node:os';
+import { readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { makeScratch } from './scratch.mts';
 import type { Env } from './types.mts';
 
 /** The value, trimmed; undefined when blank or an unfilled `${…}` placeholder. */
@@ -94,6 +95,8 @@ export type StageRun = { exit: number | null; timedOut: boolean; stdout: string;
 export type StageOptions = {
   env: Env;
   timeoutMs: number;
+  /** Folder that holds the run's private home and input; the run's own subfolder is removed afterwards. */
+  scratchRoot: string;
   /** Variables only the child sees, such as `BRIDGE_polaris_accessToken`. Never written to a file or argv. */
   secretEnv?: Record<string, string>;
   log?: (msg: string) => Promise<void>;
@@ -110,7 +113,7 @@ const BRIDGE_KEY = /^BRIDGE_/i;
 
 /** Runs one Bridge stage in a private home that is removed afterwards. Always resolves. */
 export async function runStage(bridge: string, stage: string, data: unknown, opts: StageOptions): Promise<StageRun> {
-  const tmp = await mkdtemp(join(tmpdir(), 'bd-stage-'));
+  const tmp = await makeScratch(opts.scratchRoot);
   try {
     const input = join(tmp, 'input.json');
     const outFile = join(tmp, 'out.json');
