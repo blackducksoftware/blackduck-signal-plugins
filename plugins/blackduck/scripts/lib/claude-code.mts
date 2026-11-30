@@ -48,7 +48,7 @@ export const stateNotWritable = (dir: string, code: string) =>
 export const stopNotScanned = (dir: string, code: string) =>
   `Black Duck: changes in this turn were not scanned: the hook cannot write its state folder ${dir} (${code}).`;
 
-export const gitScanDisabled =(env: Env) =>
+export const gitScanDisabled = (env: Env) =>
   ['1', 'true'].includes(String(env.BLACKDUCK_SAST_DISABLE_GIT_SCAN ?? '').toLowerCase());
 
 const real = (path: string) => realpath(path).catch(() => resolve(path));

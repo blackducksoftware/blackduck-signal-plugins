@@ -2,8 +2,8 @@
 import { mkdir, mkdtemp } from 'node:fs/promises';
 import { join } from 'node:path';
 
-/** Starts with state.mts's DIR_PREFIX ('blackduck-sigma-'), which pruneStale matches. */
-export const SCRATCH_PREFIX = 'blackduck-sigma-tmp-';
+/** One of state.mts's `STATE_PREFIXES`, which `pruneStale` matches. */
+export const SCRATCH_PREFIX = 'tmp-';
 
 /** A new empty folder under `root`, owner-only. The caller removes it. */
 export async function makeScratch(root: string): Promise<string> {

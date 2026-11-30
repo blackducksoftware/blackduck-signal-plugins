@@ -4,9 +4,9 @@ import fs, { chmodSync, mkdirSync, mkdtempSync, existsSync, readdirSync, writeFi
 import { syncBuiltinESMExports } from 'node:module';
 import { captureLogger } from './helpers/capture-logger.mts';
 import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import {
-  stateDir, storeDir, recordEdit, listEdits, clearSession, bumpStopCycles, getStopCycles, stateRoot, checkStateRoot, writeEditUnlocked,
+  stateDir, storeDir, recordEdit, listEdits, clearSession, bumpStopCycles, getStopCycles, stateRoot, checkStateRoot, writeEditUnlocked, STATE_PREFIXES, listWindows,
 } from '../lib/state.mts';
 
 const base = () => mkdtempSync(join(tmpdir(), 'bd-state-test-'));
@@ -407,18 +407,36 @@ test('stateRoot resolves under the Black Duck home', () => {
   for (const v of [undefined, '', '  ', '${user_config.blackduck_home}']) assert.equal(stateRoot({ BLACKDUCK_HOME: v }), fallback, String(v));
 });
 
-test('pruneStale removes old scratch and probe leftovers', async () => {
+test('pruneStale removes old entries of each kind and nothing else', async () => {
   const b = base();
   const past = new Date(Date.now() - 3 * 24 * 3600 * 1000);
-  for (const name of ['blackduck-sigma-tmp-old', 'blackduck-sigma-probe-old.tmp']) {
-    if (name.endsWith('.tmp')) writeFileSync(join(b, name), 'probe');
+  const folders = ['ws-0123abcd', 'bash-0123456789abcdef', 'tmp-AbC123'];
+  const probe = 'probe-0b1c2d3e.tmp';
+  const make = (name: string, old: boolean) => {
+    if (name.endsWith('.tmp') || name.endsWith('.txt')) writeFileSync(join(b, name), 'x');
     else mkdirSync(join(b, name));
-    utimesSync(join(b, name), past, past);
-  }
-  mkdirSync(join(b, 'blackduck-sigma-tmp-new'));
-  writeFileSync(join(b, 'blackduck-sigma-probe-new.tmp'), 'probe');
+    if (old) utimesSync(join(b, name), past, past);
+  };
+  for (const name of [...folders, probe]) make(name, true);
+  const recent = [...folders, probe].map((n) => n.replace(/^(\w+-)/, '$1new-'));
+  for (const name of recent) make(name, false);
+  const unrelated = ['other', 'notes.txt', 'blackduck-sigma-0123abcd'];
+  for (const name of unrelated) make(name, true);
+
   await pruneStale(24 * 3600 * 1000, b);
-  assert.deepEqual(readdirSync(b).sort(), ['blackduck-sigma-probe-new.tmp', 'blackduck-sigma-tmp-new']);
+  assert.deepEqual(readdirSync(b).sort(), [...recent, ...unrelated].sort());
+
+  const samples = [...folders, probe];
+  for (const sample of samples) assert.equal(STATE_PREFIXES.filter((p) => sample.startsWith(p)).length, 1, sample);
+  for (const p of STATE_PREFIXES) for (const q of STATE_PREFIXES) if (p !== q) assert.ok(!p.startsWith(q), `${p} starts with ${q}`);
+
+  const w = base();
+  for (const name of ['bash-0123456789abcdef', 'ws-0123abcd', 'tmp-AbC123']) {
+    mkdirSync(join(w, name));
+    writeFileSync(join(w, name, 'pre.json'), JSON.stringify({ root: '/r', tree: null }));
+  }
+  const windows = await listWindows(w);
+  assert.deepEqual(windows.map((win) => basename(win.dir)), ['bash-0123456789abcdef']);
 });
 
 test('checkStateRoot reports whether the root can be written', async () => {
@@ -452,7 +470,7 @@ test('checkStateRoot reports whether the root can be written', async () => {
   }
   assert.deepEqual(calls.sort(), ['chmod', 'rm']);
   const [probe] = readdirSync(root);
-  assert.ok(probe!.startsWith('blackduck-sigma-probe-'));
+  assert.ok(probe!.startsWith('probe-'));
   assert.ok(statSync(join(root, probe!)).size > 0);
 });
 

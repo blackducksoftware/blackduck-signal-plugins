@@ -383,5 +383,5 @@ test('an LFS-filtered file is snapshotted without running the filter', async () 
 test('diffTexts works in, and removes, a scratch folder under its root', async () => {
   const root = temp();
   assert.deepEqual(await diffTexts('a\n', 'b\n', root), [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1 }]);
-  assert.deepEqual(readdirSync(root).filter((n) => n.startsWith('blackduck-sigma-tmp-')), []);
+  assert.deepEqual(readdirSync(root).filter((n) => n.startsWith('tmp-')), []);
 });

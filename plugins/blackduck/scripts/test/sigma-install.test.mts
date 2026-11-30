@@ -106,8 +106,8 @@ test("sigma-install: installSigma sends the link's application and project, with
   assert.equal(call.token, TOKEN);
   const folder = dirname(call.home);
   assert.equal(dirname(folder), stateRoot(fx.env));
-  assert.ok(basename(folder).startsWith('blackduck-sigma-tmp-'));
-  assert.deepEqual(readdirSync(stateRoot(fx.env)).filter((n) => n.startsWith('blackduck-sigma-tmp-')), []);
+  assert.ok(basename(folder).startsWith('tmp-'));
+  assert.deepEqual(readdirSync(stateRoot(fx.env)).filter((n) => n.startsWith('tmp-')), []);
 
   const key = recordKey('https://polaris.example', { ...LINK, branchName: '' });
   assert.equal(records(fx.env)[key].path, fx.sigma);

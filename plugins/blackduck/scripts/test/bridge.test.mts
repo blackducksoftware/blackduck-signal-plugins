@@ -114,7 +114,7 @@ test('bridge: runStage reports a timeout', async () => {
 
 test('bridge: runStage makes its folder under scratchRoot and removes it', async () => {
   const scratchRoot = scratch('bd-bridge-root-');
-  const leftovers = () => readdirSync(scratchRoot).filter((n) => n.startsWith('blackduck-sigma-tmp-'));
+  const leftovers = () => readdirSync(scratchRoot).filter((n) => n.startsWith('tmp-'));
   for (const code of [0, 1]) {
     const bridge = fakeBridge(scratch('bd-bridge-scratch-'), { code, out: '{"data":{}}' });
     const run = await runStage(bridge.path, 's@1', {}, { env: {}, timeoutMs: 10_000, scratchRoot });
@@ -122,7 +122,7 @@ test('bridge: runStage makes its folder under scratchRoot and removes it', async
     const call = readCalls(bridge.calls).at(-1);
     const folder = dirname(call.home);
     assert.equal(dirname(folder), scratchRoot);
-    assert.ok(basename(folder).startsWith('blackduck-sigma-tmp-'));
+    assert.ok(basename(folder).startsWith('tmp-'));
     assert.equal(dirname(call.argv[call.argv.indexOf('--input') + 1]), folder);
     assert.deepEqual(leftovers(), [], `exit ${code}`);
   }

@@ -51,10 +51,10 @@ test('a whole session writes nothing to the OS temp folder', async () => {
   assert.deepEqual(readdirSync(tmp), []);
   const root = stateRoot(env);
   const entries = readdirSync(root);
-  const workspaces = entries.filter((n) => /^blackduck-sigma-[0-9a-f]{8}$/.test(n));
+  const workspaces = entries.filter((n) => /^ws-[0-9a-f]{8}$/.test(n));
   assert.equal(workspaces.length, 1, entries.join(', '));
   assert.ok(existsSync(join(root, workspaces[0]!, 'objects')));
-  assert.deepEqual(entries.filter((n) => n.startsWith('blackduck-sigma-tmp-') || n.startsWith('blackduck-sigma-probe-')), []);
+  assert.deepEqual(entries.filter((n) => n.startsWith('tmp-') || n.startsWith('probe-')), []);
   assert.ok(readCalls(fx.bridge.calls).length > 0, 'the scan ran through the fake Bridge');
 });
 

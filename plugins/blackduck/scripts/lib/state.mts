@@ -4,11 +4,17 @@ import { join } from 'node:path';
 import { blackduckHome } from './bridge.mts';
 import { withLock, type LockLogger } from './lock.mts';
 import { mergeRanges, shiftRanges } from './ranges.mts';
+import { SCRATCH_PREFIX } from './scratch.mts';
 import type { EditRecord, Env, Hunk, NotAnalysedReason, Range, Tracked, WindowPre, WorkspaceFailure } from './types.mts';
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 
-const DIR_PREFIX = 'blackduck-sigma-';
+const WS_PREFIX = 'ws-';
+const BASH_PREFIX = 'bash-';
+const PROBE_PREFIX = 'probe-';
+
+/** Every entry the hook makes in the state root starts with one of these, and no prefix starts another. `pruneStale` removes nothing else. */
+export const STATE_PREFIXES = [WS_PREFIX, BASH_PREFIX, SCRATCH_PREFIX, PROBE_PREFIX] as const;
 
 const DIR_MODE = 0o700;
 
@@ -26,7 +32,7 @@ export function scopeKey(workspace: string, sessionId?: string): string {
 
 // One file per edited file, so parallel hooks never share a file.
 export function stateDir(workspace: string, base: string): string {
-  return join(base, `${DIR_PREFIX}${sha(workspace).slice(0, 8)}`);
+  return join(base, `${WS_PREFIX}${sha(workspace).slice(0, 8)}`);
 }
 
 /** The session object store: snapshots and content blobs, kept until `pruneStale` removes the session folder. */
@@ -56,7 +62,7 @@ export type RootCheck = { ok: true } | { ok: false; code: string };
  * Only a failed mkdir or write counts as not writable. Never throws.
  */
 export async function checkStateRoot(base: string, opts: { chmod?: boolean } = {}): Promise<RootCheck> {
-  const probe = join(base, `${DIR_PREFIX}probe-${randomUUID()}.tmp`);
+  const probe = join(base, `${PROBE_PREFIX}${randomUUID()}.tmp`);
   try {
     await mkdir(base, { recursive: true, mode: DIR_MODE });
     // A few bytes, not an empty file, so a full disk or exhausted quota fails the write more often.
@@ -288,7 +294,7 @@ export async function removeFailures(workspace: string, failures: WorkspaceFailu
 // One folder per command window, keyed by session and window id only, so a `cd` inside the command does not lose it.
 // It holds the before-state and the window's private git index.
 export function bashDir(sessionId: string | undefined, windowId: string, base: string): string {
-  return join(base, `${DIR_PREFIX}bash-${sha(`${sessionId ?? 'none'}\u0000${windowId}`).slice(0, 16)}`);
+  return join(base, `${BASH_PREFIX}${sha(`${sessionId ?? 'none'}\u0000${windowId}`).slice(0, 16)}`);
 }
 
 export async function saveBashPre(dir: string, pre: WindowPre): Promise<void> {
@@ -340,7 +346,7 @@ export async function listWindows(base: string): Promise<Array<{ dir: string; pr
     return [];
   }
   const windows = [];
-  for (const name of names.filter((n) => n.startsWith(`${DIR_PREFIX}bash-`)).sort()) {
+  for (const name of names.filter((n) => n.startsWith(BASH_PREFIX)).sort()) {
     const dir = join(base, name);
     const pre = await takeBashPre(dir);
     if (pre) windows.push({ dir, pre, ageMs: Date.now() - (await mtimeMs(join(dir, 'pre.json'))) });
@@ -399,7 +405,7 @@ export async function clearSession(workspace: string, base: string): Promise<voi
 
 const mtimeMs = (path: string) => stat(path).then((s) => s.mtimeMs, () => 0);
 
-// Removes state folders untouched for maxAgeMs (abandoned by crashed or finished sessions).
+// Removes the hook's own entries (by STATE_PREFIXES) untouched for maxAgeMs: abandoned by crashed or finished sessions. Anything else in the root is kept.
 export async function pruneStale(maxAgeMs: number, base: string): Promise<void> {
   let names;
   try {
@@ -408,7 +414,7 @@ export async function pruneStale(maxAgeMs: number, base: string): Promise<void> 
     return;
   }
   const cutoff = Date.now() - maxAgeMs;
-  for (const name of names.filter((n) => n.startsWith(DIR_PREFIX))) {
+  for (const name of names.filter((n) => STATE_PREFIXES.some((p) => n.startsWith(p)))) {
     const dir = join(base, name);
     // Recording changes a subfolder, not the top folder, so check them too.
     const newest = Math.max(
