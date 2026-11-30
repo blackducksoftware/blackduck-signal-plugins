@@ -7,6 +7,7 @@ import { handle } from '../sast-hook.mts';
 import { isManifestFile } from '../lib/manifests.mts';
 import { snapshotManifests } from '../lib/manifest-snapshot.mts';
 import { listEdits, listManifests } from '../lib/state.mts';
+import { logEnv } from './helpers/log-env.mts';
 import type { HookInput } from '../lib/claude-code.mts';
 import type { HookDeps, Issue, ScanResult } from '../lib/types.mts';
 
@@ -40,7 +41,7 @@ function setup(): {
   let result: ScanResult = { status: 'ok', issues: [] };
   const deps: Partial<HookDeps> = {
     base,
-    env: {},
+    env: logEnv().env,
     runSigmaBatch: async (paths) => {
       scans.push(...paths);
       return result.status === 'ok' ? { status: 'ok', issues: result.issues.map((i) => ({ ...i, file: paths[0] })) } : result;

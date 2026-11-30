@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { handle } from '../sast-hook.mts';
 import { bashDir, listEdits, listFailures, scopeKey, storeDir, writeEditUnlocked } from '../lib/state.mts';
-import { logPath } from '../lib/debug-log.mts';
+import { logEnv } from './helpers/log-env.mts';
 import type { HookInput } from '../lib/claude-code.mts';
 import type { HookDeps, Issue, ScanResult } from '../lib/types.mts';
 
@@ -40,6 +40,9 @@ type Ctx = {
   /** Findings the stub reports, by `file:line`. */
   findings: Set<string>;
   clock: { value: number };
+  /** The temp Black Duck home the hook logs to, and its hook log. */
+  home: string;
+  log: () => string;
 };
 
 function setup(env: Record<string, string> = {}): Ctx {
@@ -63,7 +66,8 @@ function setup(env: Record<string, string> = {}): Ctx {
       .map((f) => issue(f.file, f.line));
     return { status: 'ok', issues };
   };
-  return { root, base, deps: { base, env, runSigmaBatch, now: () => clock.value }, scans, findings, clock };
+  const logs = logEnv(env);
+  return { root, base, deps: { base, env: logs.env, runSigmaBatch, now: () => clock.value }, scans, findings, clock, home: logs.home, log: () => logs.read() };
 }
 
 const key = (c: Ctx) => scopeKey(c.root, SESSION);
@@ -251,7 +255,7 @@ const RECORDED = / changed 1 file\(s\): 1 code recorded/g;
 
 test('a Post and a Stop record a racing window once in every order', async () => {
   for (const order of ['stop first', 'post first', 'post claims, stop runs, post records']) {
-    const c = setup({ BLACKDUCK_SAST_DEBUG: '1' });
+    const c = setup({ BLACKDUCK_HOOK_LOG_LEVEL: 'debug' });
     c.findings.add(`${join(c.root, 'app.js')}:5`);
     await handle(pre(c, 'T1'), c.deps);
     append(c, 'app.js', 'r1\nr2\n');
@@ -278,21 +282,21 @@ test('a Post and a Stop record a racing window once in every order', async () =>
     assert.equal(out.decision, 'block', order);
     assert.match(out.reason!, /app\.js:5/, order);
     assert.deepEqual(await ranges(c, 'app.js'), [{ start: 5, end: 6 }], order);
-    assert.equal(readFileSync(logPath(c.base), 'utf8').match(RECORDED)?.length, 1, order);
+    assert.equal(c.log().match(RECORDED)?.length, 1, order);
     assert.equal(existsSync(folder(c, 'T1')), false, order);
     assert.deepEqual(await listFailures(key(c), c.base), [], order);
   }
 });
 
 test('a Post and a Stop racing on one window record it once', async () => {
-  const c = setup();
+  const c = setup({ BLACKDUCK_HOOK_LOG_LEVEL: 'debug' });
   await handle(pre(c, 'T1'), c.deps);
   append(c, 'app.js', 'r1\nr2\n');
   const script = join(mkdtempSync(join(tmpdir(), 'bd-rec-run-')), 'run.mts');
   writeFileSync(
     script,
     `import { handle } from ${JSON.stringify(hookModule)};
-const [input, base] = process.argv.slice(2);
+const [input, base, , home] = process.argv.slice(2);
 const finding = {
   id: 'rule',
   fingerprint: 'fp-app-5',
@@ -306,12 +310,12 @@ const finding = {
   remediation: 'Fix.',
 };
 const runSigmaBatch = async (paths) => ({ status: 'ok', issues: paths.includes(finding.file) ? [finding] : [] });
-await handle(JSON.parse(input), { base, env: { BLACKDUCK_SAST_DEBUG: '1' }, now: Date.now, runSigmaBatch });
+await handle(JSON.parse(input), { base, env: { BLACKDUCK_HOME: home, BLACKDUCK_HOOK_LOG_LEVEL: 'debug' }, now: Date.now, runSigmaBatch });
 `,
   );
   const run = (input: HookInput) =>
     new Promise<string>((done, fail) => {
-      const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', script, JSON.stringify(input), c.base, join(c.root, 'app.js')]);
+      const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', script, JSON.stringify(input), c.base, join(c.root, 'app.js'), c.home]);
       let err = '';
       child.stderr.on('data', (d) => (err += d));
       child.on('exit', (code) => (code === 0 ? done(err) : fail(new Error(`exit ${code}: ${err}`))));
@@ -319,7 +323,7 @@ await handle(JSON.parse(input), { base, env: { BLACKDUCK_SAST_DEBUG: '1' }, now:
   const errors = await Promise.all([run(post(c, 'T1')), run(stop(c))]);
   assert.deepEqual(errors, ['', '']);
   assert.deepEqual(await ranges(c, 'app.js'), [{ start: 5, end: 6 }]);
-  assert.equal(readFileSync(logPath(c.base), 'utf8').match(RECORDED)?.length, 1);
+  assert.equal(c.log().match(RECORDED)?.length, 1);
   assert.equal(existsSync(folder(c, 'T1')), false);
   assert.deepEqual(await listFailures(key(c), c.base), []);
 });
@@ -355,7 +359,7 @@ test('a background window survives an allowing Stop', async () => {
 });
 
 test('recovery stops before the scan deadline', async () => {
-  const c = setup({ BLACKDUCK_SAST_DEBUG: '1' });
+  const c = setup({ BLACKDUCK_HOOK_LOG_LEVEL: 'debug' });
   await handle(pre(c, 'T1'), c.deps);
   append(c, 'app.js', 'one\n');
   await handle(pre(c, 'T2'), c.deps);
@@ -368,7 +372,7 @@ test('recovery stops before the scan deadline', async () => {
 
   await handle(stop(c), jumping);
   assert.equal(dirs.filter((d) => existsSync(d)).length, 1, 'one window recovered, one left in place');
-  assert.match(readFileSync(logPath(c.base), 'utf8'), /recovery deferred: 1 window\(s\) left for the next Stop/);
+  assert.match(c.log(), /recovery deferred: 1 window\(s\) left for the next Stop/);
 
   await handle(stop(c), { ...c.deps, now: () => clock.value });
   assert.equal(dirs.some((d) => existsSync(d)), false);
@@ -383,7 +387,7 @@ test('no recovery while git scanning is off', async () => {
   await writeEditUnlocked(key(c), { file: b, ranges: [{ start: 1, end: 1 }] }, c.base);
   c.findings.add(`${b}:1`);
 
-  const off = { ...c.deps, env: { BLACKDUCK_SAST_DISABLE_GIT_SCAN: '1' } };
+  const off = { ...c.deps, env: { ...c.deps.env, BLACKDUCK_SAST_DISABLE_GIT_SCAN: '1' } };
   const out = await handle(stop(c), off);
   assert.equal(out.decision, 'block');
   assert.match(out.reason!, /b\.py:1/);

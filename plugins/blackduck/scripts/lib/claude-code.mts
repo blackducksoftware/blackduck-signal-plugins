@@ -1,15 +1,18 @@
 // Claude Code adapter: maps a hook payload to core calls, and the core's decision back to hook output.
 import { realpath, readFile } from 'node:fs/promises';
 import { isAbsolute, resolve } from 'node:path';
-import { sanitize } from './bridge.mts';
-import { debugLog } from './debug-log.mts';
+import { sanitize, serverOrigin } from './bridge.mts';
 import {
   beginWindow, decide, endWindow, isCodeFile, markBackground, openWorkspace, recordBaseContent, recordContentChange,
   recordSearchedChange, spans, usesGit, type Running, type RunningTask, type Workspace,
 } from './core.mts';
+import { createLogger, errorSummary, removeIdleSets, setName, type Logger, type LogSet } from './log.mts';
 import { isManifestFile } from './manifests.mts';
 import { mergeRanges, rangesForEdit, rangesForWrite } from './ranges.mts';
+import { readScanLink, type ScanLink } from './sigma-install.mts';
 import { clearSession, pruneStale, recordManifest, STALE_STATE_MS } from './state.mts';
+import type { LockLogger } from './lock.mts';
+import { endStop, removeIdleSessions, startEvent, updateTurn, type TurnEntry, type TurnState } from './turn.mts';
 import type { Env, HookDeps, Hunk, Range } from './types.mts';
 
 /** A Claude Code `structuredPatch` entry: a hunk with context lines. */
@@ -26,6 +29,11 @@ export type HookInput = {
   tool_response?: { type?: string; structuredPatch?: unknown; originalFile?: unknown; backgroundTaskId?: unknown };
   source?: string;
   agent_id?: string;
+  agent_type?: string;
+  /** Absent until the first user input. */
+  prompt_id?: string;
+  /** Stop: true when Claude continues because a Stop hook blocked. */
+  stop_hook_active?: boolean;
   /** Stop and SubagentStop: the tasks in flight, each with `id`, `type`, `status` and `command`. */
   background_tasks?: Array<{ id?: unknown; type?: unknown; status?: unknown; command?: unknown }>;
 };
@@ -43,16 +51,86 @@ const real = (path: string) => realpath(path).catch(() => resolve(path));
 /** The project folder where the session started; `cwd` follows `cd`, so it is only the fallback. */
 export const workspaceRoot = (input: HookInput, env: Env) => real(env.CLAUDE_PROJECT_DIR || input.cwd);
 
-async function workspace(input: HookInput, deps: HookDeps, event: string): Promise<Workspace> {
+async function workspace(input: HookInput, deps: HookDeps, logger: Logger): Promise<Workspace> {
   const root = await workspaceRoot(input, deps.env);
-  const prefix = `${event} session=${input.session_id ?? '-'}`;
-  return openWorkspace(root, input.session_id, {
-    base: deps.base,
-    env: deps.env,
-    git: !gitScanDisabled(deps.env),
-    log: (msg) => debugLog(deps.env, `${prefix} ${msg}`, deps.base),
-  });
+  return openWorkspace(root, input.session_id, { base: deps.base, env: deps.env, git: !gitScanDisabled(deps.env), logger });
 }
+
+/** The log set of a /scan link: one per server, application and project, or `no-project` without a link or server URL. */
+export function logSetFor(env: Env, link: ScanLink | null): LogSet {
+  const server = sanitize(env.POLARIS_SERVER_URL);
+  return link && server ? { kind: 'project', server, application: link.applicationName, project: link.projectName } : { kind: 'none' };
+}
+
+const describeSet = (set: LogSet) =>
+  set.kind === 'project' ? `project ${set.application}/${set.project} on ${serverOrigin(set.server)}` : 'no project';
+
+/** Adds `<Event>: ` to DEBUG messages only, so DEBUG lines of concurrent events can be told apart. */
+function eventLogger(logger: Logger, event: string): Logger {
+  return {
+    set: logger.set,
+    error: (msg) => logger.error(msg),
+    warn: (msg) => logger.warn(msg),
+    info: (msg) => logger.info(msg),
+    debug: (msg, opts) => logger.debug(`${event}: ${msg}`, opts),
+    enabled: (level) => logger.enabled(level),
+    with: (ctx) => eventLogger(logger.with(ctx), event),
+    moveTo: (set) => eventLogger(logger.moveTo(set), event),
+  };
+}
+
+const writeEntries = async (logger: Logger, entries: TurnEntry[]) => {
+  for (const { turn, message } of entries) await logger.with({ turn }).info(message);
+};
+
+/**
+ * The event's logger: the log set of the /scan link read now, bound to the session, turn and agent. Runs the turn
+ * transitions and logs a log set switch in both sets, under the turn lock. Never throws.
+ */
+async function openLog(input: HookInput, deps: HookDeps, event: string): Promise<{ logger: Logger; turn?: number }> {
+  const { env } = deps;
+  const session = input.session_id || undefined;
+  const ctx = { session, agent: input.agent_id ? `${input.agent_type ?? 'subagent'}(${input.agent_id})` : 'main' };
+  // The turn lock's own entries wait until the turn is known, and follow the turn's start.
+  const held: { level: 'warn' | 'debug'; msg: string }[] = [];
+  const buffer: LockLogger = {
+    warn: async (msg) => void held.push({ level: 'warn', msg }),
+    debug: async (msg) => void held.push({ level: 'debug', msg }),
+  };
+  const flush = async (logger: Logger) => {
+    for (const { level, msg } of held.splice(0)) await logger[level](msg);
+  };
+  try {
+    const set = logSetFor(env, await readScanLink(env, await workspaceRoot(input, env)));
+    const base = createLogger(env, set, ctx, deps.logOptions);
+    if (!session) return { logger: eventLogger(base, event) };
+    const name = setName(set);
+    const project = set.kind === 'project' ? { server: set.server, application: set.application, project: set.project } : null;
+    const step = await updateTurn(env, session, (s) => {
+      const r = startEvent(s, { event, promptId: input.prompt_id, source: input.source, agent: Boolean(input.agent_id) });
+      const from = s.set !== undefined && s.set !== name ? { name: s.set, set: previousSet(s) } : null;
+      return { next: { ...r.next, set: name, project }, result: { ...r, from } };
+    }, {
+      logger: buffer,
+      after: async (r) => {
+        const logger = base.with({ turn: r.turn });
+        await writeEntries(base, r.entries);
+        if (r.from) {
+          await logger.moveTo(r.from.set).info(`log set changed from ${r.from.name} to ${name} (${describeSet(set)})`);
+          await logger.info(`log set changed from ${r.from.name} to ${name}`);
+        }
+        await flush(eventLogger(logger, event));
+      },
+    });
+    return { logger: eventLogger(base.with({ turn: step.turn }), event), turn: step.turn };
+  } catch {
+    const fallback = eventLogger(createLogger(env, { kind: 'none' }, ctx, deps.logOptions), event);
+    await flush(fallback);
+    return { logger: fallback };
+  }
+}
+
+const previousSet = (s: TurnState): LogSet => (s.project ? { kind: 'project', ...s.project } : { kind: 'none' });
 
 /** Splits context-bearing hunks into zero-context hunks, plus the new-side lines they wrote. */
 export function hunksFromPatch(patch: PatchHunk[]): { hunks: Hunk[]; ranges: Range[] } {
@@ -113,21 +191,29 @@ export function isValidPatch(patch: unknown): patch is PatchHunk[] {
   );
 }
 
-async function onSessionStart(input: HookInput, deps: HookDeps): Promise<HookOutput> {
-  const ws = await workspace(input, deps, 'SessionStart');
+async function onSessionStart(input: HookInput, deps: HookDeps, logger: Logger): Promise<HookOutput> {
+  const ws = await workspace(input, deps, logger);
+  const set = logger.set;
+  const url = sanitize(deps.env.POLARIS_SERVER_URL);
+  const project = set.kind === 'project' ? `${set.application}/${set.project}` : 'none';
+  await logger.info(`session start source=${input.source ?? '-'} workspace=${ws.root} project=${project} server=${url ? serverOrigin(url) : '-'}`);
+  // Not awaited: a year-long sweep, once per session start.
+  void removeIdleSets(deps.env);
+  void removeIdleSessions(deps.env);
   const cleared = input.source === 'startup' || input.source === 'clear';
   if (cleared) await clearSession(ws.key, deps.base);
   await pruneStale(STALE_STATE_MS, deps.base);
-  await ws.log(`source=${input.source ?? '-'} ${cleared ? 'cleared own state' : 'kept state'}, pruned stale`);
+  await logger.debug(`source=${input.source ?? '-'} ${cleared ? 'cleared own state' : 'kept state'}, pruned stale`);
   if (sanitize(deps.env.BLACKDUCK_SIGMA_PATH)) {
-    await ws.log('Sigma install skipped: BLACKDUCK_SIGMA_PATH is set');
+    await logger.info('Sigma install skipped: BLACKDUCK_SIGMA_PATH is set');
   } else {
     // Not awaited: a cold install takes about 16 s.
-    deps.startInstall(ws.root);
-    await ws.log('Sigma install started in the background');
+    deps.startInstall(ws.root, input.session_id);
+    await logger.info('Sigma install started in the background');
   }
   const note = await deps.sigmaNote(ws.root).catch(async (err) => {
-    await ws.log(`sigma note failed: ${err instanceof Error ? err.message : err}`);
+    await logger.warn(`sigma note failed: ${errorSummary(err)}`);
+    await logger.debug(`error message: ${errorMessage(err)}`);
     return null;
   });
   return { systemMessage: [SESSION_BANNER, note, ws.git ? null : GIT_SCAN_OFF].filter(Boolean).join(' ') };
@@ -143,24 +229,23 @@ function windowMeta(input: HookInput): Record<string, string> {
   return meta;
 }
 
-async function onBashPre(input: HookInput, deps: HookDeps): Promise<HookOutput> {
-  const ws = await workspace(input, deps, 'PreToolUse');
-  await beginWindow({ ...ws, log: (m) => ws.log(`Bash ${m}`) }, windowId(input), windowMeta(input));
+async function onBashPre(input: HookInput, deps: HookDeps, logger: Logger): Promise<HookOutput> {
+  const ws = await workspace(input, deps, logger);
+  await beginWindow(ws, windowId(input), windowMeta(input));
   return {};
 }
 
 // Also runs for PostToolUseFailure: a command that exits non-zero has still changed files.
-async function onBashPost(input: HookInput, deps: HookDeps): Promise<HookOutput> {
-  const ws = await workspace(input, deps, 'PostToolUse');
-  const log = { ...ws, log: (m: string) => ws.log(`Bash ${m}`) };
+async function onBashPost(input: HookInput, deps: HookDeps, logger: Logger): Promise<HookOutput> {
+  const ws = await workspace(input, deps, logger);
   const task = input.tool_response?.backgroundTaskId;
   if (typeof task === 'string' && task !== '') {
     const meta: Record<string, string> = { background: task };
     if (typeof input.tool_input?.command === 'string') meta.command = input.tool_input.command;
-    await markBackground(log, windowId(input), meta);
+    await markBackground(ws, windowId(input), meta);
     return {};
   }
-  await endWindow(log, windowId(input));
+  await endWindow(ws, windowId(input));
   return {};
 }
 
@@ -178,24 +263,31 @@ export function runningTasks(input: HookInput): Running {
   return { known: true, tasks };
 }
 
-async function onEditWrite(input: HookInput, deps: HookDeps): Promise<HookOutput> {
+async function onEditWrite(input: HookInput, deps: HookDeps, logger: Logger): Promise<HookOutput> {
   const { tool_name: tool, tool_input: args = {}, cwd } = input;
-  const ws = await workspace(input, deps, 'PostToolUse');
-  const log = ws.log;
-  if (tool !== 'Edit' && tool !== 'Write') return log(`skipped: tool ${tool}`).then(() => ({}));
-  if (!args.file_path) return log(`skipped: ${tool} without file_path`).then(() => ({}));
+  const ws = await workspace(input, deps, logger);
+  // One INFO result per event: `<tool> <file|->: …`. The file is `-` when the event names none.
+  const result = async (file: string, text: string): Promise<HookOutput> => {
+    await logger.info(`${tool ?? '-'} ${file}: ${text}`);
+    return {};
+  };
+  if (tool !== 'Edit' && tool !== 'Write') return result('-', `skipped (tool ${tool ?? '-'})`);
+  if (!args.file_path) return result('-', 'skipped (no file_path)');
   const file = await real(isAbsolute(args.file_path) ? args.file_path : resolve(cwd, args.file_path));
   if (isManifestFile(file)) {
     await recordManifest(ws.key, file, deps.base);
-    return log(`${file} is a dependency file; noted for the stop notice`).then(() => ({}));
+    return result(file, 'dependency file noted');
   }
-  if (!isCodeFile(file)) return log(`skipped: ${file} is not a code file`).then(() => ({}));
+  if (!isCodeFile(file)) return result(file, 'skipped (not a code file)');
 
   const after = await readFile(file, 'utf8').catch(() => null);
   const response = input.tool_response ?? {};
   const original = typeof response.originalFile === 'string' ? response.originalFile : null;
   const patch = response.structuredPatch;
-  const done = (ranges: Range[], how: string) => log(`${tool} ${file} recorded ${spans(ranges) || 'no new lines'} (${how})`).then(() => ({}));
+  const done = async (ranges: Range[], how: string) => {
+    await logger.debug(`${tool} ${file}: ranges ${spans(ranges) || 'none'}`);
+    return result(file, `recorded (${how})`);
+  };
 
   if (isValidPatch(patch)) {
     const { hunks, ranges } = hunksFromPatch(patch);
@@ -203,16 +295,16 @@ async function onEditWrite(input: HookInput, deps: HookDeps): Promise<HookOutput
     await recordContentChange(ws, file, original, after ?? '', { hunks, added: ranges });
     return done(ranges, 'ranges from patch');
   }
-  if (Array.isArray(patch) && patch.length > 0) await log(`${tool} ${file} patch shape not recognised`);
+  if (Array.isArray(patch) && patch.length > 0) await logger.debug(`${tool} ${file}: patch shape not recognised`);
 
   const git = await usesGit(ws);
   if (git && after !== null) {
     if (original !== null && (await recordContentChange(ws, file, original, after))) {
-      return log(`${tool} ${file} recorded (ranges from git diff)`).then(() => ({}));
+      return result(file, 'recorded (ranges from git diff)');
     }
     const baseContent = original === null ? await recordBaseContent(ws, file) : null;
     if (baseContent !== null && (await recordContentChange(ws, file, baseContent, after))) {
-      return log(`${tool} ${file} recorded (ranges from git diff (record base))`).then(() => ({}));
+      return result(file, 'recorded (ranges from git diff (record base))');
     }
   }
 
@@ -220,34 +312,69 @@ async function onEditWrite(input: HookInput, deps: HookDeps): Promise<HookOutput
   if (tool === 'Write') {
     ranges = rangesForWrite(args.content ?? '');
   } else {
-    if (after === null) return log(`skipped: cannot read ${file}`).then(() => ({}));
+    if (after === null) return result(file, 'skipped (cannot read)');
     ranges = rangesForEdit(after, args.new_string ?? '');
   }
-  if (ranges.length === 0) return log(`skipped: ${tool} ${file} has no changed lines to track`).then(() => ({}));
+  if (ranges.length === 0) return result(file, 'skipped (no changed lines)');
   await recordSearchedChange(ws, file, ranges, after);
   return done(ranges, 'ranges from content search');
 }
 
-async function onStop(input: HookInput, deps: HookDeps): Promise<HookOutput> {
-  const ws = await workspace(input, deps, 'Stop');
-  const decision = await decide(ws, { runSigmaBatch: deps.runSigmaBatch, now: deps.now }, input.cwd, runningTasks(input));
+async function onStop(input: HookInput, deps: HookDeps, logger: Logger): Promise<HookOutput> {
+  const ws = await workspace(input, deps, logger);
+  await logger.debug(`stop (continuation: ${input.stop_hook_active === true})`);
+  const runSigmaBatch: HookDeps['runSigmaBatch'] = (paths, opts) => deps.runSigmaBatch(paths, { ...opts, log: logger });
+  const decision = await decide(ws, { runSigmaBatch, now: deps.now }, input.cwd, runningTasks(input));
+  const blocked = 'decision' in decision;
+  if (input.session_id) {
+    // The turn end is written under the turn lock, so it precedes the next turn's start.
+    await updateTurn(deps.env, input.session_id, (state) => {
+      const r = endStop(state, blocked, decision.summary);
+      return { next: r.next, result: r.entries };
+    }, { logger, after: (entries) => writeEntries(logger, entries) }).catch(() => {});
+  }
   if ('decision' in decision) return { decision: 'block', reason: decision.reason };
   return decision.notes.length ? { systemMessage: decision.notes.join('\n') } : {};
 }
 
-export function dispatch(input: HookInput, deps: HookDeps): Promise<HookOutput> {
+type Handler = (input: HookInput, deps: HookDeps, logger: Logger) => Promise<HookOutput>;
+
+function handlerFor(input: HookInput): Handler | null {
   switch (input.hook_event_name) {
     case 'SessionStart':
-      return onSessionStart(input, deps);
+      return onSessionStart;
     case 'PreToolUse':
-      return input.tool_name === 'Bash' ? onBashPre(input, deps) : Promise.resolve({});
+      return input.tool_name === 'Bash' ? onBashPre : null;
     case 'PostToolUse':
-      return input.tool_name === 'Bash' ? onBashPost(input, deps) : onEditWrite(input, deps);
+      return input.tool_name === 'Bash' ? onBashPost : onEditWrite;
     case 'PostToolUseFailure':
-      return input.tool_name === 'Bash' ? onBashPost(input, deps) : Promise.resolve({});
+      return input.tool_name === 'Bash' ? onBashPost : null;
     case 'Stop':
-      return onStop(input, deps);
+      return onStop;
     default:
-      return Promise.resolve({});
+      return null;
+  }
+}
+
+/** Runs the event's handler. A throw is logged to the event's log set, then rethrown unchanged. */
+export async function dispatch(input: HookInput, deps: HookDeps): Promise<HookOutput> {
+  const handler = handlerFor(input);
+  if (!handler) return {};
+  const { logger } = await openLog(input, deps, input.hook_event_name!);
+  try {
+    return await handler(input, deps, logger);
+  } catch (err) {
+    await logger.error(`unexpected error: ${errorSummary(err)}`);
+    await logger.debug(`error message: ${errorMessage(err)}`);
+    throw err;
+  }
+}
+
+/** The error's free text, for DEBUG only. Never throws. */
+export function errorMessage(err: unknown): string {
+  try {
+    return err instanceof Error ? err.message : String(err);
+  } catch {
+    return 'unknown';
   }
 }

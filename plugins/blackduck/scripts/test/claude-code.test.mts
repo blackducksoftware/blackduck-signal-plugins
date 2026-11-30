@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { handle } from '../sast-hook.mts';
 import { GIT_SCAN_OFF, SESSION_BANNER, hunksFromPatch, type HookInput, type PatchHunk } from '../lib/claude-code.mts';
 import { watchGit } from '../lib/git-snapshot.mts';
-import { logPath } from '../lib/debug-log.mts';
+import { logEnv } from './helpers/log-env.mts';
 import { bashDir, listEdits, listManifests, saveBashPre, scopeKey, storeDir, takeBashPre } from '../lib/state.mts';
 import type { Env, HookDeps, Issue, ScanResult } from '../lib/types.mts';
 
@@ -45,15 +45,15 @@ function setup({ repo = true, env = {} as Env, content = 'line1\nline2\nline3\nl
     git(root, 'commit', '-q', '-m', 'init');
   }
   let lines: number[] = [];
+  const logs = logEnv({ BLACKDUCK_HOOK_LOG_LEVEL: 'debug', ...env });
   const deps: Partial<HookDeps> = {
     base,
-    env: { BLACKDUCK_SAST_DEBUG: '1', ...env },
+    env: logs.env,
     startInstall: () => {},
     sigmaNote: async () => null,
     runSigmaBatch: async (paths): Promise<ScanResult> => ({ status: 'ok', issues: lines.map((l) => ({ ...issue(l), file: paths[0]! })) }),
   };
-  const log = () => (existsSync(logPath(base)) ? readFileSync(logPath(base), 'utf8') : '');
-  return { root, base, deps, setIssues: (l) => (lines = l), log };
+  return { root, base, deps, setIssues: (l) => (lines = l), log: () => logs.read() };
 }
 
 const withEnv = (c: Ctx, env: Env): Partial<HookDeps> => ({ ...c.deps, env: { ...c.deps.env, ...env } });
@@ -200,8 +200,7 @@ test('the git-scan switch turns off Bash code detection only', async () => {
     const out = await handle(stop(c.root), c.deps);
     assert.match(out.systemMessage ?? '', /package\.json/, `${value}: dependency change noted`);
     assert.doesNotMatch(out.systemMessage ?? '', /h\/package\.json/, `${value}: file deeper than the walk not noted`);
-    assert.match(c.log(), /dependency files compared by tree walk/);
-    assert.match(c.log(), /git scanning disabled/);
+    assert.match(c.log(), /Bash \S+: window opened \(dependency listing: git scanning off\)/);
 
     const spawned = await countGit(async () => {
       await handle(edit(c.root, file, 'changed', { structuredPatch: replaceLine2, originalFile: 'line1\nline2\nline3\nline4\n' }), c.deps);
@@ -300,7 +299,7 @@ test("a window's end follows the switch at its Post", async () => {
     assert.deepEqual(await listEdits(key(c), c.base), []);
     assert.deepEqual(await listManifests(key(c), c.base), []);
     assert.ok(!existsSync(bashDir(SESSION, 'A', c.base)), 'window folder gone');
-    assert.match(c.log(), /window A discarded unchecked/);
+    assert.match(c.log(), /Bash A: git scanning disabled; window discarded unchecked/);
   }
 
   // Pre on, Post off: compared by the tree walk only.
@@ -368,4 +367,98 @@ test('SessionStart names the Polaris default recommended Sigma for an unlinked w
   assert.equal((await handle(gitStart, { ...git.deps, sigmaNote: async () => sentence })).systemMessage, `${SESSION_BANNER} ${sentence}`);
   assert.equal((await handle(gitStart, { ...git.deps, sigmaNote: async () => Promise.reject(new Error('boom')) })).systemMessage, SESSION_BANNER);
   assert.equal(started, 1, 'startInstall is still called');
+});
+
+// ---- log levels ----
+
+const ENTRY = /^\S+ \S+ \[(\w+)\] session=\S+ turn=\S+ agent=(\S+) (.*)$/;
+const entries = (text: string) =>
+  text
+    .split('\n')
+    .filter(Boolean)
+    .map((l) => {
+      const m = ENTRY.exec(l);
+      assert.ok(m, `prefixed line: ${l}`);
+      return { level: m[1]!, msg: m[3]! };
+    });
+
+test('hook: each event writes one INFO result and keeps how-detail at DEBUG', async () => {
+  const run = async (level: string) => {
+    const c = setup({ env: { BLACKDUCK_HOOK_LOG_LEVEL: level } });
+    const file = join(c.root, 'app.js');
+    const notes = join(c.root, 'notes.md');
+    writeFileSync(file, 'line1\nchanged\nline3\nline4\n');
+    await handle(edit(c.root, file, 'changed', { structuredPatch: replaceLine2, originalFile: 'line1\nline2\nline3\nline4\n' }), c.deps);
+    writeFileSync(notes, 'x');
+    await handle({ hook_event_name: 'PostToolUse', cwd: c.root, session_id: SESSION, tool_name: 'Write', tool_input: { file_path: notes, content: 'x' } }, c.deps);
+    await handle(bash('PreToolUse', c.root, 'B1'), c.deps);
+    writeFileSync(file, 'line1\nchanged\nline3\nchanged again\n');
+    writeFileSync(join(c.root, 'package.json'), '{"a":1}');
+    await handle(bash('PostToolUse', c.root, 'B1'), c.deps);
+    return { c, file, notes, lines: entries(c.log()).map((e) => ({ ...e, msg: e.msg.replaceAll(c.root, 'ROOT') })) };
+  };
+
+  const info = await run('info');
+  const results = info.lines.filter((l) => /^(Edit|Write|Bash) /.test(l.msg));
+  assert.deepEqual(
+    results.map((l) => l.msg.replace(/ \d+ ms/, '')),
+    [
+      'Edit ROOT/app.js: recorded (ranges from patch)',
+      'Write ROOT/notes.md: skipped (not a code file)',
+      'Bash B1: window opened (git snapshot)',
+      'Bash B1: changed 2 file(s): 1 code recorded, 1 dependency',
+    ],
+  );
+  assert.ok(results.every((l) => l.level === 'INFO'));
+  assert.ok(!info.lines.some((l) => l.level === 'DEBUG'), 'no DEBUG line at the default level');
+  assert.ok(!info.lines.some((l) => /\b\d+-\d+\b/.test(l.msg)), 'no range text at INFO');
+  assert.ok(
+    !info.lines.some((l) => /^(PostToolUse|PreToolUse|SessionStart|UserPromptSubmit|Stop): /.test(l.msg)),
+    'INFO forms carry no event prefix',
+  );
+
+  const debug = await run('debug');
+  const msgs = debug.lines.map((l) => l.msg);
+  assert.ok(msgs.includes('PostToolUse: Edit ROOT/app.js: ranges 2-2'), msgs.join('\n'));
+  assert.ok(msgs.includes('PostToolUse: ROOT/app.js recorded 4-4'), 'the Bash diff ranges are DEBUG');
+  assert.ok(debug.lines.filter((l) => l.level === 'DEBUG').every((l) => /^(PostToolUse|PreToolUse|Stop|SessionStart): /.test(l.msg)));
+});
+
+test('hook: a Stop writes one result line and the turn end carries the totals', async () => {
+  const c = setup({ env: { BLACKDUCK_HOOK_LOG_LEVEL: 'info' } });
+  const file = join(c.root, 'app.js');
+  const twoLines: PatchHunk[] = [
+    { oldStart: 1, oldLines: 4, newStart: 1, newLines: 4, lines: [' line1', '-line2', '-line3', '+x', '+y', ' line4'] },
+  ];
+  writeFileSync(file, 'line1\nx\ny\nline4\n');
+  await handle(edit(c.root, file, 'x', { structuredPatch: twoLines }), c.deps);
+  c.setIssues([2, 3]);
+  assert.equal((await handle(stop(c.root), c.deps)).decision, 'block');
+  c.setIssues([]);
+  assert.deepEqual(await handle(stop(c.root), c.deps), {});
+
+  const info = entries(c.log()).filter((e) => e.level === 'INFO').map((e) => e.msg);
+  assert.deepEqual(
+    info.filter((m) => m.startsWith('Stop: ')),
+    [
+      'Stop: decision=block files=1 scanned=1 findings=2 not_analysed=0 deferred=0 round=1/3',
+      'Stop: decision=allow files=1 scanned=1 findings=0 not_analysed=0 deferred=0 round=2/3',
+    ],
+  );
+  assert.deepEqual(
+    info.filter((m) => m.startsWith('turn 1 ended')),
+    ['turn 1 ended: stops=2 blocked=yes scanned=2 findings=0 not_analysed=0 deferred=0'],
+  );
+
+  // A background command still running defers its changes: the Stop reports it and the turn end carries it.
+  const bg = setup({ env: { BLACKDUCK_HOOK_LOG_LEVEL: 'info' } });
+  await handle(bash('PreToolUse', bg.root, 'BG'), bg.deps);
+  const command = 'sleep 60';
+  await handle({ ...bash('PostToolUse', bg.root, 'BG'), tool_input: { command }, tool_response: { backgroundTaskId: 'task1' } }, bg.deps);
+  await handle({ ...stop(bg.root), background_tasks: [{ id: 'task1', type: 'shell', status: 'running', command }] }, bg.deps);
+  const lines = entries(bg.log()).filter((e) => e.level === 'INFO').map((e) => e.msg);
+  assert.ok(lines.includes('Bash BG: running in background; changes deferred to the Stop after it ends'), lines.join('\n'));
+  assert.ok(lines.includes('Stop: decision=allow files=0 scanned=0 findings=0 not_analysed=0 deferred=1 round=1/3'), lines.join('\n'));
+  assert.equal(lines.filter((m) => m === 'Bash BG: still running; deferred to a later Stop').length, 1, lines.join('\n'));
+  assert.ok(lines.some((m) => /^turn 1 ended: stops=1 blocked=no scanned=0 findings=0 not_analysed=0 deferred=1$/.test(m)), lines.join('\n'));
 });

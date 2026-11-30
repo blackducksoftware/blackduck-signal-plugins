@@ -10,6 +10,7 @@ import { dirname, join } from 'node:path';
 import { cacheDir, compareVersions, findBridge, findWorkflow, sanitize } from '../lib/bridge.mts';
 import { installSigma, MIN_INSTALL_TOOLS, readScanLink, scanLinkPath } from '../lib/sigma-install.mts';
 import type { Env } from '../lib/types.mts';
+import { captureLogger } from './helpers/capture-logger.mts';
 
 const root = process.env.BLACKDUCK_INSTALL_TEST_ROOT ?? process.cwd();
 
@@ -42,14 +43,14 @@ test('install-live: polaris-install-tools installs and then reuses Sigma', { ski
   const link = await scanLinkPath(hookHome, root);
   mkdirSync(dirname(link), { recursive: true });
   copyFileSync(await scanLinkPath(process.env, root), link);
-  const log: string[] = [];
-  const first = await installSigma(hookHome, root, async (m) => void log.push(m));
-  assert.equal(first.ok, true, log.join('\n'));
+  const log = captureLogger();
+  const first = await installSigma(hookHome, root, log);
+  assert.equal(first.ok, true, log.text());
   if (!first.ok) return;
   assert.notEqual(first.version, 'unknown');
   assert.equal(execFileSync(first.path, ['--version'], { encoding: 'utf8' }).match(/^sigma\s+(\S+)/m)?.[1], first.version);
 
-  const second = await installSigma(hookHome, root, async (m) => void log.push(m));
+  const second = await installSigma(hookHome, root, log);
   assert.equal(second.ok && second.downloaded, false, 'second run reuses Sigma');
   assert.equal(second.ok && second.path, first.path);
 

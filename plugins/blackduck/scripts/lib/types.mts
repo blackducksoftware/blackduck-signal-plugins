@@ -130,7 +130,8 @@ export type SigmaResolution =
   | { path: string; source: 'override' }
   | { path: string; version: string; source: 'installed' }
   | { path: string; version: string; source: 'fallback'; warning: string }
-  | { missing: string[]; failures: string[] }
+  /** `installDetail` is the failed install's recorded detail, which `failures` also quotes; a log keeps it at DEBUG. */
+  | { missing: string[]; failures: string[]; installDetail?: string }
   | { pending: 'installing' | 'not_installed'; waitedMs: number };
 
 /** Injectable dependencies of `handle`. */
@@ -141,10 +142,12 @@ export type HookDeps = {
   runSigmaBatch: typeof import('./sigma.mts').runSigmaBatch;
   /** Clock in milliseconds, for the scan deadline. */
   now: () => number;
-  /** Starts a Sigma install for the workspace root without waiting for it. */
-  startInstall: (root: string) => void;
+  /** Starts a Sigma install for the workspace root without waiting for it; its entries go under `session`. */
+  startInstall: (root: string, session?: string) => void;
   /** The SessionStart sentence about the Polaris default Sigma for an unlinked workspace, or null. */
   sigmaNote: (root: string) => Promise<string | null>;
+  /** Hook log writer options; only tests set them. */
+  logOptions?: import('./log.mts').LogOptions;
 };
 
 export type NotScannableReason = 'missing' | 'unreadable' | 'empty';

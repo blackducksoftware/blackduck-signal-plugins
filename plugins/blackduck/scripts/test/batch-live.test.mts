@@ -10,6 +10,7 @@ import { findBridge, findWorkflow, sanitize } from '../lib/bridge.mts';
 import { runSigmaBatch } from '../lib/sigma.mts';
 import { resolveSigma } from '../lib/sigma-install.mts';
 import type { Env, HookDeps } from '../lib/types.mts';
+import { logEnv } from './helpers/log-env.mts';
 
 async function liveSigma(): Promise<{ env: Env } | { skip: string }> {
   if ('missing' in (await findBridge(process.env))) return { skip: 'no Black Duck MCP Bridge' };
@@ -63,7 +64,7 @@ public class Store {
 function workspace(): { cwd: string; deps: Partial<HookDeps> } {
   const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'bd-live-ws-')));
   const base = mkdtempSync(join(tmpdir(), 'bd-live-state-'));
-  return { cwd, deps: { base, env: {}, runSigmaBatch: live, startInstall: () => {} } };
+  return { cwd, deps: { base, env: logEnv().env, runSigmaBatch: live, startInstall: () => {} } };
 }
 
 // Writes the file and records it as Claude's Write, so every line counts as changed.

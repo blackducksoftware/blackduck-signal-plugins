@@ -13,6 +13,16 @@ export function sanitize(value: string | undefined): string | undefined {
   return trimmed;
 }
 
+/** The URL's origin, or 'invalid'. Never throws. */
+export function serverOrigin(url: string): string {
+  try {
+    const origin = new URL(url).origin;
+    return origin === 'null' ? 'invalid' : origin;
+  } catch {
+    return 'invalid';
+  }
+}
+
 export const blackduckHome = (env: Env) => sanitize(env.BLACKDUCK_HOME) ?? join(homedir(), '.blackduck');
 export const mcpHome = (env: Env) => join(blackduckHome(env), 'mcp');
 export const cacheDir = (env: Env) => sanitize(env.BLACKDUCK_MCP_BRIDGE_CACHE_DIR) ?? join(mcpHome(env), 'innerloop');

@@ -79,6 +79,10 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { recordKey, recordPath, scanLinkPath } from '../lib/sigma-install.mts';
 import { readCalls, scanFixture } from './fake-bridge.mts';
+import { captureLogger } from './helpers/capture-logger.mts';
+import { logEnv } from './helpers/log-env.mts';
+import { createLogger } from '../lib/log.mts';
+import type { Env } from '../lib/types.mts';
 
 const RESULT = fixtureText('multi.json');
 const input = (calls: string) => JSON.parse(readCalls(calls)[0].input).data;
@@ -262,9 +266,80 @@ test('sigma: runSigmaBatch maps a pending Sigma and takes the wait out of the sc
     fast.record();
     rmSync(fast.marker, { force: true });
   }, 300);
-  const lines: string[] = [];
-  const res = await runSigmaBatch(['/work/a.js'], { env: fast.env, workspaceRoot: fast.root, installWaitMs: 1_000, timeoutMs: 10_000, log: async (m) => void lines.push(m) });
+  const logger = captureLogger();
+  const res = await runSigmaBatch(['/work/a.js'], { env: fast.env, workspaceRoot: fast.root, installWaitMs: 1_000, timeoutMs: 10_000, log: logger });
   assert.equal(res.status, 'ok');
-  const timeout = Number(lines.join('\n').match(/requested 1 timeout (\d+)/)?.[1]);
+  const timeout = Number(logger.text().match(/requested 1 timeout (\d+)/)?.[1]);
   assert.ok(timeout <= 9_800 && timeout >= 9_000, `timeout ${timeout} is timeoutMs minus the wait`);
+});
+
+// ---- the scan summary and the log levels ----
+
+/** A logger that writes to a fresh log home, so a test reads back what a hook would have written. */
+const fileLogger = (level: string, extra: Env = {}) => {
+  const logs = logEnv({ BLACKDUCK_HOOK_LOG_LEVEL: level, ...extra });
+  return { logger: createLogger(logs.env, { kind: 'none' }), logs };
+};
+const message = (line: string) => line.replace(/^\S+ \S+ \[\w+\] session=\S+ turn=\S+ agent=\S+ /, '');
+
+test('sigma: each call writes one summary, and the full console and result at DEBUG', async () => {
+  const token = 'tok-SECRET-456';
+  const fx = scanFixture({ result: RESULT, console: fixtureText('sigma-stdout-findings.txt') });
+  const info = fileLogger('info', { POLARIS_ACCESS_TOKEN: token });
+  assert.equal((await runSigmaBatch(['/work/a.js'], { env: fx.env, log: info.logger })).status, 'ok');
+  const lines = info.logs.lines();
+  const summary = lines.filter((l) => message(l).startsWith('Sigma scan: '));
+  assert.equal(summary.length, 1);
+  assert.equal(lines.length, 1, 'nothing but the summary at INFO');
+  assert.match(summary[0]!, /\[INFO\] /);
+  assert.match(message(summary[0]!), new RegExp(`^Sigma scan: sigma=${fx.sigma.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} source=override given=1 scanned=2 findings=4 exit=0/0 status=ok in \\d+ ms$`));
+
+  const debug = fileLogger('debug', { POLARIS_ACCESS_TOKEN: token });
+  await runSigmaBatch(['/work/a.js'], { env: fx.env, log: debug.logger });
+  const text = debug.logs.read();
+  const kept = new Set(debug.logs.lines().map(message));
+  const console = fixtureText('sigma-stdout-findings.txt').split('\n');
+  for (const row of console.filter((l) => l.startsWith('│'))) assert.ok(kept.has(row), `console row on its own prefixed line: ${row}`);
+  for (const row of RESULT.trimEnd().split('\n')) assert.ok(kept.has(row), `result line in full: ${row}`);
+  assert.ok(!text.includes(token));
+});
+
+test('sigma: failed scans are WARN or ERROR with the status, and the detail stays at DEBUG', async () => {
+  const levelOf = (lines: string[]) => lines.find((l) => message(l).startsWith('Sigma scan: '))?.match(/\[(\w+)\]/)?.[1];
+  const stack = "thread 'σ-0000' has overflowed its stack\nfatal runtime error: stack overflow, aborting\n";
+  const cases: Array<[string, ReturnType<typeof scanFixture>, 'WARN' | 'ERROR', string, { timeoutMs?: number }?]> = [
+    ['crash', scanFixture({ code: 2, out: failed(-1), console: '', consoleErr: stack }), 'WARN', 'status=crash'],
+    ['timeout', scanFixture({ sleepMs: 5_000 }), 'WARN', 'status=timeout', { timeoutMs: 300 }],
+    ['error', scanFixture({ code: 2, out: failed(3), console: '', consoleErr: 'boom SEEDSTDERR\n' }), 'WARN', 'status=error'],
+    ['not found', scanFixture({ code: 2, out: failed(), stdout: 'ERROR: Adapter failed: error running command: fork/exec /x/sigma: no such file or directory\n' }), 'ERROR', 'status=not_found'],
+    ['no bridge workflow', scanFixture({ workflow: false }), 'ERROR', 'Sigma scan: not run, status=no_sigma'],
+  ];
+  for (const [name, fx, level, wording, opts] of cases) {
+    const { logger, logs } = fileLogger('debug');
+    await runSigmaBatch(['/work/a.js'], { env: fx.env, log: logger, ...opts });
+    const lines = logs.lines();
+    assert.equal(levelOf(lines), level, name);
+    assert.ok(lines.some((l) => l.includes(wording)), `${name}: ${wording}`);
+    const errors = logs.read(undefined, 'hook-error.log');
+    assert.equal(errors.includes(wording), level === 'ERROR', `${name}: hook-error.log`);
+  }
+
+  // A cached sigma-execution below the minimum: one ERROR naming it, no scan summary, and no Bridge call.
+  const old = scanFixture({ workflow: false });
+  const oldDir = join(old.home, 'mcp', 'innerloop', 'workflows', 'sigma-execution', 'versions', '0.0.12');
+  mkdirSync(oldDir, { recursive: true });
+  writeFileSync(join(oldDir, 'workflow.json'), '{}');
+  const oldLog = captureLogger();
+  assert.equal((await runSigmaBatch(['/work/a.js'], { env: old.env, log: oldLog })).status, 'no_sigma');
+  assert.deepEqual(oldLog.messages('ERROR'), ['Sigma scan: not run, status=no_sigma (sigma-execution 0.0.12 is too old: the hook needs 0.0.13 or later)']);
+  assert.ok(!oldLog.messages().some((m) => m.startsWith('Sigma scan: sigma=')));
+  assert.equal(readCalls(old.bridge.calls).length, 0);
+
+  // Sigma's stderr is quoted only by the DEBUG console entry, never by an INFO, WARN or ERROR line.
+  const err = scanFixture({ code: 2, out: failed(3), console: '', consoleErr: 'boom SEEDSTDERR\n' });
+  const { logger, logs } = fileLogger('debug');
+  await runSigmaBatch(['/work/a.js'], { env: err.env, log: logger });
+  const lines = logs.lines();
+  assert.ok(lines.some((l) => l.includes('[DEBUG]') && l.includes('SEEDSTDERR')));
+  assert.ok(!lines.some((l) => /\[(INFO|WARN|ERROR)\]/.test(l) && l.includes('SEEDSTDERR')));
 });

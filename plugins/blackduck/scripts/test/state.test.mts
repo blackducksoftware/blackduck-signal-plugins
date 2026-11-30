@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, existsSync } from 'node:fs';
+import { chmodSync, mkdtempSync, existsSync } from 'node:fs';
+import { captureLogger } from './helpers/capture-logger.mts';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { stateDir, storeDir, recordEdit, listEdits, clearSession, bumpStopCycles, getStopCycles } from '../lib/state.mts';
@@ -269,32 +270,131 @@ test('parallel recording keeps every range', async () => {
 
 test('a stale lock is taken over and a held lock times out', async () => {
   const b = base();
+  const logger = captureLogger();
   const path = editPath('/work/a', '/work/a/x.js', b);
   makeDir(join(path, '..'), { recursive: true });
   writeText(`${path}.lock`, '');
   const old = new Date(Date.now() - 11_000);
   utimesSync(`${path}.lock`, old, old);
-  await recordChange('/work/a', '/work/a/x.js', [], [{ start: 1, end: 1 }], b);
+  await recordChange('/work/a', '/work/a/x.js', [], [{ start: 1, end: 1 }], b, undefined, logger);
   assert.equal((await listEdits('/work/a', b)).length, 1);
   assert.equal(existsSync(`${path}.lock`), false);
+  assert.ok(logger.entries.some((e) => e.level === 'DEBUG' && e.msg === `stale lock taken over on ${path}`));
 
-  const logged: string[] = [];
   writeText(`${path}.lock`, '');
   const started = Date.now();
-  await withLock(path, async () => {}, { timeoutMs: 200, log: async (m) => void logged.push(m) });
+  await withLock(path, async () => {}, { timeoutMs: 200, logger });
   assert.ok(Date.now() - started >= 200);
-  assert.match(logged.join('\n'), /lock timeout/);
+  assert.ok(logger.entries.some((e) => e.level === 'WARN' && new RegExp(`^lock timeout on ${path} after \\d+ ms; ran unlocked$`).test(e.msg)));
   assert.ok(statSync(`${path}.lock`), 'a lock it did not take is left in place');
 
   // moveEdit holds both locks and calls only unlocked bodies, so it never waits on itself.
   const m = base();
+  const quiet = captureLogger();
   await recordEdit('/work/a', '/work/a/from.js', [{ start: 3, end: 3 }], m);
   const t0 = Date.now();
-  await moveRecord('/work/a', '/work/a/from.js', '/work/a/to.js', m);
+  await moveRecord('/work/a', '/work/a/from.js', '/work/a/to.js', m, quiet);
   assert.ok(Date.now() - t0 < 1000, `moveEdit took ${Date.now() - t0} ms`);
-  const log = join(m, 'blackduck-sigma.log');
-  assert.ok(!existsSync(log) || !/lock timeout/.test(readText(log, 'utf8')));
   assert.deepEqual((await listEdits('/work/a', m)).map((e) => e.file), ['/work/a/to.js']);
+  assert.deepEqual(quiet.messages('WARN'), [], 'no contention, no WARN');
+});
+
+test('state: a lock fault in a state function is logged at WARN', async () => {
+  const m = base();
+  await recordEdit('/work/a', '/work/a/from.js', [{ start: 3, end: 3 }], m);
+  // A live holder that refreshes the lock's mtime, so it is never taken over as stale, for longer than the default wait.
+  const lock = `${editPath('/work/a', '/work/a/to.js', m)}.lock`;
+  makeDir(join(lock, '..'), { recursive: true });
+  const holder = spawn(
+    process.execPath,
+    ['-e', `const fs=require('fs');const l=${JSON.stringify(lock)};fs.writeFileSync(l,'');const t=setInterval(()=>{const n=new Date();fs.utimesSync(l,n,n)},500);setTimeout(()=>{clearInterval(t);fs.rmSync(l,{force:true})},7000)`],
+    { stdio: 'ignore' },
+  );
+  try {
+    await new Promise((r) => setTimeout(r, 300));
+    const logger = captureLogger();
+    await moveRecord('/work/a', '/work/a/from.js', '/work/a/to.js', m, logger);
+    assert.deepEqual((await listEdits('/work/a', m)).map((e) => e.file), ['/work/a/to.js'], 'it ran unlocked and completed');
+    const warns = logger.messages('WARN');
+    assert.equal(warns.length, 1);
+    assert.ok(warns[0]!.startsWith(`lock timeout on ${lock.slice(0, -'.lock'.length)} after `), warns[0]);
+    assert.match(warns[0]!, / after \d+ ms; ran unlocked$/);
+  } finally {
+    holder.kill();
+  }
+});
+
+test('state: a lock that cannot be created is logged at WARN with the error code', { skip: process.getuid?.() === 0 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bd-lock-ro-'));
+  const path = join(dir, 'locked', 'record.json');
+  makeDir(join(dir, 'locked'));
+  chmodSync(join(dir, 'locked'), 0o500);
+  try {
+    const logger = captureLogger();
+    assert.equal(await withLock(path, async () => 'ran', { logger }), 'ran');
+    assert.deepEqual(logger.messages('WARN'), [`lock unavailable on ${path} (EACCES); ran unlocked`]);
+  } finally {
+    chmodSync(join(dir, 'locked'), 0o700);
+  }
+});
+
+test('lock: a stale lock that cannot be removed is waited on like a held one, then the work runs unlocked', async (t) => {
+  const old = new Date(Date.now() - 15_000);
+  const timeoutWarn = (path: string) => new RegExp(`^lock timeout on ${path} after \\d+ ms; ran unlocked$`);
+  const unremovable = async (path: string, lock: string) => {
+    const logger = captureLogger();
+    let runs = 0;
+    const started = Date.now();
+    assert.equal(await withLock(path, async () => (runs += 1, 'ran'), { timeoutMs: 300, logger }), 'ran');
+    assert.ok(Date.now() - started < 300 + 1000, `${Date.now() - started} ms`);
+    assert.equal(runs, 1);
+    assert.equal(logger.messages('WARN').length, 1);
+    assert.match(logger.messages('WARN')[0]!, timeoutWarn(path));
+    assert.ok(!logger.messages('DEBUG').some((m) => m.startsWith('stale lock taken over')));
+    assert.ok(existsSync(lock), 'the lock is left in place');
+  };
+
+  if (process.getuid?.() !== 0) {
+    const dir = join(base(), 'locked');
+    makeDir(dir);
+    const path = join(dir, 'record.json');
+    writeText(`${path}.lock`, '');
+    utimesSync(`${path}.lock`, old, old);
+    chmodSync(dir, 0o500);
+    try {
+      await unremovable(path, `${path}.lock`);
+    } finally {
+      chmodSync(dir, 0o700);
+    }
+  }
+
+  const asDir = join(base(), 'record.json');
+  makeDir(`${asDir}.lock`);
+  utimesSync(`${asDir}.lock`, old, old);
+  await unremovable(asDir, `${asDir}.lock`);
+  assert.ok(statSync(`${asDir}.lock`).isDirectory());
+
+  await t.test('a state function waits out its default timeout and records the edit', { timeout: 10_000 }, async () => {
+    const b = base();
+    const path = editPath('/work/a', '/work/a/x.js', b);
+    makeDir(`${path}.lock`, { recursive: true });
+    utimesSync(`${path}.lock`, old, old);
+    const logger = captureLogger();
+    await recordEdit('/work/a', '/work/a/x.js', [{ start: 1, end: 1 }], b, undefined, logger);
+    assert.deepEqual(await listEdits('/work/a', b), [{ file: '/work/a/x.js', ranges: [{ start: 1, end: 1 }] }]);
+    assert.match(logger.messages('WARN').join('\n'), timeoutWarn(path));
+  });
+
+  // A stale lock that can be removed is still taken over, and the work runs locked.
+  const removable = join(base(), 'record.json');
+  writeText(`${removable}.lock`, '');
+  utimesSync(`${removable}.lock`, old, old);
+  const logger = captureLogger();
+  let lockedDuring = false;
+  await withLock(removable, async () => void (lockedDuring = existsSync(`${removable}.lock`)), { timeoutMs: 300, logger });
+  assert.ok(lockedDuring, 'the lock exists while the work runs');
+  assert.equal(existsSync(`${removable}.lock`), false);
+  assert.ok(logger.messages('DEBUG').includes(`stale lock taken over on ${removable}`));
 });
 
 test('updateTracked is a locked load-modify-save', async () => {

@@ -168,7 +168,7 @@ export async function withInstallLock<T>(
   path: string,
   fn: () => Promise<T>,
   opts: InstallLockOptions = {},
-): Promise<{ locked: true; value: T } | { locked: false; reason: string }> {
+): Promise<{ locked: true; value: T } | { locked: false; reason: string; summary: string }> {
   const lock = `${path}.lock`;
   const maxAgeMs = opts.maxAgeMs ?? MAX_AGE_MS;
   const deadline = Date.now() + (opts.timeoutMs ?? TIMEOUT_MS);
@@ -185,7 +185,10 @@ export async function withInstallLock<T>(
       }
       break;
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') return { locked: false, reason: `cannot create ${lock}: ${(err as Error).message}` };
+      // `summary` is the reason without the error's own text, which is free text a log must not carry above DEBUG.
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') {
+        return { locked: false, reason: `cannot create ${lock}: ${(err as Error).message}`, summary: `cannot create ${lock}` };
+      }
     }
     const snap = await snapshot(lock);
     if (!snap) continue;
@@ -193,7 +196,7 @@ export async function withInstallLock<T>(
       const taken = await takeOverStale(lock, snap, maxAgeMs);
       if (taken === 'taken' || (taken === 'not-stale' && Date.now() < deadline)) continue;
     }
-    if (Date.now() >= deadline) return { locked: false, reason: `timed out waiting for ${lock}` };
+    if (Date.now() >= deadline) return { locked: false, reason: `timed out waiting for ${lock}`, summary: `timed out waiting for ${lock}` };
     await sleep(opts.pollMs ?? POLL_MS);
   }
   try {

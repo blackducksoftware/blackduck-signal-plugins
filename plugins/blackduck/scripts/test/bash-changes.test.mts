@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { handle } from '../sast-hook.mts';
 import { bashDir, listEdits as listRecords, listManifests, scopeKey, takeBashPre } from '../lib/state.mts';
+import { logEnv } from './helpers/log-env.mts';
 
 // Records without their base version, which most tests here do not compare.
 const listEdits = async (key: string, base: string) => (await listRecords(key, base)).map(({ base: _, ...rest }) => rest);
@@ -60,7 +61,7 @@ function setup({ repo = true }: { repo?: boolean } = {}): Ctx {
   let result: ScanResult = { status: 'ok', issues: [] };
   const deps: Partial<HookDeps> = {
     base,
-    env: {},
+    env: logEnv().env,
     runSigmaBatch: async (paths) => {
       scans.push(...paths);
       if (result.status !== 'ok') return result;
@@ -70,7 +71,7 @@ function setup({ repo = true }: { repo?: boolean } = {}): Ctx {
   const withLog = () => {
     const path = join(mkdtempSync(join(tmpdir(), 'bd-bash-out-')), 'out.jsonl');
     return {
-      deps: { ...deps, env: { BLACKDUCK_AGENTIC_HOOK_LOG: path } },
+      deps: { ...deps, env: { ...deps.env, BLACKDUCK_SAST_OUTCOMES_FILE: path } },
       outcomes: () =>
         existsSync(path)
           ? readFileSync(path, 'utf8').trim().split('\n').map((l) => JSON.parse(l))
@@ -219,13 +220,13 @@ test('a cd inside the command keeps the before-state', async () => {
   assert.deepEqual(await ranges(c, file), [{ start: 2, end: 2 }]);
   // The Stop arrives with the moved cwd and still finds the change.
   c.setResult({ status: 'ok', issues: [issue({ startLine: 2, endLine: 2 })] });
-  const out = await handle(stop(sub), { ...c.deps, env: { CLAUDE_PROJECT_DIR: c.root } });
+  const out = await handle(stop(sub), { ...c.deps, env: { ...c.deps.env, CLAUDE_PROJECT_DIR: c.root } });
   assert.equal(out.decision, 'block');
 });
 
 test('a cd keeps the workspace and the Stop finds the change', async () => {
   const c = setup();
-  const env = { CLAUDE_PROJECT_DIR: c.root };
+  const env = { ...c.deps.env, CLAUDE_PROJECT_DIR: c.root };
   const deps = { ...c.deps, env };
   const sub = join(c.root, 'sub');
   const lib = join(c.root, 'lib');
