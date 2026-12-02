@@ -14,7 +14,8 @@ export type CaptureLogger = Logger & {
 
 export function captureLogger(): CaptureLogger {
   const entries: Captured[] = [];
-  const at = (level: Level) => async (msg: string, opts?: { raw?: boolean }) => void entries.push({ level, msg, raw: opts?.raw === true });
+  const at = (level: Level) => async (msg: string, opts?: { raw?: boolean }) =>
+    void entries.push({ level, msg, raw: opts?.raw === true });
   const logger: CaptureLogger = {
     set: { kind: 'none' },
     entries,

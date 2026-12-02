@@ -1,9 +1,10 @@
 // The Black Duck MCP server's Bridge CLI and workflow cache, read in place. The layout is the MCP's:
 // the hook never installs Bridge or its workflows.
 import { execFile } from 'node:child_process';
-import { readdir, readFile, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
-import { homedir, tmpdir } from 'node:os';
+import { readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { makeScratch } from './scratch.mts';
 import type { Env } from './types.mts';
 
 /** The value, trimmed; undefined when blank or an unfilled `${…}` placeholder. */
@@ -36,9 +37,14 @@ const PLATFORMS: Record<string, string> = {
 };
 
 /** The MCP's folder suffix for this OS and CPU; undefined where the MCP ships no Bridge. */
-export const platformSuffix = (platform: string = process.platform, arch: string = process.arch) => PLATFORMS[`${platform}_${arch}`];
+export const platformSuffix = (platform: string = process.platform, arch: string = process.arch) =>
+  PLATFORMS[`${platform}_${arch}`];
 
-const isFile = (path: string) => stat(path).then((s) => s.isFile(), () => false);
+const isFile = (path: string) =>
+  stat(path).then(
+    (s) => s.isFile(),
+    () => false,
+  );
 
 export type BridgeLookup = { path: string; version: string } | { missing: string[] };
 
@@ -80,20 +86,30 @@ export async function findWorkflow(env: Env, name: string): Promise<string | nul
 }
 
 /** The stage to run, `<name>@<version>`, for the highest cached version; an absent or older one is missing. */
-export async function requireWorkflow(env: Env, name: string, min: string): Promise<{ stage: string } | { missing: string; failure: string }> {
+export async function requireWorkflow(
+  env: Env,
+  name: string,
+  min: string,
+): Promise<{ stage: string } | { missing: string; failure: string }> {
   const stage = await findWorkflow(env, name);
   const dir = join(cacheDir(env), 'workflows', name);
   if (!stage) return { missing: dir, failure: `${name} workflow not installed by the Black Duck MCP` };
   const version = stage.slice(name.length + 1);
-  if (compareVersions(version, min) < 0) return { missing: join(dir, 'versions', version), failure: `${name} ${version} is too old: the hook needs ${min} or later` };
+  if (compareVersions(version, min) < 0)
+    return {
+      missing: join(dir, 'versions', version),
+      failure: `${name} ${version} is too old: the hook needs ${min} or later`,
+    };
   return { stage };
 }
 
-export type StageRun = { exit: number | null; timedOut: boolean; stdout: string; stderr: string; out: any };
+export type StageRun = { exit: number | null; timedOut: boolean; stdout: string; stderr: string; out: unknown };
 
 export type StageOptions = {
   env: Env;
   timeoutMs: number;
+  /** Folder that holds the run's private home and input; the run's own subfolder is removed afterwards. */
+  scratchRoot: string;
   /** Variables only the child sees, such as `BRIDGE_polaris_accessToken`. Never written to a file or argv. */
   secretEnv?: Record<string, string>;
   log?: (msg: string) => Promise<void>;
@@ -110,7 +126,7 @@ const BRIDGE_KEY = /^BRIDGE_/i;
 
 /** Runs one Bridge stage in a private home that is removed afterwards. Always resolves. */
 export async function runStage(bridge: string, stage: string, data: unknown, opts: StageOptions): Promise<StageRun> {
-  const tmp = await mkdtemp(join(tmpdir(), 'bd-stage-'));
+  const tmp = await makeScratch(opts.scratchRoot);
   try {
     const input = join(tmp, 'input.json');
     const outFile = join(tmp, 'out.json');
@@ -133,7 +149,10 @@ export async function runStage(bridge: string, stage: string, data: unknown, opt
         });
       });
     });
-    const out = await readFile(outFile, 'utf8').then((s) => JSON.parse(s), () => null);
+    const out = await readFile(outFile, 'utf8').then(
+      (s) => JSON.parse(s),
+      () => null,
+    );
     await opts.readHome?.(join(tmp, 'home')).catch(() => {});
     return { ...run, out };
   } finally {

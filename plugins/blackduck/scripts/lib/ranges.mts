@@ -40,7 +40,9 @@ export function mergeRanges(ranges: Range[]): Range[] {
 
 /** New-side lines written by zero-context hunks. */
 export const addedLines = (hunks: Hunk[]): Range[] =>
-  mergeRanges(hunks.filter((h) => h.newLines > 0).map((h) => ({ start: h.newStart, end: h.newStart + h.newLines - 1 })));
+  mergeRanges(
+    hunks.filter((h) => h.newLines > 0).map((h) => ({ start: h.newStart, end: h.newStart + h.newLines - 1 })),
+  );
 
 /** Moves 1-based ranges recorded on the old file onto the new file. `hunks` are zero-context, old-side ascending, non-overlapping. */
 export function shiftRanges(ranges: Range[], hunks: Hunk[]): Range[] {

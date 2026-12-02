@@ -80,6 +80,14 @@ A `debug` log can hold the code that was scanned and any credentials in it. Revi
 
 **Outcome feed.** `BLACKDUCK_SAST_OUTCOMES_FILE`, set to an absolute path, names a file to which the hook appends one JSON line for each finding it showed Claude and how it ended. It is separate from the logs above.
 
+## Hook state
+
+The security hook keeps its working files in `<BLACKDUCK_HOME or ~/.blackduck>/hook/state/`: the changes it has recorded, a copy of each changed file's earlier version, and short-lived scan files.
+
+The folder is readable only by you on macOS and Linux, and folders unused for 7 days are removed.
+
+If the hook cannot write this folder, it says so when the session starts and at the end of each turn, and changes are not scanned.
+
 ## Version History
 
 See [CHANGELOG.md](CHANGELOG.md) for detailed version history and changes.

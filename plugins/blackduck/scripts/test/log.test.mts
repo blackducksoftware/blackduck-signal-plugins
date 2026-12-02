@@ -1,11 +1,33 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
-import { createLogger, formatEntry, logsRoot, minLevel, NO_PROJECT, redact, removeIdleSets, setDir, setName, settleLogs, type LogSet } from '../lib/log.mts';
+import {
+  createLogger,
+  formatEntry,
+  logsRoot,
+  minLevel,
+  NO_PROJECT,
+  redact,
+  removeIdleSets,
+  setDir,
+  setName,
+  settleLogs,
+  type LogSet,
+} from '../lib/log.mts';
 
 const PREFIX = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} \[(ERROR|WARN|INFO|DEBUG)\] session=\S+ turn=\S+ agent=\S+ /;
 const logModule = new URL('../lib/log.mts', import.meta.url).href;
@@ -23,13 +45,17 @@ const rotatedGz = (base: string) => new RegExp(String.raw`^${base}\.\d{8}-\d{6}-
 
 /** Rotated files, gunzipped or not yet compressed, in name order, then the live file: the target's whole history, oldest first. */
 function history(dir: string, base: string): string {
-  const rotated = readdirSync(dir).filter((n) => rotatedLog(base).test(n) || rotatedGz(base).test(n)).sort();
-  const text = (n: string) => (n.endsWith('.gz') ? gunzipSync(readFileSync(join(dir, n))) : readFileSync(join(dir, n))).toString('utf8');
+  const rotated = readdirSync(dir)
+    .filter((n) => rotatedLog(base).test(n) || rotatedGz(base).test(n))
+    .sort();
+  const text = (n: string) =>
+    (n.endsWith('.gz') ? gunzipSync(readFileSync(join(dir, n))) : readFileSync(join(dir, n))).toString('utf8');
   return rotated.map(text).join('') + read(join(dir, `${base}.log`));
 }
 
 /** The `<stamp>` a file rotated at `ms` would carry. */
-const stampAt = (ms: number) => new Date(ms).toISOString().replace(/[-:]/g, '').replace('T', '-').replace('.', '-').replace('Z', '') + '-1-abcd';
+const stampAt = (ms: number) =>
+  `${new Date(ms).toISOString().replace(/[-:]/g, '').replace('T', '-').replace('.', '-').replace('Z', '')}-1-abcd`;
 
 test('log: log set folders sit under the Black Duck home and are named from server, application and project', () => {
   const named: LogSet = { kind: 'project', server: 'https://a.example', application: 'My App', project: 'a/b' };
@@ -69,7 +95,10 @@ test('log: every line carries the prefix, also for a message with line breaks', 
     '2026-11-24 14:03:07 [INFO] session=s1 turn=2 agent=main a',
     '2026-11-24 14:03:07 [INFO] session=s1 turn=2 agent=main b',
   ]);
-  assert.equal(formatEntry(at, 'WARN', {}, 'x\n'), '2026-11-24 14:03:07 [WARN] session=- turn=- agent=- x\n2026-11-24 14:03:07 [WARN] session=- turn=- agent=- \n');
+  assert.equal(
+    formatEntry(at, 'WARN', {}, 'x\n'),
+    '2026-11-24 14:03:07 [WARN] session=- turn=- agent=- x\n2026-11-24 14:03:07 [WARN] session=- turn=- agent=- \n',
+  );
 });
 
 test('log: the minimum level comes from BLACKDUCK_HOOK_LOG_LEVEL and defaults to INFO', async () => {
@@ -90,9 +119,12 @@ test('log: the minimum level comes from BLACKDUCK_HOOK_LOG_LEVEL and defaults to
     await log.warn('w');
     await log.info('i');
     await log.debug('d');
-    const written: (string | undefined)[] = linesOf(read(join(setDir(env, NONE), 'hook.log'))).map((l) => /\[(\w+)\]/.exec(l)?.[1]);
+    const written: (string | undefined)[] = linesOf(read(join(setDir(env, NONE), 'hook.log'))).map(
+      (l) => /\[(\w+)\]/.exec(l)?.[1],
+    );
     assert.deepEqual(written, expected, JSON.stringify(extra));
-    for (const level of ['ERROR', 'WARN', 'INFO', 'DEBUG'] as const) assert.equal(log.enabled(level), expected.includes(level), `${JSON.stringify(extra)} ${level}`);
+    for (const level of ['ERROR', 'WARN', 'INFO', 'DEBUG'] as const)
+      assert.equal(log.enabled(level), expected.includes(level), `${JSON.stringify(extra)} ${level}`);
     assert.equal(minLevel(env), expected.at(-1));
   }
 });
@@ -107,10 +139,13 @@ test('log: ERROR entries are also written to the error-only log', async () => {
   const errors = linesOf(read(join(dir, 'hook-error.log')));
   assert.equal(errors.length, 1);
   assert.match(errors[0], /\[ERROR\] .* broke$/);
-  assert.deepEqual(linesOf(read(join(dir, 'hook.log'))).map((l) => l.split(' ').at(-1)), ['broke', 'degraded', 'fine']);
+  assert.deepEqual(
+    linesOf(read(join(dir, 'hook.log'))).map((l) => l.split(' ').at(-1)),
+    ['broke', 'degraded', 'fine'],
+  );
 });
 
-test('log: redact removes credentials, and raw DEBUG keeps only Sigma\'s text', async () => {
+test("log: redact removes credentials, and raw DEBUG keeps only Sigma's text", async () => {
   const env = { POLARIS_ACCESS_TOKEN: 'tok-SECRET-789', GIT_AUTHOR_NAME: 'Visible Person', SHORT_TOKEN: 'abc' };
   const cases: [string, string][] = [
     ['token tok-SECRET-789 here', 'tok-SECRET-789'],
@@ -118,7 +153,10 @@ test('log: redact removes credentials, and raw DEBUG keeps only Sigma\'s text', 
     ['masked ****TAIL99', 'TAIL99'],
     ['git clone https://user:PASSW0RD@host/repo', 'PASSW0RD'],
     ['-H "Authorization: Bearer BEARER.tok_1"', 'BEARER.tok_1'],
-    ['curl https://h/?access_token=AT1&refresh_token=RT1&Password=PW1&api-key=AK1&client_secret=CS1', 'AT1|RT1|PW1|AK1|CS1'],
+    [
+      'curl https://h/?access_token=AT1&refresh_token=RT1&Password=PW1&api-key=AK1&client_secret=CS1',
+      'AT1|RT1|PW1|AK1|CS1',
+    ],
     ['Api-Token: APITOK1 x-api-key:XAK1', 'APITOK1|XAK1'],
   ];
   for (const [input, secrets] of cases) {
@@ -141,7 +179,10 @@ test('log: redact removes credentials, and raw DEBUG keeps only Sigma\'s text', 
   const debug = lines.filter((l) => l.includes('[DEBUG]'));
   assert.equal(debug.length, 1);
   assert.match(debug[0], /Signature=abc <redacted:POLARIS_ACCESS_TOKEN>$/);
-  assert.match(lines.filter((l) => l.includes('[INFO]')).at(-1)!, /Signature=<redacted> <redacted:POLARIS_ACCESS_TOKEN>$/);
+  assert.match(
+    lines.filter((l) => l.includes('[INFO]')).at(-1)!,
+    /Signature=<redacted> <redacted:POLARIS_ACCESS_TOKEN>$/,
+  );
   assert.match(lines.at(-1)!, /\[WARN\] .* \*\*\*\*$/);
 });
 
@@ -160,17 +201,27 @@ test('log: the main and error logs rotate by size, compress and keep five', asyn
     await error.error(body(i));
   }
   await settleLogs();
-  for (const [set, base] of [[PROJECT, 'hook'], [NONE, 'hook-error']] as const) {
+  for (const [set, base] of [
+    [PROJECT, 'hook'],
+    [NONE, 'hook-error'],
+  ] as const) {
     const dir = setDir(env, set);
     const names = readdirSync(dir);
-    assert.deepEqual(names.filter((n) => /\.(lock|tmp|gzipping)$/.test(n)), []);
+    assert.deepEqual(
+      names.filter((n) => /\.(lock|tmp|gzipping)$/.test(n)),
+      [],
+    );
     assert.ok(statSync(join(dir, `${base}.log`)).size <= 1024, base);
     const gz = names.filter((n) => n.startsWith(`${base}.`) && n.endsWith('.log.gz'));
     assert.equal(gz.length, 5, base);
     const tags = linesOf(history(dir, base)).map((l) => Number(l.split(' ').at(-1)!.slice(0, 4)));
     const last = tags.at(-1)!;
     assert.equal(last, 199);
-    assert.deepEqual(tags, Array.from({ length: tags.length }, (_, k) => last - tags.length + 1 + k), base);
+    assert.deepEqual(
+      tags,
+      Array.from({ length: tags.length }, (_, k) => last - tags.length + 1 + k),
+      base,
+    );
   }
 
   // A rotated file is compressed only once its rotation and its last write have settled.
@@ -202,7 +253,10 @@ test('log: the main and error logs rotate by size, compress and keep five', asyn
   await createLogger(envFor(p), NONE, {}, { settleMs: 60_000 }).info('x');
   await settleLogs();
   assert.ok(existsSync(oldMtime) && existsSync(oldStamp), 'neither has settled');
-  assert.deepEqual(readdirSync(pdir).filter((n) => n.endsWith('.gz')), []);
+  assert.deepEqual(
+    readdirSync(pdir).filter((n) => n.endsWith('.gz')),
+    [],
+  );
   await createLogger(envFor(p), NONE, {}, { settleMs: 0 }).info('y');
   await settleLogs();
   assert.equal(readdirSync(pdir).filter((n) => rotatedGz('hook').test(n)).length, 2, 'both are compressible names');
@@ -213,7 +267,7 @@ test('log: an entry larger than the rotation size goes whole to a file of its ow
   const env = envFor(h);
   const dir = setDir(env, NONE);
   mkdirSync(dir, { recursive: true });
-  const existing = 'y'.repeat(299) + '\n';
+  const existing = `${'y'.repeat(299)}\n`;
   writeFileSync(join(dir, 'hook.log'), existing);
   const log = createLogger(env, NONE, {}, { rotateBytes: 1024, settleMs: 0 });
   const big = Array.from({ length: 50 }, (_, i) => `row${i} ${'z'.repeat(100)}`).join('\n');
@@ -223,7 +277,10 @@ test('log: an entry larger than the rotation size goes whole to a file of its ow
   const gz = readdirSync(dir).filter((n) => n.endsWith('.log.gz'));
   assert.equal(gz.length, 1);
   const text = gunzipSync(readFileSync(join(dir, gz[0]))).toString('utf8');
-  assert.deepEqual(linesOf(text).map((l) => l.replace(PREFIX, '')), big.split('\n'));
+  assert.deepEqual(
+    linesOf(text).map((l) => l.replace(PREFIX, '')),
+    big.split('\n'),
+  );
 });
 
 /** Runs a script in its own Node process, so a lock timeout there leaves this process's state alone; resolves its stdout. */
@@ -259,7 +316,12 @@ for (let n = 0; n < 400; n++) {
   await Promise.all(Array.from({ length: 8 }, (_, i) => runNode(script, [h, `p${i}`, JSON.stringify(opts)])));
   const dir = setDir(envFor(h), NONE);
   const names = readdirSync(dir);
-  return { dir, text: history(dir, 'hook'), gz: names.filter((n) => rotatedGz('hook').test(n)), logs: names.filter((n) => rotatedLog('hook').test(n)) };
+  return {
+    dir,
+    text: history(dir, 'hook'),
+    gz: names.filter((n) => rotatedGz('hook').test(n)),
+    logs: names.filter((n) => rotatedLog('hook').test(n)),
+  };
 }
 
 function assertEveryTagOnce(text: string): void {
@@ -290,7 +352,9 @@ test('log: concurrent writers across rotations lose, split and merge nothing', a
   assertEveryTagOnce(unlocked.text);
   assert.deepEqual(readdirSync(unlocked.dir).filter(leftover), []);
   for (const n of unlocked.gz) gunzipSync(readFileSync(join(unlocked.dir, n)));
-  t.diagnostic(`rotated files: ${run.gz.length} gz + ${run.logs.length} pending; unlocked run ${unlocked.gz.length} gz + ${unlocked.logs.length} pending`);
+  t.diagnostic(
+    `rotated files: ${run.gz.length} gz + ${run.logs.length} pending; unlocked run ${unlocked.gz.length} gz + ${unlocked.logs.length} pending`,
+  );
 });
 
 /** Runs `body` in a child process with `env`, `dir` (the no-project set, created), `hold(name)` and `keepFresh(paths)` in scope. */
@@ -326,7 +390,7 @@ clearInterval(timer);
   const took = Number(held.out);
   assert.ok(took >= 290 && took < 1300, `${took} ms`);
   assert.match(read(join(held.dir, 'hook.log')), /held$/m);
-  assert.ok(existsSync(join(held.dir, 'hook.log.lock')), 'another writer\'s lock is left alone');
+  assert.ok(existsSync(join(held.dir, 'hook.log.lock')), "another writer's lock is left alone");
 
   // After the first timeout no entry waits again, on either file.
   const many = await lockCase(`
@@ -341,8 +405,14 @@ clearInterval(timer);
   const total = Number(many.out);
   assert.ok(total >= 290 && total < 1300, `${total} ms for 21 entries`);
   const main = linesOf(read(join(many.dir, 'hook.log')));
-  assert.deepEqual(main.map((l) => l.replace(PREFIX, '')), [...Array.from({ length: 20 }, (_, i) => `entry ${i}`), 'failed']);
-  assert.deepEqual(linesOf(read(join(many.dir, 'hook-error.log'))).map((l) => l.replace(PREFIX, '')), ['failed']);
+  assert.deepEqual(
+    main.map((l) => l.replace(PREFIX, '')),
+    [...Array.from({ length: 20 }, (_, i) => `entry ${i}`), 'failed'],
+  );
+  assert.deepEqual(
+    linesOf(read(join(many.dir, 'hook-error.log'))).map((l) => l.replace(PREFIX, '')),
+    ['failed'],
+  );
 
   const stale = await lockCase(`
 const lock = hold('hook.log.lock');
@@ -386,7 +456,7 @@ test('log: no failure to write, rotate or compress reaches the caller', async (t
     const leftover = join(dir, 'hook.20000101-000000-000-1-abcd.log.1.gzipping');
     mkdirSync(leftover);
     utimesSync(leftover, new Date(0), new Date(0));
-    writeFileSync(join(dir, 'hook.log'), 'v'.repeat(189) + '\n');
+    writeFileSync(join(dir, 'hook.log'), `${'v'.repeat(189)}\n`);
     const log = createLogger(envFor(h), NONE, {}, { rotateBytes: 200, settleMs: 0 });
     await log.info(`entry 0 ${'w'.repeat(60)}`);
     assert.ok(statSync(join(dir, 'hook.log')).size > 200, 'the failed rotation left the entry in the live file');
@@ -394,7 +464,9 @@ test('log: no failure to write, rotate or compress reaches the caller', async (t
     await log.info('w'.repeat(500));
     await settleLogs();
     t.mock.restoreAll();
-    const written = linesOf(history(dir, 'hook')).filter((l) => PREFIX.test(l)).map((l) => l.replace(PREFIX, '').split(' ').slice(0, 2).join(' '));
+    const written = linesOf(history(dir, 'hook'))
+      .filter((l) => PREFIX.test(l))
+      .map((l) => l.replace(PREFIX, '').split(' ').slice(0, 2).join(' '));
     assert.deepEqual(written.sort(), [...Array.from({ length: 5 }, (_, i) => `entry ${i}`), 'w'.repeat(500)].sort());
   } finally {
     process.off('unhandledRejection', onRejection);
@@ -413,18 +485,25 @@ ${after}
 `;
   const old = `const old = new Date(Date.now() - 6000);`;
   if (!isRoot) {
-    const readOnly = await lockCase(timed(`${old}
+    const readOnly = await lockCase(
+      timed(
+        `${old}
 const lock = hold('hook.log.lock');
 utimesSync(lock, old, old);
 const { chmodSync } = await import('node:fs');
-chmodSync(dir, 0o500);`, `chmodSync(dir, 0o700);`));
+chmodSync(dir, 0o500);`,
+        `chmodSync(dir, 0o700);`,
+      ),
+    );
     assert.ok(Number(readOnly.out) < 300 + 1000, `read-only set folder: ${readOnly.out} ms`);
     assert.ok(existsSync(join(readOnly.dir, 'hook.log.lock')));
   }
-  const asDir = await lockCase(timed(`${old}
+  const asDir = await lockCase(
+    timed(`${old}
 const lock = join(dir, 'hook.log.lock');
 mkdirSync(lock);
-utimesSync(lock, old, old);`));
+utimesSync(lock, old, old);`),
+  );
   assert.ok(Number(asDir.out) < 300 + 1000, `directory lock: ${asDir.out} ms`);
   assert.match(read(join(asDir.dir, 'hook.log')), /x$/m);
   assert.ok(statSync(join(asDir.dir, 'hook.log.lock')).isDirectory(), 'the directory is left in place');
@@ -476,7 +555,7 @@ test('log: log files are owner-only', { skip: process.platform === 'win32' }, as
   for (const n of gz) assert.equal(mode(join(dir, n)), 0o600, n);
 });
 
-test('log: one process\'s entries appear in the order it called them', async () => {
+test("log: one process's entries appear in the order it called them", async () => {
   const h = home();
   const env = envFor(h);
   const log = createLogger(env, NONE, { turn: 1 });
@@ -485,6 +564,12 @@ test('log: one process\'s entries appear in the order it called them', async () 
   for (let i = 0; i < 200; i++) last = (i % 2 ? child : log).info(`n${i}`);
   await last;
   const lines = linesOf(read(join(setDir(env, NONE), 'hook.log')));
-  assert.deepEqual(lines.map((l) => l.split(' ').at(-1)), Array.from({ length: 200 }, (_, i) => `n${i}`));
-  assert.deepEqual(lines.slice(0, 2).map((l) => /turn=(\d)/.exec(l)?.[1]), ['1', '2']);
+  assert.deepEqual(
+    lines.map((l) => l.split(' ').at(-1)),
+    Array.from({ length: 200 }, (_, i) => `n${i}`),
+  );
+  assert.deepEqual(
+    lines.slice(0, 2).map((l) => /turn=(\d)/.exec(l)?.[1]),
+    ['1', '2'],
+  );
 });

@@ -4,7 +4,14 @@
 import { spawn, type SpawnOptions } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { dispatch, errorMessage, logSetFor, workspaceRoot, type HookInput, type HookOutput } from './lib/claude-code.mts';
+import {
+  dispatch,
+  errorMessage,
+  logSetFor,
+  workspaceRoot,
+  type HookInput,
+  type HookOutput,
+} from './lib/claude-code.mts';
 import { createLogger, errorSummary } from './lib/log.mts';
 import { runSigmaBatch as defaultRunSigmaBatch } from './lib/sigma.mts';
 import { defaultSigmaNote, installSigma, readScanLink } from './lib/sigma-install.mts';
@@ -12,7 +19,11 @@ import type { Env, HookDeps } from './lib/types.mts';
 
 export const INSTALL_FLAG = '--install-sigma';
 
-type Spawn = (command: string, args: string[], options: SpawnOptions) => { on(event: 'error', fn: () => void): unknown; unref(): void };
+type Spawn = (
+  command: string,
+  args: string[],
+  options: SpawnOptions,
+) => { on(event: 'error', fn: () => void): unknown; unref(): void };
 
 /** Runs this script detached with `--install-sigma <root> <session>`, so the install outlives the hook. */
 export function startInstall(root: string, session?: string, run: Spawn = spawn): void {
@@ -44,7 +55,8 @@ export async function handle(input: HookInput, deps: Partial<HookDeps> = {}): Pr
   });
 }
 
-const stderr = (err: unknown) => process.stderr.write(`[blackduck-sast] ${err instanceof Error ? (err.stack ?? err) : err}\n`);
+const stderr = (err: unknown) =>
+  process.stderr.write(`[blackduck-sast] ${err instanceof Error ? (err.stack ?? err) : err}\n`);
 
 async function main() {
   let raw = '';

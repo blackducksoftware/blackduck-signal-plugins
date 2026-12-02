@@ -6,7 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Changed
+- The security hook keeps its working state and scan files under `<BLACKDUCK_HOME or ~/.blackduck>/hook/state/`, readable only by the user, instead of the system temp folder
+
 ### Added
+- The hook warns when it cannot write its state folder: at session start and at the end of each turn, and changes are not scanned until it can
 - The security hook writes a log of each session under `<BLACKDUCK_HOME or ~/.blackduck>/hook/logs/`, one folder per linked Polaris application and project and a shared `no-project` folder, with an errors-only `hook-error.log`
 - `BLACKDUCK_HOOK_LOG_LEVEL` (`error`, `warn`, `info`, `debug`; default `info`) sets how much the hook logs
 - At `info` the log records the result of each hook event, Stop and turn, and each Sigma install and scan, without code, finding text or prompt text; `debug` adds how each result was reached and Sigma's full output

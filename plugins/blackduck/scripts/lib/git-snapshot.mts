@@ -1,9 +1,9 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFile, mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { copyFile, mkdir, rm, stat, writeFile } from 'node:fs/promises';
 import { delimiter, join, resolve } from 'node:path';
 import { mergeRanges, rangesForWrite } from './ranges.mts';
+import { makeScratch } from './scratch.mts';
 import type { FileChange, Hunk, Range } from './types.mts';
 
 export const MAX_DIFFED_FILES = 200;
@@ -13,7 +13,16 @@ const MAX_BUFFER = 64 * 1024 * 1024;
 export const WHOLE_FILE: Range = { start: 1, end: Number.MAX_SAFE_INTEGER };
 const REGULAR_FILE_MODES = new Set(['100644', '100755']);
 // The LFS filters would cache every changed LFS file in the real .git/lfs; other filters still run.
-const LFS_OFF = ['-c', 'filter.lfs.clean=', '-c', 'filter.lfs.process=', '-c', 'filter.lfs.smudge=', '-c', 'filter.lfs.required=false'];
+const LFS_OFF = [
+  '-c',
+  'filter.lfs.clean=',
+  '-c',
+  'filter.lfs.process=',
+  '-c',
+  'filter.lfs.smudge=',
+  '-c',
+  'filter.lfs.required=false',
+];
 const DIFF_FLAGS = ['--no-ext-diff', '--no-textconv', '--no-color'];
 
 type GitResult = { ok: boolean; code: number | null; stdout: string; stderr: string };
@@ -84,7 +93,11 @@ export type SnapshotResult =
  * Writes a tree of cwd and below (ignored files excluded) using a private index in `indexDir`
  * and the object store `store`, with the repository's objects as alternates.
  */
-export async function snapshot(cwd: string, indexDir: string, store: string = join(indexDir, 'objects')): Promise<SnapshotResult> {
+export async function snapshot(
+  cwd: string,
+  indexDir: string,
+  store: string = join(indexDir, 'objects'),
+): Promise<SnapshotResult> {
   const real = await realGitPaths(cwd);
   if (!real) return { tree: null, reason: 'not-git' };
   const index = join(indexDir, 'index');
@@ -171,10 +184,10 @@ export async function diffBlobs(cwd: string, store: string, a: string, b: string
 }
 
 /** Zero-context hunks from `before` to `after`. Needs the git binary, not a repository. Null on failure. */
-export async function diffTexts(before: string, after: string): Promise<Hunk[] | null> {
+export async function diffTexts(before: string, after: string, scratchRoot: string): Promise<Hunk[] | null> {
   let dir: string | null = null;
   try {
-    dir = await mkdtemp(join(tmpdir(), 'blackduck-sigma-diff-'));
+    dir = await makeScratch(scratchRoot);
     await writeFile(join(dir, 'a'), before);
     await writeFile(join(dir, 'b'), after);
     const diff = await git(['diff', '--no-index', '-U0', ...DIFF_FLAGS, '--', 'a', 'b'], dir);
@@ -225,7 +238,9 @@ function kindOf(e: RawEntry): FileChange['kind'] | null {
 }
 
 const rangesOfHunks = (hunks: Hunk[]): Range[] =>
-  mergeRanges(hunks.filter((h) => h.newLines > 0).map((h) => ({ start: h.newStart, end: h.newStart + h.newLines - 1 })));
+  mergeRanges(
+    hunks.filter((h) => h.newLines > 0).map((h) => ({ start: h.newStart, end: h.newStart + h.newLines - 1 })),
+  );
 
 async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
   const out = new Array<R>(items.length);

@@ -56,7 +56,10 @@ test('markShown does not mutate its input', () => {
 test('markShown tracks two issues with the same check and range separately', () => {
   const tracked = markShown(
     {},
-    [{ file: F, issue: issue({ fingerprint: 'a' }) }, { file: F, issue: issue({ fingerprint: 'b' }) }],
+    [
+      { file: F, issue: issue({ fingerprint: 'a' }) },
+      { file: F, issue: issue({ fingerprint: 'b' }) },
+    ],
     T0,
   );
   assert.deepEqual(Object.keys(tracked).sort(), ['a', 'b']);
@@ -67,7 +70,13 @@ test('reconcileFile: asked once and now absent is fixed after 1 try', () => {
   assert.deepEqual(tracked, {});
   assert.equal(outcomes.length, 1);
   assert.deepEqual(
-    { o: outcomes[0].outcome, tries: outcomes[0].tries, fp: outcomes[0].fingerprint, resolvedAt: outcomes[0].resolvedAt, firstReportedAt: outcomes[0].firstReportedAt },
+    {
+      o: outcomes[0].outcome,
+      tries: outcomes[0].tries,
+      fp: outcomes[0].fingerprint,
+      resolvedAt: outcomes[0].resolvedAt,
+      firstReportedAt: outcomes[0].firstReportedAt,
+    },
     { o: 'fixed', tries: 1, fp: 'fp1', resolvedAt: T1, firstReportedAt: T0 },
   );
 });
@@ -114,7 +123,10 @@ test('reconcileFile: an open issue that is not pending is fixed, with unchanged 
 test('reconcileFile only touches issues of the scanned file', () => {
   const other = markShown(shown(), [{ file: '/work/app/b.js', issue: issue({ fingerprint: 'fp2' }) }], T0);
   const { tracked, outcomes } = reconcileFile(other, F, [], T1);
-  assert.deepEqual(outcomes.map((o) => o.fingerprint), ['fp1']);
+  assert.deepEqual(
+    outcomes.map((o) => o.fingerprint),
+    ['fp1'],
+  );
   assert.ok(tracked.fp2);
   assert.equal(tracked.fp2.pending, true);
 });
@@ -153,7 +165,10 @@ test('flush after a failed check reports pending attempts as unverified and othe
 test('flush with a file flushes only that file', () => {
   const two = markShown(shown(), [{ file: '/work/app/b.js', issue: issue({ fingerprint: 'fp2' }) }], T0);
   const { tracked, outcomes } = flush(two, T1, { file: F, failed: true });
-  assert.deepEqual(outcomes.map((o) => o.fingerprint), ['fp1']);
+  assert.deepEqual(
+    outcomes.map((o) => o.fingerprint),
+    ['fp1'],
+  );
   assert.deepEqual(Object.keys(tracked), ['fp2']);
 });
 
@@ -161,7 +176,7 @@ test('flush of nothing is a no-op', () => {
   assert.deepEqual(flush({}, T1), { tracked: {}, outcomes: [] });
 });
 
-test('renameFile retargets only the renamed file\'s records', () => {
+test("renameFile retargets only the renamed file's records", () => {
   const G = '/work/app/b.js';
   const before = markShown(shown(), [{ file: G, issue: issue({ fingerprint: 'fp2' }) }], T0);
   const snapshot = JSON.stringify(before);

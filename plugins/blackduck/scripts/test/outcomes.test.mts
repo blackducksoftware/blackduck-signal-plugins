@@ -66,8 +66,14 @@ test('writeOutcomes appends to an existing file and keeps earlier lines', async 
   const env = { BLACKDUCK_SAST_OUTCOMES_FILE: path };
   await writeOutcomes(env, [outcome({ fingerprint: 'a' })], ctx);
   await writeOutcomes(env, [outcome({ fingerprint: 'b' }), outcome({ fingerprint: 'c' })], ctx);
-  const lines = readFileSync(path, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
-  assert.deepEqual(lines.map((l) => l.fingerprint), ['a', 'b', 'c']);
+  const lines = readFileSync(path, 'utf8')
+    .trim()
+    .split('\n')
+    .map((l) => JSON.parse(l));
+  assert.deepEqual(
+    lines.map((l) => l.fingerprint),
+    ['a', 'b', 'c'],
+  );
 });
 
 test('writeOutcomes creates a missing parent directory', async () => {
@@ -84,7 +90,11 @@ test('writeOutcomes keeps a file outside the workspace as an absolute path', asy
 
 test('writeOutcomes logs neither code nor sigma description text', async () => {
   const path = join(dir(), 'out.jsonl');
-  await writeOutcomes({ BLACKDUCK_SAST_OUTCOMES_FILE: path }, [outcome({ message: 'SECRET', remediation: 'SECRET' })], ctx);
+  await writeOutcomes(
+    { BLACKDUCK_SAST_OUTCOMES_FILE: path },
+    [outcome({ message: 'SECRET', remediation: 'SECRET' })],
+    ctx,
+  );
   assert.doesNotMatch(readFileSync(path, 'utf8'), /SECRET/);
 });
 
