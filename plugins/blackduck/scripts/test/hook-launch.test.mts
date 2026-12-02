@@ -25,7 +25,7 @@ test('the hook starts through the hooks.json command with no stderr, and logs in
   const input = { hook_event_name: 'SessionStart', source: 'startup', session_id: 'launch-test', cwd };
 
   const launch = (root: string) => {
-    const command = commands[0].replaceAll('${CLAUDE_PLUGIN_ROOT}', root);
+    const command = commands[0].replaceAll(`\${CLAUDE_PLUGIN_ROOT}`, root);
     const run = spawnSync('/bin/sh', ['-c', command], {
       cwd,
       input: JSON.stringify(input),

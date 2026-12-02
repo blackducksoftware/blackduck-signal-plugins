@@ -1,7 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, mkdirSync, readdirSync, realpathSync, symlinkSync, writeFileSync, rmSync } from 'node:fs';
+import {
+  existsSync,
+  mkdtempSync,
+  mkdirSync,
+  readdirSync,
+  realpathSync,
+  symlinkSync,
+  writeFileSync,
+  rmSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { handle } from '../sast-hook.mts';
@@ -12,7 +21,8 @@ import { logEnv, readLogs } from './helpers/log-env.mts';
 import { listEdits as listRecords, getStopCycles, scopeKey } from '../lib/state.mts';
 
 // Records without their base version, which these tests do not compare.
-const listEdits = async (key: string, base: string) => (await listRecords(key, base)).map(({ base: _, ...rest }) => rest);
+const listEdits = async (key: string, base: string) =>
+  (await listRecords(key, base)).map(({ base: _, ...rest }) => rest);
 import type { HookInput, HookOutput, PatchHunk } from '../lib/claude-code.mts';
 import type { HookDeps, Issue, ScanResult } from '../lib/types.mts';
 
@@ -90,18 +100,29 @@ const written = async (t: Harness, rel: string, content = 'line1\nline2\nline3\n
   const file = join(t.cwd, rel);
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, content);
-  await handle({ hook_event_name: 'PostToolUse', cwd: t.cwd, tool_name: 'Write', tool_input: { file_path: file, content } }, deps);
+  await handle(
+    { hook_event_name: 'PostToolUse', cwd: t.cwd, tool_name: 'Write', tool_input: { file_path: file, content } },
+    deps,
+  );
   return file;
 };
 
 // Real tool inputs carry fields HookInput does not list (old_string, command), so the parameter is open.
-const post = (cwd: string, tool_name: string, tool_input: HookInput['tool_input'] & Record<string, unknown>): HookInput => ({
+const post = (
+  cwd: string,
+  tool_name: string,
+  tool_input: HookInput['tool_input'] & Record<string, unknown>,
+): HookInput => ({
   hook_event_name: 'PostToolUse',
   cwd,
   tool_name,
   tool_input,
 });
-const stop = (cwd: string, extra: Partial<HookInput> & Record<string, unknown> = {}): HookInput => ({ hook_event_name: 'Stop', cwd, ...extra });
+const stop = (cwd: string, extra: Partial<HookInput> & Record<string, unknown> = {}): HookInput => ({
+  hook_event_name: 'Stop',
+  cwd,
+  ...extra,
+});
 
 test('PostToolUse Write records the whole file as modified', async () => {
   const t = setup();
@@ -177,7 +198,10 @@ test('Stop leaves out findings on lines Claude did not change', async () => {
 });
 
 test('BLACKDUCK_SAST_SCAN_WHOLE_FILE reports findings outside the changed lines', async () => {
-  const issues = [issue({ id: 'new_one', startLine: 2, endLine: 2 }), issue({ id: 'old_one', startLine: 4, endLine: 4 })];
+  const issues = [
+    issue({ id: 'new_one', startLine: 2, endLine: 2 }),
+    issue({ id: 'old_one', startLine: 4, endLine: 4 }),
+  ];
   const t = setup();
   await handle(post(t.cwd, 'Edit', { file_path: t.file, new_string: 'line2' }), t.deps);
   t.setResult({ status: 'ok', issues });
@@ -220,7 +244,10 @@ test('BLACKDUCK_SAST_MIN_SEVERITY raises or lowers the floor', async () => {
   const t = setup();
   await handle(post(t.cwd, 'Edit', { file_path: t.file, new_string: 'line2' }), t.deps);
   t.setResult({ status: 'ok', issues: [issue({ severity: 'medium' })] });
-  assert.deepEqual(await handle(stop(t.cwd), { ...t.deps, env: { ...t.deps.env, BLACKDUCK_SAST_MIN_SEVERITY: 'high' } }), {});
+  assert.deepEqual(
+    await handle(stop(t.cwd), { ...t.deps, env: { ...t.deps.env, BLACKDUCK_SAST_MIN_SEVERITY: 'high' } }),
+    {},
+  );
 
   const u = setup();
   await handle(post(u.cwd, 'Edit', { file_path: u.file, new_string: 'line2' }), u.deps);
@@ -349,7 +376,10 @@ test('SessionStart startup clears only its own session and prunes stale folders'
 import { readFileSync as readLog, existsSync as logExists } from 'node:fs';
 
 const logged = (t: Harness) => readLogs(t.home);
-const debugDeps = (t: Harness): Partial<HookDeps> => ({ ...t.deps, env: { ...t.deps.env, BLACKDUCK_HOOK_LOG_LEVEL: 'debug' } });
+const debugDeps = (t: Harness): Partial<HookDeps> => ({
+  ...t.deps,
+  env: { ...t.deps.env, BLACKDUCK_HOOK_LOG_LEVEL: 'debug' },
+});
 
 test('the default level writes no DEBUG entries', async () => {
   const t = setup();
@@ -386,7 +416,11 @@ test('debug log shows the Stop scan and its outcome', async () => {
   await handle(post(t.cwd, 'Edit', { file_path: t.file, new_string: 'line2' }), t.deps);
   t.setResult({
     status: 'ok',
-    issues: [issue({ startLine: 2, endLine: 2 }), issue({ id: 'old', startLine: 4, endLine: 4 }), issue({ id: 'noise', severity: 'info' })],
+    issues: [
+      issue({ startLine: 2, endLine: 2 }),
+      issue({ id: 'old', startLine: 4, endLine: 4 }),
+      issue({ id: 'noise', severity: 'info' }),
+    ],
   });
   await handle(stop(t.cwd), debugDeps(t));
   const log = logged(t);
@@ -411,7 +445,10 @@ test('debug log records a clean stop, a sigma failure, and the round cap', async
   t.setResult({ status: 'ok', issues: [issue()] });
   for (let i = 0; i < 3; i++) await handle(stop(t.cwd), t.deps);
   await handle(stop(t.cwd), debugDeps(t));
-  assert.match(logged(t), /Stop: decision=allow files=1 scanned=0 findings=0 not_analysed=0 deferred=0 round=3\/3 cap reached/);
+  assert.match(
+    logged(t),
+    /Stop: decision=allow files=1 scanned=0 findings=0 not_analysed=0 deferred=0 round=3\/3 cap reached/,
+  );
 });
 
 test('debug log records SessionStart cleanup', async () => {
@@ -443,7 +480,13 @@ const outcomeDeps = (t: Harness): OutcomeDeps & { path: string } => {
   return { path, deps: { ...t.deps, env: { ...t.deps.env, BLACKDUCK_SAST_OUTCOMES_FILE: path } } };
 };
 const outcomes = (path: string): LoggedOutcome[] =>
-  logExists(path) ? readLog(path, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
+  logExists(path)
+    ? readLog(path, 'utf8')
+        .trim()
+        .split('\n')
+        .filter(Boolean)
+        .map((l) => JSON.parse(l))
+    : [];
 const edited = (t: Harness, d: OutcomeDeps, file = t.file, sid = 'S1') =>
   handle({ ...post(t.cwd, 'Edit', { file_path: file, new_string: 'line2' }), session_id: sid }, d.deps);
 const stopped = (t: Harness, d: OutcomeDeps, sid = 'S1') => handle({ ...stop(t.cwd), session_id: sid }, d.deps);
@@ -487,7 +530,10 @@ test('outcome log: still present after the first request, gone after the second 
   assert.deepEqual(outcomes(d.path), []);
   t.setResult(gone);
   await stopped(t, d);
-  assert.deepEqual(outcomes(d.path).map((o) => [o.outcome, o.tries]), [['fixed', 2]]);
+  assert.deepEqual(
+    outcomes(d.path).map((o) => [o.outcome, o.tries]),
+    [['fixed', 2]],
+  );
 });
 
 test('outcome log: still present after the third request -> unresolved with 3 tries', async () => {
@@ -500,7 +546,10 @@ test('outcome log: still present after the third request -> unresolved with 3 tr
   assert.equal(out.decision, undefined);
   assert.match(out.systemMessage!, /unresolved/i);
   assert.equal(t.scans.length, 4);
-  assert.deepEqual(outcomes(d.path).map((o) => [o.outcome, o.tries]), [['unresolved', 3]]);
+  assert.deepEqual(
+    outcomes(d.path).map((o) => [o.outcome, o.tries]),
+    [['unresolved', 3]],
+  );
 });
 
 test('outcome log: fixed by the third attempt is credited, and the stop is allowed quietly', async () => {
@@ -511,7 +560,10 @@ test('outcome log: fixed by the third attempt is credited, and the stop is allow
   for (let i = 0; i < 3; i++) await stopped(t, d);
   t.setResult(gone);
   assert.deepEqual(await stopped(t, d), {});
-  assert.deepEqual(outcomes(d.path).map((o) => [o.outcome, o.tries]), [['fixed', 3]]);
+  assert.deepEqual(
+    outcomes(d.path).map((o) => [o.outcome, o.tries]),
+    [['fixed', 3]],
+  );
 });
 
 test('outcome log: a sigma failure while an attempt is pending is unverified and not counted', async () => {
@@ -523,7 +575,10 @@ test('outcome log: a sigma failure while an attempt is pending is unverified and
   t.setResult({ status: 'error', detail: 'license expired' });
   const out = await stopped(t, d);
   assert.match(out.systemMessage!, /license expired/);
-  assert.deepEqual(outcomes(d.path).map((o) => [o.outcome, o.tries]), [['unverified', 0]]);
+  assert.deepEqual(
+    outcomes(d.path).map((o) => [o.outcome, o.tries]),
+    [['unverified', 0]],
+  );
 });
 
 test('outcome log: a file deleted while an attempt is pending is unverified', async () => {
@@ -536,7 +591,10 @@ test('outcome log: a file deleted while an attempt is pending is unverified', as
   const out = await stopped(t, d);
   assert.equal(out.decision, undefined);
   assert.match(out.systemMessage!, /app\.js \(missing\)/);
-  assert.deepEqual(outcomes(d.path).map((o) => [o.outcome, o.tries]), [['unverified', 0]]);
+  assert.deepEqual(
+    outcomes(d.path).map((o) => [o.outcome, o.tries]),
+    [['unverified', 0]],
+  );
 });
 
 test('outcome log: an issue that only moved is not fixed; it is unresolved when watching ends', async () => {
@@ -547,7 +605,10 @@ test('outcome log: an issue that only moved is not fixed; it is unresolved when 
   await stopped(t, d);
   t.setResult(present({ startLine: 4, endLine: 4 })); // same fingerprint, shifted outside the edited lines
   assert.deepEqual(await stopped(t, d), {});
-  assert.deepEqual(outcomes(d.path).map((o) => [o.outcome, o.tries, o.line]), [['unresolved', 1, 4]]);
+  assert.deepEqual(
+    outcomes(d.path).map((o) => [o.outcome, o.tries, o.line]),
+    [['unresolved', 1, 4]],
+  );
 });
 
 test('outcome log: a moved issue keeps being rescanned while other files still block, and can be fixed', async () => {
@@ -578,7 +639,12 @@ test('outcome log: two issues with the same check and range are logged separatel
   await stopped(t, d);
   t.setResult(gone);
   await stopped(t, d);
-  assert.deepEqual(outcomes(d.path).map((o) => o.fingerprint).sort(), ['fpA', 'fpB']);
+  assert.deepEqual(
+    outcomes(d.path)
+      .map((o) => o.fingerprint)
+      .sort(),
+    ['fpA', 'fpB'],
+  );
 });
 
 test('outcome log: info-level and pre-existing issues are never logged', async () => {
@@ -604,7 +670,12 @@ test('outcome log: two sessions in one workspace log their own outcomes', async 
   t.setResult(gone);
   await stopped(t, d, 'A');
   await stopped(t, d, 'B');
-  assert.deepEqual(outcomes(d.path).map((o) => o.session_id).sort(), ['A', 'B']);
+  assert.deepEqual(
+    outcomes(d.path)
+      .map((o) => o.session_id)
+      .sort(),
+    ['A', 'B'],
+  );
 });
 
 test('outcome log: off, unusable, or unwritable never changes what the hook returns', async () => {
@@ -617,9 +688,13 @@ test('outcome log: off, unusable, or unwritable never changes what the hook retu
     return { out, t };
   };
   const off = await run((t) => ({ deps: t.deps }));
-  const relative = await run((t) => ({ deps: { ...t.deps, env: { ...t.deps.env, BLACKDUCK_SAST_OUTCOMES_FILE: 'rel/out.jsonl' } } }));
+  const relative = await run((t) => ({
+    deps: { ...t.deps, env: { ...t.deps.env, BLACKDUCK_SAST_OUTCOMES_FILE: 'rel/out.jsonl' } },
+  }));
   const dir = mkdtempSync(join(tmpdir(), 'bd-outcome-dir-'));
-  const unwritable = await run((t) => ({ deps: { ...t.deps, env: { ...t.deps.env, BLACKDUCK_SAST_OUTCOMES_FILE: dir } } }));
+  const unwritable = await run((t) => ({
+    deps: { ...t.deps, env: { ...t.deps.env, BLACKDUCK_SAST_OUTCOMES_FILE: dir } },
+  }));
   const strip = ({ out }: { out: HookOutput }) => out.reason!.replaceAll(/\/[^ |]*bd-hook-ws-\w+/g, '<ws>');
   assert.equal(strip(relative), strip(off));
   assert.equal(strip(unwritable), strip(off));
@@ -654,7 +729,13 @@ test('a batch result is filtered per file by its own changed lines and severity'
   for (const f of [a, b]) writeFileSync(f, 'line1\nline2\nline3\nline4\n');
   await handle(post(t.cwd, 'Edit', { file_path: a, new_string: 'line2' }), t.deps);
   await handle(post(t.cwd, 'Edit', { file_path: b, new_string: 'line3' }), t.deps);
-  t.setBatch(() => ok([at(a, { startLine: 2 }), at(b, { startLine: 2 }), at(a, { fingerprint: 'fp-info', id: 'noise', severity: 'info', startLine: 2 })]));
+  t.setBatch(() =>
+    ok([
+      at(a, { startLine: 2 }),
+      at(b, { startLine: 2 }),
+      at(a, { fingerprint: 'fp-info', id: 'noise', severity: 'info', startLine: 2 }),
+    ]),
+  );
   const out = await handle(stop(t.cwd), t.deps);
   assert.equal(out.decision, 'block');
   assert.match(out.reason!, /a\.js:2/);
@@ -684,7 +765,8 @@ test('outcome log from a batch equals the log from single-file calls', async () 
       if (singleFileOnly && paths.length > 1) return { status: 'crash', detail: 'stack overflow' };
       const issues: Issue[] = [];
       for (const [name, lines] of Object.entries(plan)) {
-        if (paths.includes(files[name]) && lines[round] !== null) issues.push(at(files[name], { fingerprint: name, startLine: lines[round]!, endLine: lines[round]! }));
+        if (paths.includes(files[name]) && lines[round] !== null)
+          issues.push(at(files[name], { fingerprint: name, startLine: lines[round]!, endLine: lines[round]! }));
       }
       return ok(issues);
     });
@@ -692,17 +774,22 @@ test('outcome log from a batch equals the log from single-file calls', async () 
     return { log: outcomes(d.path), calls: t.calls.length };
   };
   const strip = (log: LoggedOutcome[]) =>
-    log.map(({ ts, workspace, first_reported_at, resolved_at, ...rest }) => rest).sort((x, y) => x.fingerprint.localeCompare(y.fingerprint));
+    log
+      .map(({ ts, workspace, first_reported_at, resolved_at, ...rest }) => rest)
+      .sort((x, y) => x.fingerprint.localeCompare(y.fingerprint));
   const batch = await run(false);
   const single = await run(true);
   assert.ok(batch.log.length > 0);
   assert.ok(single.calls > batch.calls, 'the crashing stub must force single-file calls');
   assert.deepEqual(strip(batch.log), strip(single.log));
-  assert.deepEqual(strip(batch.log).map((o) => [o.fingerprint, o.outcome, o.tries]), [
-    ['f1.js', 'fixed', 1],
-    ['f2.js', 'fixed', 1],
-    ['f3.js', 'unresolved', 3],
-  ]);
+  assert.deepEqual(
+    strip(batch.log).map((o) => [o.fingerprint, o.outcome, o.tries]),
+    [
+      ['f1.js', 'fixed', 1],
+      ['f2.js', 'fixed', 1],
+      ['f3.js', 'unresolved', 3],
+    ],
+  );
 });
 
 test('outcome log: a file not analysed flushes only its own pending attempts', async () => {
@@ -721,8 +808,13 @@ test('outcome log: a file not analysed flushes only its own pending attempts', a
   const out = await stopped(t, d);
   assert.equal(out.decision, undefined);
   assert.match(out.systemMessage!, /a\.js \(empty\)/);
-  const by = outcomes(d.path).map((o) => [o.file, o.outcome, o.tries]).sort();
-  assert.deepEqual(by, [['a.js', 'unverified', 0], ['b.js', 'fixed', 1]]);
+  const by = outcomes(d.path)
+    .map((o) => [o.file, o.outcome, o.tries])
+    .sort();
+  assert.deepEqual(by, [
+    ['a.js', 'unverified', 0],
+    ['b.js', 'fixed', 1],
+  ]);
 });
 
 test('a crashing file is isolated by bisection and the others are still reported', async () => {
@@ -777,7 +869,10 @@ test('crash retries stop at the scan deadline', async () => {
     return paths.length >= 2 ? { status: 'crash' } : ok();
   });
   const out = await handle(stop(t.cwd), { ...t.deps, now: () => clock });
-  assert.ok(lefts.every((l) => l >= 1000), `calls started with ${lefts.join(', ')} ms left`);
+  assert.ok(
+    lefts.every((l) => l >= 1000),
+    `calls started with ${lefts.join(', ')} ms left`,
+  );
   assert.ok(t.calls.length < 7, `${t.calls.length} calls`);
   assert.equal(out.decision, undefined);
   assert.match(out.systemMessage!, /scan time limit reached/);
@@ -858,7 +953,15 @@ test('the round-cap final check scans in one call and reconciles per file', asyn
   assert.equal(out.decision, undefined);
   assert.equal(t.calls.length, 4);
   assert.deepEqual(t.calls[3].paths.sort(), [a, b].sort());
-  assert.deepEqual(outcomes(d.path).map((o) => [o.file, o.outcome]).sort(), [['a.js', 'fixed'], ['b.js', 'unresolved']]);
+  assert.deepEqual(
+    outcomes(d.path)
+      .map((o) => [o.file, o.outcome])
+      .sort(),
+    [
+      ['a.js', 'fixed'],
+      ['b.js', 'unresolved'],
+    ],
+  );
 });
 
 test('a file edited through a symlink is recorded, scanned and reported under its real path', async () => {
@@ -869,7 +972,10 @@ test('a file edited through a symlink is recorded, scanned and reported under it
   symlinkSync(join(t.cwd, 'real'), join(t.cwd, 'link'));
   const viaLink = join(t.cwd, 'link', 'a.js');
   await handle(post(t.cwd, 'Edit', { file_path: viaLink, new_string: 'line2' }), t.deps);
-  assert.deepEqual((await listEdits(t.cwd, t.base)).map((e) => e.file), [real]);
+  assert.deepEqual(
+    (await listEdits(t.cwd, t.base)).map((e) => e.file),
+    [real],
+  );
   t.setBatch((paths) => ok(paths.includes(real) ? [at(real)] : []));
   const out = await handle(stop(t.cwd), t.deps);
   assert.deepEqual(t.calls[0].paths, [real]);
@@ -887,17 +993,36 @@ const patched = (cwd: string, file: string, patch: PatchHunk[], newString = 'x')
 });
 const replaceLine = (line: number, text: string): PatchHunk[] => [
   {
-    oldStart: line - 3, oldLines: 7, newStart: line - 3, newLines: 7,
-    lines: [` l${line - 3}`, ` l${line - 2}`, ` l${line - 1}`, `-l${line}`, `+${text}`, ` l${line + 1}`, ` l${line + 2}`, ` l${line + 3}`],
+    oldStart: line - 3,
+    oldLines: 7,
+    newStart: line - 3,
+    newLines: 7,
+    lines: [
+      ` l${line - 3}`,
+      ` l${line - 2}`,
+      ` l${line - 1}`,
+      `-l${line}`,
+      `+${text}`,
+      ` l${line + 1}`,
+      ` l${line + 2}`,
+      ` l${line + 3}`,
+    ],
   },
 ];
 const insertAfter = (line: number, count: number): PatchHunk[] => [
   {
-    oldStart: line - 2, oldLines: 6, newStart: line - 2, newLines: 6 + count,
+    oldStart: line - 2,
+    oldLines: 6,
+    newStart: line - 2,
+    newLines: 6 + count,
     lines: [
-      ` l${line - 2}`, ` l${line - 1}`, ` l${line}`,
+      ` l${line - 2}`,
+      ` l${line - 1}`,
+      ` l${line}`,
       ...Array.from({ length: count }, (_, i) => `+new${i + 1}`),
-      ` l${line + 1}`, ` l${line + 2}`, ` l${line + 3}`,
+      ` l${line + 1}`,
+      ` l${line + 2}`,
+      ` l${line + 3}`,
     ],
   },
 ];
@@ -906,11 +1031,22 @@ test('an Edit above an earlier Edit shifts its range', async () => {
   const t = setup(numbered(70));
   await handle(patched(t.cwd, t.file, replaceLine(50, 'changed50')), t.deps);
   await handle(patched(t.cwd, t.file, insertAfter(9, 10)), t.deps);
-  assert.deepEqual(await listEdits(t.cwd, t.base), [{ file: t.file, ranges: [{ start: 10, end: 19 }, { start: 60, end: 60 }] }]);
+  assert.deepEqual(await listEdits(t.cwd, t.base), [
+    {
+      file: t.file,
+      ranges: [
+        { start: 10, end: 19 },
+        { start: 60, end: 60 },
+      ],
+    },
+  ]);
 
   t.setResult({
     status: 'ok',
-    issues: [issue({ fingerprint: 'at50', id: 'old_one', startLine: 50, endLine: 50 }), issue({ fingerprint: 'at60', id: 'new_one', startLine: 60, endLine: 60 })],
+    issues: [
+      issue({ fingerprint: 'at50', id: 'old_one', startLine: 50, endLine: 50 }),
+      issue({ fingerprint: 'at60', id: 'new_one', startLine: 60, endLine: 60 }),
+    ],
   });
   const out = await handle(stop(t.cwd), t.deps);
   assert.equal(out.decision, 'block');
@@ -937,7 +1073,15 @@ test('a deletion-only Edit shifts earlier ranges', async () => {
 test('Edit and Write without a patch fall back to content search', async () => {
   const t = setup('l1\nx = 1\nl3\nx = 1\n');
   await handle(post(t.cwd, 'Edit', { file_path: t.file, new_string: 'x = 1' }), t.deps);
-  assert.deepEqual(await listEdits(t.cwd, t.base), [{ file: t.file, ranges: [{ start: 2, end: 2 }, { start: 4, end: 4 }] }]);
+  assert.deepEqual(await listEdits(t.cwd, t.base), [
+    {
+      file: t.file,
+      ranges: [
+        { start: 2, end: 2 },
+        { start: 4, end: 4 },
+      ],
+    },
+  ]);
 
   const created = join(t.cwd, 'new.js');
   const create: HookInput = {
@@ -950,16 +1094,30 @@ test('Edit and Write without a patch fall back to content search', async () => {
   // A reshaped patch takes the same fallback, logs why, and never throws or writes to stderr.
   const stderr: string[] = [];
   const write = process.stderr.write;
-  process.stderr.write = ((chunk: string | Uint8Array) => (stderr.push(String(chunk)), true)) as typeof process.stderr.write;
+  process.stderr.write = ((chunk: string | Uint8Array) => {
+    stderr.push(String(chunk));
+    return true;
+  }) as typeof process.stderr.write;
   try {
-    for (const structuredPatch of [[{ oldStart: 1, newStart: 1 }], [{ oldStart: '1', newStart: 1, lines: ['+x = 1'] }]]) {
+    for (const structuredPatch of [
+      [{ oldStart: 1, newStart: 1 }],
+      [{ oldStart: '1', newStart: 1, lines: ['+x = 1'] }],
+    ]) {
       const m = setup('l1\nx = 1\nl3\nx = 1\n');
       const out = await handle(
         { ...post(m.cwd, 'Edit', { file_path: m.file, new_string: 'x = 1' }), tool_response: { structuredPatch } },
         debugDeps(m),
       );
       assert.deepEqual(out, {});
-      assert.deepEqual(await listEdits(m.cwd, m.base), [{ file: m.file, ranges: [{ start: 2, end: 2 }, { start: 4, end: 4 }] }]);
+      assert.deepEqual(await listEdits(m.cwd, m.base), [
+        {
+          file: m.file,
+          ranges: [
+            { start: 2, end: 2 },
+            { start: 4, end: 4 },
+          ],
+        },
+      ]);
       assert.match(logged(m), /patch shape not recognised/);
     }
   } finally {
@@ -972,17 +1130,25 @@ test('Edit and Write without a patch fall back to content search', async () => {
 import { recordKey, recordPath, scanLinkPath } from '../lib/sigma-install.mts';
 import { scanFixture } from './fake-bridge.mts';
 
-const CONSOLE = '"${sigma.execution.path}" analyze\nSigma version : 2026.9.1\n\nIdentified\n\n│File Type │Occurrences│\n├──────────┼───────────┤\n│JavaScript│          1│\n\n\nFound 1 issues in 1 second\n';
+const CONSOLE = `"\${sigma.execution.path}" analyze\nSigma version : 2026.9.1\n\nIdentified\n\n│File Type │Occurrences│\n├──────────┼───────────┤\n│JavaScript│          1│\n\n\nFound 1 issues in 1 second\n`;
 
 /** The default runSigmaBatch, scanning `t.file` through a fake Bridge that reports one finding on line 2. */
 function bridged(t: Harness) {
   const result = JSON.stringify({
     issues: {
-      issues: [{
-        check_id: 'os_cmd_injection_core_javascript', fingerprint: 'fp1', summary: 'OS Command Injection',
-        severity: { level: 'CRITICAL' }, taxonomies: { cwe: ['78'] }, filepath: t.file,
-        location: { start: { line: 2 }, end: { line: 2 } }, desc: 'Tainted data reaches an OS command.', remediation: 'Sanitize the input.',
-      }],
+      issues: [
+        {
+          check_id: 'os_cmd_injection_core_javascript',
+          fingerprint: 'fp1',
+          summary: 'OS Command Injection',
+          severity: { level: 'CRITICAL' },
+          taxonomies: { cwe: ['78'] },
+          filepath: t.file,
+          location: { start: { line: 2 }, end: { line: 2 } },
+          desc: 'Tainted data reaches an OS command.',
+          remediation: 'Sanitize the input.',
+        },
+      ],
     },
   });
   const fx = scanFixture({ result, console: CONSOLE });
@@ -998,9 +1164,16 @@ test('hook: a fallback Sigma adds the unconfirmed-version note', async () => {
   const link = await scanLinkPath(env, t.cwd);
   mkdirSync(dirname(link), { recursive: true });
   writeFileSync(link, JSON.stringify({ applicationName: 'app', projectName: 'proj', username: 'jdoe' }));
-  const key = recordKey(env.POLARIS_SERVER_URL, { applicationName: 'app', projectName: 'proj', branchName: 'bdagent_jdoe' });
+  const key = recordKey(env.POLARIS_SERVER_URL, {
+    applicationName: 'app',
+    projectName: 'proj',
+    branchName: 'bdagent_jdoe',
+  });
   mkdirSync(dirname(recordPath(env)), { recursive: true });
-  writeFileSync(recordPath(env), JSON.stringify({ [key]: { path: fx.sigma, version: '2026.9.1', failed: { at: 'x', detail: 'offline' } } }));
+  writeFileSync(
+    recordPath(env),
+    JSON.stringify({ [key]: { path: fx.sigma, version: '2026.9.1', failed: { at: 'x', detail: 'offline' } } }),
+  );
   const live = { ...deps, env };
   await handle(post(t.cwd, 'Edit', { file_path: t.file, new_string: 'line2' }), live);
   const out = await handle(stop(t.cwd), live);
@@ -1015,18 +1188,38 @@ test('hook: a fallback Sigma adds the unconfirmed-version note', async () => {
 test('hook: the debug log holds the Sigma path, console output and result JSON', async () => {
   const t = setup();
   const { fx, deps } = bridged(t);
-  const live = { ...deps, env: { ...fx.env, BLACKDUCK_HOOK_LOG_LEVEL: 'debug', POLARIS_ACCESS_TOKEN: 'tok-SECRET-789' } };
+  const live = {
+    ...deps,
+    env: { ...fx.env, BLACKDUCK_HOOK_LOG_LEVEL: 'debug', POLARIS_ACCESS_TOKEN: 'tok-SECRET-789' },
+  };
   await handle(post(t.cwd, 'Edit', { file_path: t.file, new_string: 'line2' }), live);
   const out = await handle(stop(t.cwd), live);
   assert.equal(out.decision, 'block');
   const text = readLogs(fx.home);
   const log = text.split('\n');
   const line = (re: RegExp) => log.filter((l) => re.test(l));
-  assert.equal(line(new RegExp(`Stop: Sigma batch: ${fx.sigma.replaceAll('.', '\\.')} source override stage sigma-execution@0\\.0\\.13 requested 1`)).length, 1);
-  assert.equal(line(/\[INFO\] session=- turn=- agent=main Sigma scan: sigma=\S+ source=override given=1 scanned=1 findings=1 exit=0\/0 status=ok in \d+ ms$/).length, 1);
+  assert.equal(
+    line(
+      new RegExp(
+        `Stop: Sigma batch: ${fx.sigma.replaceAll('.', '\\.')} source override stage sigma-execution@0\\.0\\.13 requested 1`,
+      ),
+    ).length,
+    1,
+  );
+  assert.equal(
+    line(
+      /\[INFO\] session=- turn=- agent=main Sigma scan: sigma=\S+ source=override given=1 scanned=1 findings=1 exit=0\/0 status=ok in \d+ ms$/,
+    ).length,
+    1,
+  );
   // Each line of the console output is its own prefixed log line.
   const prefixed = /^\S+ \S+ \[DEBUG\] session=- turn=- agent=main /;
-  for (const re of [/Stop: Sigma console stdout:$/, /Identified$/, /│JavaScript│ +1│$/, /Found 1 issues in 1 second$/]) {
+  for (const re of [
+    /Stop: Sigma console stdout:$/,
+    /Identified$/,
+    /│JavaScript│ +1│$/,
+    /Found 1 issues in 1 second$/,
+  ]) {
     const found = line(re);
     assert.equal(found.length, 1, String(re));
     assert.match(found[0]!, prefixed, String(re));
@@ -1034,7 +1227,10 @@ test('hook: the debug log holds the Sigma path, console output and result JSON',
   // The result follows its heading on lines of its own, in full.
   const heading = log.findIndex((l) => /Stop: Sigma result:$/.test(l));
   assert.ok(heading >= 0, 'result heading');
-  assert.match(log[heading + 1]!, /^\S+ \S+ \[DEBUG\] session=- turn=- agent=main \{"issues":\{"issues":\[\{"check_id":"os_cmd_injection_core_javascript"/);
+  assert.match(
+    log[heading + 1]!,
+    /^\S+ \S+ \[DEBUG\] session=- turn=- agent=main \{"issues":\{"issues":\[\{"check_id":"os_cmd_injection_core_javascript"/,
+  );
   assert.doesNotMatch(text, /tok-SECRET-789/);
 });
 
@@ -1117,18 +1313,39 @@ test('hook: a Stop with an install sleeping past the bound returns within it', a
   fakeBridge(bridgeDir, { sleepMs: 4_000, out: JSON.stringify({ data: { sigma: { execution: { path: sigma } } } }) });
   const env = { BLACKDUCK_HOME: home, POLARIS_SERVER_URL: 'https://polaris.example', POLARIS_ACCESS_TOKEN: 'tok' };
   const linkHash = createHash('sha256').update(root).digest('hex').slice(0, 16);
-  const linkDir = join(home, 'mcp', 'projects', `${root.split('/').pop()!.replace(/[^A-Za-z0-9._-]/g, '_')}-${linkHash}`, 'polaris');
+  const linkDir = join(
+    home,
+    'mcp',
+    'projects',
+    `${root
+      .split('/')
+      .pop()!
+      .replace(/[^A-Za-z0-9._-]/g, '_')}-${linkHash}`,
+    'polaris',
+  );
   mkdirSync(linkDir, { recursive: true });
-  writeFileSync(join(linkDir, 'polaris-init-state.json'), JSON.stringify({ applicationName: 'app', projectName: 'proj', username: 'jdoe' }));
+  writeFileSync(
+    join(linkDir, 'polaris-init-state.json'),
+    JSON.stringify({ applicationName: 'app', projectName: 'proj', username: 'jdoe' }),
+  );
 
   const deps: Partial<HookDeps> = { base, env, startInstall: () => {}, sigmaNote: async () => null };
   const file = join(root, 'a.js');
   writeFileSync(file, 'line1\nline2\n');
-  await handle({ hook_event_name: 'PostToolUse', cwd: root, tool_name: 'Write', tool_input: { file_path: file, content: 'line1\nline2\n' } }, deps);
+  await handle(
+    {
+      hook_event_name: 'PostToolUse',
+      cwd: root,
+      tool_name: 'Write',
+      tool_input: { file_path: file, content: 'line1\nline2\n' },
+    },
+    deps,
+  );
 
   const install = installSigma(env, root);
   const hookDir = join(home, 'hook');
-  for (let i = 0; i < 500 && !(existsSync(hookDir) && readdirSync(hookDir).some((f) => f.endsWith('.pending'))); i++) await new Promise((r) => setTimeout(r, 10));
+  for (let i = 0; i < 500 && !(existsSync(hookDir) && readdirSync(hookDir).some((f) => f.endsWith('.pending'))); i++)
+    await new Promise((r) => setTimeout(r, 10));
   let calls = 0;
   // 150 s deadline less 58.5 s used leaves 91.5 s: the wait is 1.5 s.
   const clock = () => (calls++ === 0 ? 0 : 58_500);

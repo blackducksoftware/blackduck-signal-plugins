@@ -1,7 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { stateRoot } from '../lib/state.mts';
@@ -10,7 +19,8 @@ import { runHook } from './helpers/hook-process.mts';
 
 const scratch = (prefix: string) => realpathSync(mkdtempSync(join(tmpdir(), prefix)));
 
-const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 
 function gitWorkspace(): { root: string; app: string; other: string } {
   const root = scratch('bd-loc-ws-');
@@ -30,7 +40,12 @@ test('a whole session writes nothing to the OS temp folder', async () => {
   const tmp = scratch('bd-loc-tmp-');
   const env = { ...fx.env, TMPDIR: tmp, TEMP: tmp, TMP: tmp };
   const ws = gitWorkspace();
-  const event = (name: string, more: object = {}) => ({ hook_event_name: name, cwd: ws.root, session_id: 'S1', ...more });
+  const event = (name: string, more: object = {}) => ({
+    hook_event_name: name,
+    cwd: ws.root,
+    session_id: 'S1',
+    ...more,
+  });
   const bash = (name: string) => event(name, { tool_name: 'Bash', tool_use_id: 'B1' });
 
   await runHook(event('SessionStart', { source: 'startup' }), env);
@@ -54,7 +69,10 @@ test('a whole session writes nothing to the OS temp folder', async () => {
   const workspaces = entries.filter((n) => /^ws-[0-9a-f]{8}$/.test(n));
   assert.equal(workspaces.length, 1, entries.join(', '));
   assert.ok(existsSync(join(root, workspaces[0]!, 'objects')));
-  assert.deepEqual(entries.filter((n) => n.startsWith('tmp-') || n.startsWith('probe-')), []);
+  assert.deepEqual(
+    entries.filter((n) => n.startsWith('tmp-') || n.startsWith('probe-')),
+    [],
+  );
   assert.ok(readCalls(fx.bridge.calls).length > 0, 'the scan ran through the fake Bridge');
 });
 

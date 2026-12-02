@@ -2,14 +2,20 @@
   "name": "claude-code-plugin",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=24.0.0" },
+  "engines": {
+    "node": ">=24.0.0"
+  },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
     "test": "node --disable-warning=ExperimentalWarning --test --test-timeout=60000 --test-reporter=spec plugins/blackduck/scripts/test/*.test.mts",
     "test:ci": "node --disable-warning=ExperimentalWarning --test --test-timeout=60000 --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=junit.xml plugins/blackduck/scripts/test/*.test.mts",
-    "test:live": "node --disable-warning=ExperimentalWarning --test --test-timeout=60000 --test-reporter=spec plugins/blackduck/scripts/test/*.live.mts"
+    "test:live": "node --disable-warning=ExperimentalWarning --test --test-timeout=60000 --test-reporter=spec plugins/blackduck/scripts/test/*.live.mts",
+    "format": "biome format --write .",
+    "format:check": "biome format .",
+    "lint": "biome lint --error-on-warnings ."
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.8",
     "@types/node": "^24",
     "typescript": "~5.9.3"
   }

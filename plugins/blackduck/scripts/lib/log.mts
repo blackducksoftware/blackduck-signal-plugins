@@ -29,7 +29,9 @@ const RANK: Record<Level, number> = { ERROR: 0, WARN: 1, INFO: 2, DEBUG: 3 };
 
 /** BLACKDUCK_HOOK_LOG_LEVEL, case-insensitive; anything else, including unset, is INFO. */
 export function minLevel(env: Env): Level {
-  const value = String(env.BLACKDUCK_HOOK_LOG_LEVEL ?? '').trim().toUpperCase();
+  const value = String(env.BLACKDUCK_HOOK_LOG_LEVEL ?? '')
+    .trim()
+    .toUpperCase();
   return Object.hasOwn(RANK, value) ? (value as Level) : 'INFO';
 }
 
@@ -39,12 +41,16 @@ const pad = (n: number, width = 2) => String(n).padStart(width, '0');
 const localTime = (d: Date) =>
   `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 // One token per field: a subagent's type is its frontmatter name, which can hold spaces.
-const field = (value: string | number | undefined) => (value === undefined || value === '' ? '-' : String(value).replace(/\s+/g, '_'));
+const field = (value: string | number | undefined) =>
+  value === undefined || value === '' ? '-' : String(value).replace(/\s+/g, '_');
 
 /** `YYYY-MM-DD HH:mm:ss [LEVEL] session=… turn=… agent=… message`, once per line of the message. */
 export function formatEntry(at: Date, level: Level, ctx: LogContext, message: string): string {
   const prefix = `${localTime(at)} [${level}] session=${field(ctx.session)} turn=${field(ctx.turn)} agent=${field(ctx.agent)} `;
-  return `${message.split(/\r\n|\r|\n/).map((line) => prefix + line).join('\n')}\n`;
+  return `${message
+    .split(/\r\n|\r|\n/)
+    .map((line) => prefix + line)
+    .join('\n')}\n`;
 }
 
 const SECRET_NAME = /(^|_)(TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIALS?|KEY|APIKEY|AUTH)(_|$)/i;
@@ -53,7 +59,10 @@ const PATTERNS: [RegExp, string][] = [
   [/\*{3,}\S*/g, '****'],
   [/([a-z][a-z0-9+.-]*:\/\/)[^/\s:@]+:[^/\s@]+@/gi, '$1<redacted>@'],
   [/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer <redacted>'],
-  [/\b(access_token|refresh_token|token|password|passwd|api[_-]?key|secret|client_secret)=([^&\s"']+)/gi, '$1=<redacted>'],
+  [
+    /\b(access_token|refresh_token|token|password|passwd|api[_-]?key|secret|client_secret)=([^&\s"']+)/gi,
+    '$1=<redacted>',
+  ],
   [/\b(api-token|authorization|x-api-key)\s*:\s*\S+/gi, '$1: <redacted>'],
 ];
 
@@ -77,7 +86,14 @@ function redactWith(text: string, secrets: Secret[], patterns: boolean): string 
 /** Removes environment secret values and credential-shaped text. */
 export const redact = (text: string, env: Env): string => redactWith(text, envSecrets(env), true);
 
-export type LogOptions = { now?: () => Date; lockWaitMs?: number; staleLockMs?: number; rotateBytes?: number; keep?: number; settleMs?: number };
+export type LogOptions = {
+  now?: () => Date;
+  lockWaitMs?: number;
+  staleLockMs?: number;
+  rotateBytes?: number;
+  keep?: number;
+  settleMs?: number;
+};
 type WriteOptions = { lockWaitMs: number; staleLockMs: number; rotateBytes: number; keep: number; settleMs: number };
 
 const DIR_MODE = 0o700;
@@ -93,7 +109,9 @@ function stamp(): string {
   const d = new Date(lastStampMs);
   const date = `${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}`;
   const time = `${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}${pad(d.getUTCSeconds())}`;
-  const hex = Math.floor(Math.random() * 0x10000).toString(16).padStart(4, '0');
+  const hex = Math.floor(Math.random() * 0x10000)
+    .toString(16)
+    .padStart(4, '0');
   return `${date}-${time}-${pad(d.getUTCMilliseconds(), 3)}-${process.pid}-${hex}`;
 }
 
@@ -111,9 +129,15 @@ const tryLock = (lock: string): Promise<'held' | 'busy' | 'failed'> =>
 
 /** Removes the lock when it is older than `staleLockMs`; true only when it is gone, so one that cannot be removed is waited on. */
 async function clearStale(lock: string, staleLockMs: number): Promise<boolean> {
-  const mtime = await stat(lock).then((s) => s.mtimeMs, () => null);
+  const mtime = await stat(lock).then(
+    (s) => s.mtimeMs,
+    () => null,
+  );
   if (mtime === null || Date.now() - mtime <= staleLockMs) return false;
-  return rm(lock, { force: true }).then(() => true, () => false);
+  return rm(lock, { force: true }).then(
+    () => true,
+    () => false,
+  );
 }
 
 // Set by the first lock wait that times out. A hook process lives for one event, so it then pays the wait ceiling once, not per entry.
@@ -156,8 +180,17 @@ async function appendEntry(dir: string, base: string, text: string, o: WriteOpti
       await writeFile(join(dir, `${base}.${stamp()}.log`), text, { mode: FILE_MODE, flag: 'wx' });
       return true;
     }
-    const size = await stat(file).then((s) => s.size, () => null);
-    const rotated = size !== null && size + bytes > o.rotateBytes && (await rename(file, join(dir, `${base}.${stamp()}.log`)).then(() => true, () => false));
+    const size = await stat(file).then(
+      (s) => s.size,
+      () => null,
+    );
+    const rotated =
+      size !== null &&
+      size + bytes > o.rotateBytes &&
+      (await rename(file, join(dir, `${base}.${stamp()}.log`)).then(
+        () => true,
+        () => false,
+      ));
     await appendFile(file, text, { mode: FILE_MODE });
     return rotated;
   } finally {
@@ -166,7 +199,13 @@ async function appendEntry(dir: string, base: string, text: string, o: WriteOpti
 }
 
 /** Writes and, when needed, starts compression; a logger's first write per target also sweeps up files rotated too recently to compress then, and a crashed writer's leftovers. */
-async function writeTarget(dir: string, base: string, text: string, o: WriteOptions, swept: Set<string>): Promise<void> {
+async function writeTarget(
+  dir: string,
+  base: string,
+  text: string,
+  o: WriteOptions,
+  swept: Set<string>,
+): Promise<void> {
   const rotated = await appendEntry(dir, base, text, o);
   const key = join(dir, base);
   if (rotated || !swept.has(key)) {
@@ -196,7 +235,10 @@ function maintain(dir: string, base: string, o: WriteOptions): void {
  */
 async function settled(path: string, name: string, settleMs: number): Promise<boolean> {
   if (settleMs <= 0) return true;
-  const mtime = await stat(path).then((s) => s.mtimeMs, () => null);
+  const mtime = await stat(path).then(
+    (s) => s.mtimeMs,
+    () => null,
+  );
   const now = Date.now();
   return mtime !== null && now - mtime >= settleMs && now - stampTime(name) >= settleMs;
 }
@@ -212,7 +254,10 @@ async function compressRotated(dir: string, base: string, settleMs: number): Pro
     } else {
       const match = leftover.exec(name);
       if (!match) continue;
-      const mtime = await stat(join(dir, name)).then((s) => s.mtimeMs, () => null);
+      const mtime = await stat(join(dir, name)).then(
+        (s) => s.mtimeMs,
+        () => null,
+      );
       if (mtime === null || Date.now() - mtime <= CLAIM_STALE_MS) continue;
       source = match[1];
     }
@@ -223,7 +268,13 @@ async function compressRotated(dir: string, base: string, settleMs: number): Pro
 async function compressOne(dir: string, name: string, source: string): Promise<void> {
   const claimed = join(dir, `${source}.${process.pid}.gzipping`);
   // The rename is the claim: whoever loses it gets ENOENT and moves on.
-  if (!(await rename(join(dir, name), claimed).then(() => true, () => false))) return;
+  if (
+    !(await rename(join(dir, name), claimed).then(
+      () => true,
+      () => false,
+    ))
+  )
+    return;
   // Fresh mtime, or another writer would take the file for a crash leftover while this one compresses it.
   await utimes(claimed, new Date(), new Date()).catch(ignore);
   const tmp = join(dir, `${source}.gz.${randomUUID()}.tmp`);
@@ -239,7 +290,8 @@ async function compressOne(dir: string, name: string, source: string): Promise<v
 async function prune(dir: string, base: string, keep: number): Promise<void> {
   const gz = new RegExp(`^${base}\\.${STAMP}\\.log\\.gz$`);
   const all = (await readdir(dir)).filter((n) => gz.test(n)).sort();
-  for (const name of all.slice(0, Math.max(0, all.length - keep))) await rm(join(dir, name), { force: true }).catch(ignore);
+  for (const name of all.slice(0, Math.max(0, all.length - keep)))
+    await rm(join(dir, name), { force: true }).catch(ignore);
 }
 
 export type Logger = {
@@ -257,7 +309,15 @@ export type Logger = {
 
 const DEFAULTS = { lockWaitMs: 1_000, staleLockMs: 5_000, rotateBytes: 20 * 1024 * 1024, keep: 5 };
 
-type Shared = { env: Env; min: Level; secrets: Secret[]; now: () => Date; write: WriteOptions; swept: Set<string>; chain: Promise<void> };
+type Shared = {
+  env: Env;
+  min: Level;
+  secrets: Secret[];
+  now: () => Date;
+  write: WriteOptions;
+  swept: Set<string>;
+  chain: Promise<void>;
+};
 
 export function createLogger(env: Env, set: LogSet, ctx: LogContext = {}, opts: LogOptions = {}): Logger {
   const lockWaitMs = opts.lockWaitMs ?? DEFAULTS.lockWaitMs;
@@ -335,7 +395,9 @@ export function errorSummary(err: unknown): string {
     const header = String(err);
     const frame = (l: string) => /^\s+at /.test(l);
     const all = stack.split('\n');
-    const body = stack.startsWith(header) ? stack.slice(header.length).split('\n') : all.slice(Math.max(0, all.findIndex(frame)));
+    const body = stack.startsWith(header)
+      ? stack.slice(header.length).split('\n')
+      : all.slice(Math.max(0, all.findIndex(frame)));
     const frames = body.filter(frame).map((l) => l.trim());
     return [`${err.name}${code ? ` (${code})` : ''}`, ...frames].join('\n');
   } catch {
@@ -348,14 +410,21 @@ const SET_FOLDER = /^.+--[0-9a-f]{16}$/;
 async function newestWrite(dir: string): Promise<number> {
   let newest = (await stat(dir)).mtimeMs;
   for (const name of await readdir(dir)) {
-    const mtime = await stat(join(dir, name)).then((s) => s.mtimeMs, () => 0);
+    const mtime = await stat(join(dir, name)).then(
+      (s) => s.mtimeMs,
+      () => 0,
+    );
     newest = Math.max(newest, mtime);
   }
   return newest;
 }
 
 /** Removes log set folders not written for `maxIdleMs`; nothing else under the logs root is touched. */
-export async function removeIdleSets(env: Env, maxIdleMs = 365 * 24 * 3600 * 1000, now: () => number = Date.now): Promise<void> {
+export async function removeIdleSets(
+  env: Env,
+  maxIdleMs = 365 * 24 * 3600 * 1000,
+  now: () => number = Date.now,
+): Promise<void> {
   try {
     const root = logsRoot(env);
     for (const entry of await readdir(root, { withFileTypes: true })) {

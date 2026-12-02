@@ -10,9 +10,15 @@ export const hookScript = join(dirname(fileURLToPath(import.meta.url)), '..', '.
  * Runs `script` with `args`, `stdin` and `env` (plus PATH). Rejects on a non-zero exit, on stderr output, or after
  * 30 s, so an endless wait fails the test instead of hanging the suite.
  */
-export function runNode(script: string, args: string[], { env = {}, stdin = '' }: { env?: Env; stdin?: string } = {}): Promise<string> {
+export function runNode(
+  script: string,
+  args: string[],
+  { env = {}, stdin = '' }: { env?: Env; stdin?: string } = {},
+): Promise<string> {
   return new Promise((done, fail) => {
-    const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', script, ...args], { env: { ...env, PATH: process.env.PATH } });
+    const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', script, ...args], {
+      env: { ...env, PATH: process.env.PATH },
+    });
     const timer = setTimeout(() => child.kill('SIGKILL'), 30_000);
     let out = '';
     let err = '';

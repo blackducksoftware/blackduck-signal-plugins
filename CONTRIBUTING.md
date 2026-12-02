@@ -280,9 +280,20 @@ If Claude Code CLI validation fails, the entire pipeline fails - ensuring only w
 - ✅ Ensure plugin passes Claude CLI validation before tagging
 - ❌ Don't delete tags once pushed (create new ones instead)
 
+## Formatting and Linting
+
+Run `npm run format` to format the hook's TypeScript (`plugins/blackduck/scripts/**/*.mts`) with Biome. Run `npm run format:check` to list files needing formatting without changing them, and `npm run lint` to check for lint findings, including warnings. Run both checks before committing; the pipeline does not run them.
+
+Settings are in `biome.json`. `noNonNullAssertion` is disabled because tests use assertions for expected values and production uses follow earlier checks or indexing.
+
 ## Quick Reference Commands
 
 ```bash
+# Format and check hook TypeScript
+npm run format
+npm run format:check
+npm run lint
+
 # Create release branch
 git checkout main && git checkout -b release/v1.1 && git push origin release/v1.1
 

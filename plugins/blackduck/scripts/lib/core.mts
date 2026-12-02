@@ -5,23 +5,70 @@ import { classify } from './scannable.mts';
 import { markShown, reconcileFile } from './tracking.mts';
 import { overlaps } from './ranges.mts';
 import {
-  bumpStopCycles, getStopCycles, listFailures, listManifests, loadTracked, markWarned, removeFailures, removeIfUnchanged,
-  removeManifests, resetStopCycles,
+  bumpStopCycles,
+  getStopCycles,
+  listFailures,
+  listManifests,
+  loadTracked,
+  markWarned,
+  removeFailures,
+  removeIfUnchanged,
+  removeManifests,
+  resetStopCycles,
 } from './state.mts';
-import type { Coverage, Issue, NotAnalysed, NotAnalysedReason, ScanFailure, ScanResult, WorkspaceFailure } from './types.mts';
+import type {
+  Coverage,
+  Issue,
+  NotAnalysed,
+  NotAnalysedReason,
+  ScanFailure,
+  ScanResult,
+  WorkspaceFailure,
+} from './types.mts';
 
-export type RunSigmaBatch = (paths: string[], opts?: { timeoutMs?: number; installWaitMs?: number }) => Promise<ScanResult>;
+export type RunSigmaBatch = (
+  paths: string[],
+  opts?: { timeoutMs?: number; installWaitMs?: number },
+) => Promise<ScanResult>;
 import {
-  blobId, changes, diffBlobs, diffTexts, discard, hasBlob, hashBlob, isGitWorkspace, readBlob, snapshot, WHOLE_FILE,
+  blobId,
+  changes,
+  diffBlobs,
+  diffTexts,
+  discard,
+  hasBlob,
+  hashBlob,
+  isGitWorkspace,
+  readBlob,
+  snapshot,
+  WHOLE_FILE,
 } from './git-snapshot.mts';
 import { outcomesPath, writeOutcomes } from './outcomes.mts';
 import { isManifestFile } from './manifests.mts';
 import { changedManifests, snapshotManifests } from './manifest-snapshot.mts';
 import { addedLines, rangesForWrite, shiftRanges, mergeRanges } from './ranges.mts';
 import {
-  bashDir, claimBashPre, listWindows, lockEdit, moveEdit, readEditUnlocked, recordChangeUnlocked, recordEditUnlocked,
-  recordFailure, recordManifest, removeEdit, saveBashPre, scopeKey, STALE_STATE_MS, stateRoot, storeDir, takeBashPre, updateBashPre,
-  updateTracked, writeEditUnlocked, listEdits,
+  bashDir,
+  claimBashPre,
+  listWindows,
+  lockEdit,
+  moveEdit,
+  readEditUnlocked,
+  recordChangeUnlocked,
+  recordEditUnlocked,
+  recordFailure,
+  recordManifest,
+  removeEdit,
+  saveBashPre,
+  scopeKey,
+  STALE_STATE_MS,
+  stateRoot,
+  storeDir,
+  takeBashPre,
+  updateBashPre,
+  updateTracked,
+  writeEditUnlocked,
+  listEdits,
 } from './state.mts';
 import { flush, renameFile } from './tracking.mts';
 import type { EditRecord, Env, FileChange, Hunk, Outcome, Range, Tracked, WindowPre } from './types.mts';
@@ -58,8 +105,31 @@ export function openWorkspace(
 }
 
 const CODE_EXTENSIONS = new Set([
-  '.js', '.jsx', '.mjs', '.cjs', '.ts', '.tsx', '.py', '.java', '.kt', '.kts', '.go', '.rb', '.php',
-  '.cs', '.swift', '.m', '.mm', '.scala', '.rs', '.c', '.cpp', '.cc', '.h', '.hpp', '.dart',
+  '.js',
+  '.jsx',
+  '.mjs',
+  '.cjs',
+  '.ts',
+  '.tsx',
+  '.py',
+  '.java',
+  '.kt',
+  '.kts',
+  '.go',
+  '.rb',
+  '.php',
+  '.cs',
+  '.swift',
+  '.m',
+  '.mm',
+  '.scala',
+  '.rs',
+  '.c',
+  '.cpp',
+  '.cc',
+  '.h',
+  '.hpp',
+  '.dart',
 ]);
 
 export const isCodeFile = (file: string) => CODE_EXTENSIONS.has(extname(file).toLowerCase());
@@ -76,7 +146,10 @@ const repoCache = new WeakMap<Workspace, Promise<boolean>>();
 export function usesGit(ws: Workspace): Promise<boolean> {
   if (!ws.git) return Promise.resolve(false);
   let known = repoCache.get(ws);
-  if (!known) repoCache.set(ws, (known = isGitWorkspace(ws.root)));
+  if (!known) {
+    known = isGitWorkspace(ws.root);
+    repoCache.set(ws, known);
+  }
   return known;
 }
 
@@ -167,9 +240,15 @@ export async function markBackground(ws: Workspace, id: string, meta: Record<str
     await endWindow(ws, id);
     return;
   }
-  const marked = await updateBashPre(dir, async (current) => ({ ...current, meta: { ...current.meta, ...meta } }), ws.logger);
+  const marked = await updateBashPre(
+    dir,
+    async (current) => ({ ...current, meta: { ...current.meta, ...meta } }),
+    ws.logger,
+  );
   await ws.logger.info(
-    marked ? `Bash ${id}: running in background; changes deferred to the Stop after it ends` : `Bash ${id}: no window to close`,
+    marked
+      ? `Bash ${id}: running in background; changes deferred to the Stop after it ends`
+      : `Bash ${id}: no window to close`,
   );
 }
 
@@ -219,7 +298,11 @@ async function planRecovery(ws: Workspace, running: Running): Promise<{ plans: P
  * Records the changes of windows whose Post never came (a cancelled command) or will not come (a background command that
  * ended), and defers a background command that is still running. Returns how many windows are waiting.
  */
-async function recoverWindows(ws: Workspace, running: Running, { now, t0 }: { now: () => number; t0: number }): Promise<number> {
+async function recoverWindows(
+  ws: Workspace,
+  running: Running,
+  { now, t0 }: { now: () => number; t0: number },
+): Promise<number> {
   const { plans, waiting } = await planRecovery(ws, running);
   for (const [i, { dir, pre, label }] of plans.entries()) {
     if (t0 + SCAN_DEADLINE_MS - now() < RECOVERY_RESERVE_MS) {
@@ -230,19 +313,23 @@ async function recoverWindows(ws: Workspace, running: Running, { now, t0 }: { no
     if (label === 'span') {
       // Whether the command ended is unknown: take what changed since the last Stop and move the window's start up.
       let count = 0;
-      await updateBashPre(dir, async (current) => {
-        const at = windowWorkspace(ws, current);
-        const after = current.tree === null ? null : await snapshot(at.root, join(dir, 'git'), store(at));
-        if (!after || after.reason !== undefined || current.tree === null) return null;
-        const diff = await changes(at.root, store(at), current.tree, after.tree, wantRanges);
-        if ('failed' in diff) {
-          await failWindow(at, id, diff.failed);
-          return null;
-        }
-        await recordFromDiff(at, id, diff.list);
-        count = diff.list.length;
-        return { ...current, tree: after.tree };
-      }, ws.logger);
+      await updateBashPre(
+        dir,
+        async (current) => {
+          const at = windowWorkspace(ws, current);
+          const after = current.tree === null ? null : await snapshot(at.root, join(dir, 'git'), store(at));
+          if (!after || after.reason !== undefined || current.tree === null) return null;
+          const diff = await changes(at.root, store(at), current.tree, after.tree, wantRanges);
+          if ('failed' in diff) {
+            await failWindow(at, id, diff.failed);
+            return null;
+          }
+          await recordFromDiff(at, id, diff.list);
+          count = diff.list.length;
+          return { ...current, tree: after.tree };
+        },
+        ws.logger,
+      );
       await ws.logger.info(`recovered background command ${id} so far: ${count} file(s)`);
       continue;
     }
@@ -417,7 +504,12 @@ export async function recordContentChange(
 }
 
 /** Records `ranges` found by searching the file's content; `after` sets the record's base version. */
-export async function recordSearchedChange(ws: Workspace, file: string, ranges: Range[], after: string | null): Promise<void> {
+export async function recordSearchedChange(
+  ws: Workspace,
+  file: string,
+  ranges: Range[],
+  after: string | null,
+): Promise<void> {
   const blob = after === null ? undefined : await blobOf(ws, file, after);
   await lockEdit(ws.key, file, () => recordEditUnlocked(ws.key, file, ranges, ws.base, blob), ws.base, ws.logger);
 }
@@ -540,7 +632,9 @@ function notAnalysedNote(notAnalysed: NotAnalysed[], cwd: string, failure: ScanF
   if (notAnalysed.length === 0) return null;
   // The files are scanned at the next Stop, so there is nothing to list.
   if (failure?.status === 'installing') return failureNote(failure);
-  const names = notAnalysed.slice(0, NOT_ANALYSED_SHOWN).map((n) => `${relative(cwd, n.file) || n.file} (${reasonLabel(n)})`);
+  const names = notAnalysed
+    .slice(0, NOT_ANALYSED_SHOWN)
+    .map((n) => `${relative(cwd, n.file) || n.file} (${reasonLabel(n)})`);
   const more = notAnalysed.length > NOT_ANALYSED_SHOWN ? `, … +${notAnalysed.length - NOT_ANALYSED_SHOWN} more` : '';
   const list = `Black Duck Sigma did not analyse ${notAnalysed.length} edited file(s), so they were not checked for security issues: ${names.join(', ')}${more}.`;
   return failure ? `${failureNote(failure)} ${list}` : list;
@@ -552,7 +646,8 @@ function snapshotFailureNote(failures: WorkspaceFailure[]): string | null {
   return `Black Duck: changes made by ${failures.length} shell command(s) could not be checked (git snapshot failed: ${details}).`;
 }
 
-const installing = (notAnalysed: NotAnalysed[]) => new Set(notAnalysed.filter((n) => n.reason === 'installing').map((n) => n.file));
+const installing = (notAnalysed: NotAnalysed[]) =>
+  new Set(notAnalysed.filter((n) => n.reason === 'installing').map((n) => n.file));
 
 type ScanDeps = { runSigmaBatch: RunSigmaBatch; now: () => number };
 
@@ -563,7 +658,12 @@ type ScanDeps = { runSigmaBatch: RunSigmaBatch; now: () => number };
 async function scanEdits(
   edits: EditRecord[],
   { runSigmaBatch, now, t0, logger }: ScanDeps & { t0: number; logger: Logger },
-): Promise<{ results: Map<string, Issue[]>; notAnalysed: NotAnalysed[]; failure: ScanFailure | null; extra: string[] }> {
+): Promise<{
+  results: Map<string, Issue[]>;
+  notAnalysed: NotAnalysed[];
+  failure: ScanFailure | null;
+  extra: string[];
+}> {
   const results = new Map<string, Issue[]>();
   const notAnalysed: NotAnalysed[] = [];
   // One-line notes for the user, each given once per Stop.
@@ -708,9 +808,15 @@ export async function decide(ws: Workspace, deps: ScanDeps, displayDir: string, 
   if (ws.git) waiting = await recoverWindows(ws, running ?? { known: false, tasks: [] }, { now: deps.now, t0 });
   else await logger.debug('recovery skipped: git scanning disabled');
   const deferred =
-    waiting > 0 ? `Black Duck: ${waiting} background command(s) still running; their changes will be scanned when they finish.` : null;
+    waiting > 0
+      ? `Black Duck: ${waiting} background command(s) still running; their changes will be scanned when they finish.`
+      : null;
   // Files that only wait for the install count as deferred, not as not analysed: the next Stop scans them.
-  const summary = (scan: { results: Map<string, Issue[]>; notAnalysed: NotAnalysed[] } | null, findings: number, capped: boolean): StopSummary => {
+  const summary = (
+    scan: { results: Map<string, Issue[]>; notAnalysed: NotAnalysed[] } | null,
+    findings: number,
+    capped: boolean,
+  ): StopSummary => {
     const waitingForInstall = scan ? installing(scan.notAnalysed).size : 0;
     return {
       scanned: scan?.results.size ?? 0,
@@ -757,7 +863,8 @@ export async function decide(ws: Workspace, deps: ScanDeps, displayDir: string, 
     );
   const floor = rank(minSeverity(env));
   const all = wholeFile(env);
-  const reportable = (issues: Issue[], ranges: Range[]) => issues.filter((i) => rank(i.severity) >= floor && (all || overlaps(i, ranges)));
+  const reportable = (issues: Issue[], ranges: Range[]) =>
+    issues.filter((i) => rank(i.severity) >= floor && (all || overlaps(i, ranges)));
   const round = Math.min(cycles + 1, MAX_STOP_CYCLES);
 
   if (edits.length === 0) {
@@ -779,17 +886,28 @@ export async function decide(ws: Workspace, deps: ScanDeps, displayDir: string, 
     const scanned = await scanEdits(edits, { ...deps, t0, logger });
     for (const [file, issues] of scanned.results) settle(reconcileFile(tracked, file, issues, nowIso()));
     const keep = installing(scanned.notAnalysed);
-    for (const { file } of scanned.notAnalysed) if (!keep.has(file)) settle(flush(tracked, nowIso(), { file, failed: true }));
+    for (const { file } of scanned.notAnalysed)
+      if (!keep.has(file)) settle(flush(tracked, nowIso(), { file, failed: true }));
     settle(flush(tracked, nowIso()));
     await record();
     await allow(keep);
     await logger.debug(`round cap reached; final check logged ${outcomes.length} outcome(s)`);
     const capNote = outcomes.some((o) => o.outcome === 'unresolved') ? CAP_MESSAGE : null;
-    const found = edits.reduce((n, { file, ranges }) => n + reportable(scanned.results.get(file) ?? [], ranges).length, 0);
+    const found = edits.reduce(
+      (n, { file, ranges }) => n + reportable(scanned.results.get(file) ?? [], ranges).length,
+      0,
+    );
     const s = summary(scanned, found, true);
     await report('allow', s, round);
     return {
-      notes: notes(capNote, notAnalysedNote(scanned.notAnalysed, displayDir, scanned.failure), ...scanned.extra, gitNote, dependencyNote, deferred),
+      notes: notes(
+        capNote,
+        notAnalysedNote(scanned.notAnalysed, displayDir, scanned.failure),
+        ...scanned.extra,
+        gitNote,
+        dependencyNote,
+        deferred,
+      ),
       summary: s,
     };
   }
@@ -803,7 +921,9 @@ export async function decide(ws: Workspace, deps: ScanDeps, displayDir: string, 
     // "Fixed" is judged on everything Sigma returned, before any line or severity filtering.
     if (tracking) settle(reconcileFile(tracked, file, issues, nowIso()));
     const mine = reportable(issues, ranges);
-    await logger.debug(`${file}: ${issues.length} issues from sigma, ${mine.length} reported (${all ? 'anywhere in file' : 'on changed lines'}, severity >= ${minSeverity(env)})`);
+    await logger.debug(
+      `${file}: ${issues.length} issues from sigma, ${mine.length} reported (${all ? 'anywhere in file' : 'on changed lines'}, severity >= ${minSeverity(env)})`,
+    );
     // A file with a tracked issue that merely moved stays on the list so it is rescanned.
     const stillTracked = Object.values(tracked).some((r) => r.file === file);
     if (mine.length === 0 && !stillTracked) await removeIfUnchanged(key, edit, base, logger);
@@ -834,7 +954,9 @@ export async function decide(ws: Workspace, deps: ScanDeps, displayDir: string, 
   const blockRound = await bumpStopCycles(key, base, logger);
   const s = summary(scanned, findings.length, false);
   await report('block', s, blockRound);
-  const reason = [buildReason(findings, displayDir, all), ...notes(note, ...scanned.extra, gitNote, deferred)].join('\n\n');
+  const reason = [buildReason(findings, displayDir, all), ...notes(note, ...scanned.extra, gitNote, deferred)].join(
+    '\n\n',
+  );
   return { decision: 'block', reason, summary: s };
 }
 

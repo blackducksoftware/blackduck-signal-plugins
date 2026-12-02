@@ -53,11 +53,20 @@ const sigma = (found: (path: string) => number[]) => ({
   }),
 });
 
-const rangesOf = async (ws: Workspace, file: string) => (await listEdits(ws.key, ws.base)).find((e) => e.file === file)?.ranges;
+const rangesOf = async (ws: Workspace, file: string) =>
+  (await listEdits(ws.key, ws.base)).find((e) => e.file === file)?.ranges;
 
 const CORE = [
-  'lib/core.mts', 'lib/git-snapshot.mts', 'lib/ranges.mts', 'lib/state.mts', 'lib/tracking.mts', 'lib/lock.mts',
-  'lib/scannable.mts', 'lib/manifests.mts', 'lib/manifest-snapshot.mts', 'lib/types.mts',
+  'lib/core.mts',
+  'lib/git-snapshot.mts',
+  'lib/ranges.mts',
+  'lib/state.mts',
+  'lib/tracking.mts',
+  'lib/lock.mts',
+  'lib/scannable.mts',
+  'lib/manifests.mts',
+  'lib/manifest-snapshot.mts',
+  'lib/types.mts',
 ];
 const HOST_NAMES =
   /tool_name|tool_input|tool_response|structuredPatch|tool_use_id|session_id|hook_event_name|originalFile|CLAUDE_PROJECT_DIR|PatchHunk|HookInput|BLACKDUCK_SAST_DISABLE_GIT_SCAN/;
@@ -79,13 +88,24 @@ test('the core alone records two windows and decides', async () => {
   await beginWindow(ws, 'w2');
   writeFileSync(file, `a\nb\nc\n${readFileSync(file, 'utf8')}`);
   await endWindow(ws, 'w2');
-  assert.deepEqual(await rangesOf(ws, file), [{ start: 1, end: 3 }, { start: 8, end: 8 }]);
+  assert.deepEqual(await rangesOf(ws, file), [
+    { start: 1, end: 3 },
+    { start: 8, end: 8 },
+  ]);
 
-  const blocked = await decide(ws, sigma(() => [8]), root);
+  const blocked = await decide(
+    ws,
+    sigma(() => [8]),
+    root,
+  );
   assert.ok('decision' in blocked && blocked.decision === 'block');
   assert.match(blocked.reason, /app\.js:8/);
 
-  const allowed = await decide(ws, sigma(() => [5]), root);
+  const allowed = await decide(
+    ws,
+    sigma(() => [5]),
+    root,
+  );
   assert.ok('notes' in allowed);
 });
 
@@ -111,12 +131,26 @@ test('a record written during the scan survives an allowing Stop', async () => {
     writeFileSync(other, lines(4).replace('line3\n', 'edited3\n'));
     await recordContentChange(ws, other, lines(4), readFileSync(other, 'utf8'));
   };
-  const allowed = await decide(ws, { now: Date.now, runSigmaBatch: async () => (await midScan(), { status: 'ok', issues: [] }) }, root);
+  const allowed = await decide(
+    ws,
+    {
+      now: Date.now,
+      runSigmaBatch: async () => {
+        await midScan();
+        return { status: 'ok', issues: [] };
+      },
+    },
+    root,
+  );
   assert.ok('notes' in allowed);
   assert.equal(await rangesOf(ws, file), undefined);
   assert.deepEqual(await rangesOf(ws, other), [{ start: 3, end: 3 }]);
 
-  const blocked = await decide(ws, sigma((p) => (p === other ? [3] : [])), root);
+  const blocked = await decide(
+    ws,
+    sigma((p) => (p === other ? [3] : [])),
+    root,
+  );
   assert.ok('decision' in blocked);
 
   // A record rewritten mid-scan is not the one that was listed, so it is kept.
@@ -128,8 +162,21 @@ test('a record written during the scan survives an allowing Stop', async () => {
     writeFileSync(file2, was.replace('line6\n', 'edited6\n'));
     await recordContentChange(ws2, file2, was, readFileSync(file2, 'utf8'));
   };
-  await decide(ws2, { now: Date.now, runSigmaBatch: async () => (await midScan(), { status: 'ok', issues: [] }) }, root2);
-  assert.deepEqual(await rangesOf(ws2, file2), [{ start: 2, end: 2 }, { start: 6, end: 6 }]);
+  await decide(
+    ws2,
+    {
+      now: Date.now,
+      runSigmaBatch: async () => {
+        await midScan();
+        return { status: 'ok', issues: [] };
+      },
+    },
+    root2,
+  );
+  assert.deepEqual(await rangesOf(ws2, file2), [
+    { start: 2, end: 2 },
+    { start: 6, end: 6 },
+  ]);
   assert.ok(storeDir(ws2.key, ws2.base));
 });
 
@@ -137,7 +184,11 @@ test('a record written during the scan survives an allowing Stop', async () => {
 import type { Coverage } from '../lib/types.mts';
 
 /** A workspace (no git) with `names` recorded as fully edited, and a Sigma stub reporting `coverage`. */
-async function covered(names: string[], found: (path: string) => number[], coverage: (paths: string[]) => Partial<Coverage>) {
+async function covered(
+  names: string[],
+  found: (path: string) => number[],
+  coverage: (paths: string[]) => Partial<Coverage>,
+) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'bd-cov-ws-')));
   const base = mkdtempSync(join(tmpdir(), 'bd-cov-state-'));
   const ws = openWorkspace(root, 'S1', { base, env: logEnv().env, git: false });
@@ -165,10 +216,14 @@ const noteOf = (d: Awaited<ReturnType<typeof decide>>) => ('notes' in d ? d.note
 
 test('core: coverage marks missing and unconfirmed files as not analysed', async () => {
   // Sigma warned c.js is missing and counted 1 of the 2 others: b.js, with no finding, is unconfirmed.
-  const c = await covered(['a.js', 'b.js', 'c.js'], (p) => (p.endsWith('a.js') ? [2] : []), (paths) => ({
-    missing: paths.filter((p) => p.endsWith('c.js')),
-    identified: 1,
-  }));
+  const c = await covered(
+    ['a.js', 'b.js', 'c.js'],
+    (p) => (p.endsWith('a.js') ? [2] : []),
+    (paths) => ({
+      missing: paths.filter((p) => p.endsWith('c.js')),
+      identified: 1,
+    }),
+  );
   const first = await decide(c.ws, c.deps, c.root);
   assert.ok('decision' in first && first.decision === 'block');
   assert.match(first.reason, /a\.js:2/);
@@ -184,20 +239,32 @@ test('core: coverage marks missing and unconfirmed files as not analysed', async
 });
 
 test('core: a full count confirms clean files', async () => {
-  const c = await covered(['a.js', 'b.js', 'c.js'], () => [], () => ({ identified: 3 }));
+  const c = await covered(
+    ['a.js', 'b.js', 'c.js'],
+    () => [],
+    () => ({ identified: 3 }),
+  );
   const out = await decide(c.ws, c.deps, c.root);
   assert.deepEqual('notes' in out ? out.notes : out, []);
   assert.deepEqual(await listEdits(c.ws.key, c.ws.base), [], 'records removed as for any clean scan');
 });
 
 test('core: a count above the request adds the extra-files note', async () => {
-  const c = await covered(['a.js', 'b.js', 'c.js'], () => [], () => ({ identified: 7 }));
+  const c = await covered(
+    ['a.js', 'b.js', 'c.js'],
+    () => [],
+    () => ({ identified: 7 }),
+  );
   const out = await decide(c.ws, c.deps, c.root);
   assert.deepEqual('notes' in out ? out.notes : out, ['Black Duck Sigma analysed 7 files for 3 requested.']);
 });
 
 test('core: the no-Sigma note names where the hook looked, what failed and how to install', async () => {
-  const c = await covered(['a.js'], () => [], () => ({}));
+  const c = await covered(
+    ['a.js'],
+    () => [],
+    () => ({}),
+  );
   const deps = {
     now: Date.now,
     runSigmaBatch: async (): Promise<ScanResult> => ({
@@ -210,7 +277,10 @@ test('core: the no-Sigma note names where the hook looked, what failed and how t
   assert.ok('notes' in out);
   const text = out.notes.join('\n');
   assert.match(text, /Black Duck Sigma is not available, so edited code was not scanned\./);
-  assert.match(text, /Looked in: \/h\/\.blackduck\/mcp\/bridge\/\.bridge-version, \/h\/\.blackduck\/mcp\/innerloop\/workflows\/sigma-execution\./);
+  assert.match(
+    text,
+    /Looked in: \/h\/\.blackduck\/mcp\/bridge\/\.bridge-version, \/h\/\.blackduck\/mcp\/innerloop\/workflows\/sigma-execution\./,
+  );
   assert.match(text, /Failed: Black Duck MCP Bridge CLI not found\./);
   assert.match(text, /run scan once in this workspace/);
   assert.doesNotMatch(text, /\/scan/);
@@ -219,7 +289,11 @@ test('core: the no-Sigma note names where the hook looked, what failed and how t
 });
 
 test('core: an unsafe path is reported, not passed as clean', async () => {
-  const c = await covered(['a.js', 'b.js'], () => [], (paths) => ({ requested: 1, identified: 1, unsafe: paths.filter((p) => p.endsWith('b.js')) }));
+  const c = await covered(
+    ['a.js', 'b.js'],
+    () => [],
+    (paths) => ({ requested: 1, identified: 1, unsafe: paths.filter((p) => p.endsWith('b.js')) }),
+  );
   const out = await decide(c.ws, c.deps, c.root);
   assert.match(noteOf(out), /b\.js \(path contains a character the scan cannot pass\)/);
   assert.doesNotMatch(noteOf(out), /a\.js/);
@@ -229,14 +303,19 @@ test('core: an unsafe path is reported, not passed as clean', async () => {
 
 /** A workspace of recorded files whose Sigma answer the test sets; entries go to a capturing logger. */
 async function logged(names: string[], answer: (paths: string[]) => ScanResult, env: Record<string, string> = {}) {
-  const c = await covered(names, () => [], () => ({}));
+  const c = await covered(
+    names,
+    () => [],
+    () => ({}),
+  );
   const logger = captureLogger();
   const ws = { ...c.ws, env: { ...c.ws.env, ...env }, logger };
   const deps = { now: Date.now, runSigmaBatch: async (paths: string[]): Promise<ScanResult> => answer(paths) };
   return { ...c, ws, logger, deps };
 }
 
-const stopLine = (logger: ReturnType<typeof captureLogger>) => logger.messages('INFO').filter((m) => m.startsWith('Stop: '));
+const stopLine = (logger: ReturnType<typeof captureLogger>) =>
+  logger.messages('INFO').filter((m) => m.startsWith('Stop: '));
 
 test('core: an uncovered file and an unrecorded issue are WARN', async () => {
   const gap = await logged(['a.js', 'b.js', 'c.js'], (paths) => ({
@@ -245,8 +324,18 @@ test('core: an uncovered file and an unrecorded issue are WARN', async () => {
     coverage: { requested: paths.length, identified: 1, missing: paths.filter((p) => p.endsWith('c.js')), unsafe: [] },
   }));
   await decide(gap.ws, gap.deps, gap.root);
-  assert.ok(gap.logger.entries.some((e) => e.level === 'WARN' && e.msg === `${gap.files[2]} not analysed: Sigma did not scan it`));
-  assert.ok(gap.logger.entries.some((e) => e.level === 'WARN' && e.msg === `${gap.files[1]} not analysed: Sigma's file count does not confirm it was scanned`));
+  assert.ok(
+    gap.logger.entries.some(
+      (e) => e.level === 'WARN' && e.msg === `${gap.files[2]} not analysed: Sigma did not scan it`,
+    ),
+  );
+  assert.ok(
+    gap.logger.entries.some(
+      (e) =>
+        e.level === 'WARN' &&
+        e.msg === `${gap.files[1]} not analysed: Sigma's file count does not confirm it was scanned`,
+    ),
+  );
 
   const extra = await logged(['a.js', 'b.js'], (paths) => ({
     status: 'ok',
@@ -258,23 +347,45 @@ test('core: an uncovered file and an unrecorded issue are WARN', async () => {
 
   const stray = await logged(['a.js'], () => ({ status: 'ok', issues: [{ ...issue(2), file: '/elsewhere/x.js' }] }));
   await decide(stray.ws, stray.deps, stray.root);
-  assert.ok(stray.logger.entries.some((e) => e.level === 'WARN' && e.msg === 'sigma reported an issue for an unrecorded file: /elsewhere/x.js'));
+  assert.ok(
+    stray.logger.entries.some(
+      (e) => e.level === 'WARN' && e.msg === 'sigma reported an issue for an unrecorded file: /elsewhere/x.js',
+    ),
+  );
 });
 
 test('core: a failed call is WARN with the label alone, and its detail is one DEBUG entry per call', async () => {
   const seed = 'SEEDDETAIL-42';
   const err = await logged(['a.js', 'b.js'], () => ({ status: 'error', detail: `exited 3: ${seed}` }));
   const note = await decide(err.ws, err.deps, err.root);
-  assert.deepEqual(err.logger.messages('WARN').sort(), [`${err.files[0]} not analysed: Sigma error`, `${err.files[1]} not analysed: Sigma error`]);
-  assert.deepEqual(err.logger.messages('DEBUG').filter((m) => m.startsWith('sigma error:')), [`sigma error: exited 3: ${seed}`], 'once per call, not per file');
-  assert.match(noteOf(note), new RegExp(`Black Duck Sigma failed: exited 3: ${seed}`), 'the note to Claude is unchanged');
+  assert.deepEqual(err.logger.messages('WARN').sort(), [
+    `${err.files[0]} not analysed: Sigma error`,
+    `${err.files[1]} not analysed: Sigma error`,
+  ]);
+  assert.deepEqual(
+    err.logger.messages('DEBUG').filter((m) => m.startsWith('sigma error:')),
+    [`sigma error: exited 3: ${seed}`],
+    'once per call, not per file',
+  );
+  assert.match(
+    noteOf(note),
+    new RegExp(`Black Duck Sigma failed: exited 3: ${seed}`),
+    'the note to Claude is unchanged',
+  );
   assert.ok(!err.logger.entries.some((e) => e.level !== 'DEBUG' && e.msg.includes(seed)));
 
   // A crash on two files splits: each call that crashes writes its detail, and the file isolated last is not analysed.
   const crash = await logged(['a.js', 'b.js'], () => ({ status: 'crash', detail: `stack ${seed}` }));
   await decide(crash.ws, crash.deps, crash.root);
-  assert.deepEqual(crash.logger.messages('WARN').sort(), [`${crash.files[0]} not analysed: Sigma crashed`, `${crash.files[1]} not analysed: Sigma crashed`]);
-  assert.equal(crash.logger.messages('DEBUG').filter((m) => m === `sigma crash: stack ${seed}`).length, 3, 'the pair, then each file');
+  assert.deepEqual(crash.logger.messages('WARN').sort(), [
+    `${crash.files[0]} not analysed: Sigma crashed`,
+    `${crash.files[1]} not analysed: Sigma crashed`,
+  ]);
+  assert.equal(
+    crash.logger.messages('DEBUG').filter((m) => m === `sigma crash: stack ${seed}`).length,
+    3,
+    'the pair, then each file',
+  );
   assert.ok(!crash.logger.entries.some((e) => e.level !== 'DEBUG' && e.msg.includes(seed)));
 });
 
@@ -283,26 +394,56 @@ test('core: every Stop returns its numbers and writes one INFO result', async ()
   const none = await logged([], () => ({ status: 'ok', issues: [] }));
   const empty = await decide(none.ws, none.deps, none.root);
   assert.deepEqual(empty.summary, { scanned: 0, findings: 0, notAnalysed: 0, deferred: 0, capped: false });
-  assert.deepEqual(stopLine(none.logger), ['Stop: decision=allow files=0 scanned=0 findings=0 not_analysed=0 deferred=0 round=1/3']);
+  assert.deepEqual(stopLine(none.logger), [
+    'Stop: decision=allow files=0 scanned=0 findings=0 not_analysed=0 deferred=0 round=1/3',
+  ]);
 
   // Two files scanned, one with a finding: block, then allow after the fix.
-  const two = await logged(['a.js', 'b.js'], (paths) => ({ status: 'ok', issues: paths.slice(0, 1).map((p) => ({ ...issue(2), file: p })) }));
+  const two = await logged(['a.js', 'b.js'], (paths) => ({
+    status: 'ok',
+    issues: paths.slice(0, 1).map((p) => ({ ...issue(2), file: p })),
+  }));
   const blocked = await decide(two.ws, two.deps, two.root);
   assert.deepEqual(blocked.summary, { scanned: 2, findings: 1, notAnalysed: 0, deferred: 0, capped: false });
-  assert.deepEqual(stopLine(two.logger), ['Stop: decision=block files=2 scanned=2 findings=1 not_analysed=0 deferred=0 round=1/3']);
+  assert.deepEqual(stopLine(two.logger), [
+    'Stop: decision=block files=2 scanned=2 findings=1 not_analysed=0 deferred=0 round=1/3',
+  ]);
 
   // A file Sigma could not analyse counts as not analysed, and a file that waits for the install as deferred.
   const failed = await logged(['a.js'], () => ({ status: 'timeout' }));
-  assert.deepEqual((await decide(failed.ws, failed.deps, failed.root)).summary, { scanned: 0, findings: 0, notAnalysed: 1, deferred: 0, capped: false });
-  assert.deepEqual(stopLine(failed.logger), ['Stop: decision=allow files=1 scanned=0 findings=0 not_analysed=1 deferred=0 round=1/3']);
+  assert.deepEqual((await decide(failed.ws, failed.deps, failed.root)).summary, {
+    scanned: 0,
+    findings: 0,
+    notAnalysed: 1,
+    deferred: 0,
+    capped: false,
+  });
+  assert.deepEqual(stopLine(failed.logger), [
+    'Stop: decision=allow files=1 scanned=0 findings=0 not_analysed=1 deferred=0 round=1/3',
+  ]);
   const waiting = await logged(['a.js', 'b.js'], () => ({ status: 'installing' }));
-  assert.deepEqual((await decide(waiting.ws, waiting.deps, waiting.root)).summary, { scanned: 0, findings: 0, notAnalysed: 0, deferred: 2, capped: false });
-  assert.ok(waiting.logger.entries.some((e) => e.level === 'INFO' && e.msg === `${waiting.files[0]} not analysed: Sigma still installing`));
-  assert.deepEqual(stopLine(waiting.logger), ['Stop: decision=allow files=2 scanned=0 findings=0 not_analysed=0 deferred=2 round=1/3']);
+  assert.deepEqual((await decide(waiting.ws, waiting.deps, waiting.root)).summary, {
+    scanned: 0,
+    findings: 0,
+    notAnalysed: 0,
+    deferred: 2,
+    capped: false,
+  });
+  assert.ok(
+    waiting.logger.entries.some(
+      (e) => e.level === 'INFO' && e.msg === `${waiting.files[0]} not analysed: Sigma still installing`,
+    ),
+  );
+  assert.deepEqual(stopLine(waiting.logger), [
+    'Stop: decision=allow files=2 scanned=0 findings=0 not_analysed=0 deferred=2 round=1/3',
+  ]);
 });
 
 test('core: the Stop that reaches the round cap reports its numbers whether or not outcomes are tracked', async () => {
-  const finding = (paths: string[]): ScanResult => ({ status: 'ok', issues: paths.map((p) => ({ ...issue(2), file: p })) });
+  const finding = (paths: string[]): ScanResult => ({
+    status: 'ok',
+    issues: paths.map((p) => ({ ...issue(2), file: p })),
+  });
   const rounds = async (env: Record<string, string>) => {
     const c = await logged(['a.js', 'b.js'], finding, env);
     for (let i = 0; i < 3; i++) assert.ok('decision' in (await decide(c.ws, c.deps, c.root)));
@@ -313,14 +454,23 @@ test('core: the Stop that reaches the round cap reports its numbers whether or n
   // No outcome feed: the cap allows with no scan, so nothing is scanned and no finding is known.
   const off = await rounds({});
   assert.deepEqual(off.capped.summary, { scanned: 0, findings: 0, notAnalysed: 0, deferred: 0, capped: true });
-  assert.deepEqual(off.lines.slice(0, 3).map((l) => l.replace(/ files.*round=/, ' round=')), ['Stop: decision=block round=1/3', 'Stop: decision=block round=2/3', 'Stop: decision=block round=3/3']);
-  assert.equal(off.lines[3], 'Stop: decision=allow files=2 scanned=0 findings=0 not_analysed=0 deferred=0 round=3/3 cap reached');
+  assert.deepEqual(
+    off.lines.slice(0, 3).map((l) => l.replace(/ files.*round=/, ' round=')),
+    ['Stop: decision=block round=1/3', 'Stop: decision=block round=2/3', 'Stop: decision=block round=3/3'],
+  );
+  assert.equal(
+    off.lines[3],
+    'Stop: decision=allow files=2 scanned=0 findings=0 not_analysed=0 deferred=0 round=3/3 cap reached',
+  );
 
   // With the feed the cap makes one last scan, so its files and findings are counted.
   const feed = join(mkdtempSync(join(tmpdir(), 'bd-core-feed-')), 'outcomes.jsonl');
   const on = await rounds({ BLACKDUCK_SAST_OUTCOMES_FILE: feed });
   assert.deepEqual(on.capped.summary, { scanned: 2, findings: 2, notAnalysed: 0, deferred: 0, capped: true });
-  assert.equal(on.lines[3], 'Stop: decision=allow files=2 scanned=2 findings=2 not_analysed=0 deferred=0 round=3/3 cap reached');
+  assert.equal(
+    on.lines[3],
+    'Stop: decision=allow files=2 scanned=2 findings=2 not_analysed=0 deferred=0 round=3/3 cap reached',
+  );
 });
 
 test('openWorkspace defaults base to the state root', () => {
