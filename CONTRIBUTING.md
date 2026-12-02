@@ -286,8 +286,6 @@ Run `npm run format` to format the hook's TypeScript (`plugins/blackduck/scripts
 
 Settings are in `biome.json`. `noNonNullAssertion` is disabled because tests use assertions for expected values and production uses follow earlier checks or indexing.
 
-To exclude the one-time reformat from `git blame`, run `git config blame.ignoreRevsFile .git-blame-ignore-revs`.
-
 ## Quick Reference Commands
 
 ```bash
