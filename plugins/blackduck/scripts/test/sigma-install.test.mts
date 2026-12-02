@@ -110,7 +110,10 @@ function link(fx: { env: Env; root: string }) {
   writeFileSync(join(dir, 'polaris-init-state.json'), JSON.stringify(LINK));
 }
 
-const records = (env: Env) => JSON.parse(readFileSync(recordPath(env), 'utf8'));
+const records = (
+  env: Env,
+): Record<string, { path?: string; version?: string; default?: boolean; failed: { detail: string } }> =>
+  JSON.parse(readFileSync(recordPath(env), 'utf8'));
 
 test('sigma-install: readScanLink finds the MCP link file by real path and builds the bdagent_ branch', async () => {
   const home = scratch('bd-link-home-');
@@ -295,7 +298,7 @@ test('sigma-install: the detached install child returns at once and writes the r
   assert.equal(existsSync(recordPath(fx.env)), false);
   const deadline = Date.now() + 20_000;
   while (!existsSync(recordPath(fx.env)) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
-  assert.ok(Object.values(records(fx.env)).some((r: any) => r.path === fx.sigma));
+  assert.ok(Object.values(records(fx.env)).some((r) => r.path === fx.sigma));
 });
 
 test('sigma-install: resolveSigma honours BLACKDUCK_SIGMA_PATH without installing', async () => {
@@ -343,7 +346,7 @@ test('sigma-install: resolveSigma falls back to the recorded Sigma when the inst
   );
   assert.match(fx.logger.text(), /^DEBUG Sigma install failure detail: ERROR: Adapter failed$/m);
   assert.ok(
-    Object.values(records(fx.env)).some((r: any) => r.path === fx.sigma),
+    Object.values(records(fx.env)).some((r) => r.path === fx.sigma),
     'record kept',
   );
   assert.equal(readCalls(failing.calls).length, 2);
@@ -508,7 +511,7 @@ test('sigma-install: an install is accepted only on exit 0 with an existing Sigm
   const key = recordKey('https://polaris.example', { ...LINK, branchName: '' });
   for (const linked of [true, false]) {
     const name = linked ? 'linked' : 'unlinked';
-    const stored = (fx: Fixture) => Object.values(records(fx.env)).some((r: any) => r.path !== undefined);
+    const stored = (fx: Fixture) => Object.values(records(fx.env)).some((r) => r.path !== undefined);
 
     const exit2 = setup({ link: linked, code: 2 });
     const a = await installSigma(exit2.env, exit2.root);

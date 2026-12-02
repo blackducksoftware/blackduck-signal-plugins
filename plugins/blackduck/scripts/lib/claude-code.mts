@@ -367,7 +367,7 @@ async function onEditWrite(input: HookInput, deps: HookDeps, logger: Logger): Pr
     }
   }
 
-  let ranges;
+  let ranges: Range[];
   if (tool === 'Write') {
     ranges = rangesForWrite(args.content ?? '');
   } else {

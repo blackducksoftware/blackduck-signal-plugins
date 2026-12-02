@@ -130,7 +130,7 @@ test('sigma: runSigmaBatch makes no call for an empty list', async () => {
 
 test('sigma: runSigmaBatch keeps unsafe paths out of the call', async () => {
   const fx = scanFixture({ result: fixtureText('clean.json'), console: fixtureText('sigma-stdout-missing.txt') });
-  const unsafe = ['/work/q"uote.js', '/work/back\\slash.js', '/work/${x}.js', '/work/new\nline.js'];
+  const unsafe = ['/work/q"uote.js', '/work/back\\slash.js', `/work/\${x}.js`, '/work/new\nline.js'];
   const res = await runSigmaBatch(['/work/ok.js', ...unsafe], { env: fx.env });
   assert.equal(res.status, 'ok');
   assert.equal(input(fx.bridge.calls).sigma.args, '--make-paths-absolute "/work/ok.js"');

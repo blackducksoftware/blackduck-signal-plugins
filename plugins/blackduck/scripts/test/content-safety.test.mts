@@ -203,15 +203,14 @@ test('content safety: seeded credentials, code and prompt text stay out of INFO,
   bridge({
     code: 1,
     out: '{"data":{}}',
-    stdout:
-      [
-        `GET https://dl.example/sigma?Signature=${CRED}`,
-        `polaris.accessToken = ****${CRED}`,
-        `ERROR install ${CRED} ${CODE}`,
-        `token ${ENVCRED}`,
-        `code ${CODE}`,
-        'Adapter failed',
-      ].join('\n') + '\n',
+    stdout: `${[
+      `GET https://dl.example/sigma?Signature=${CRED}`,
+      `polaris.accessToken = ****${CRED}`,
+      `ERROR install ${CRED} ${CODE}`,
+      `token ${ENVCRED}`,
+      `code ${CODE}`,
+      'Adapter failed',
+    ].join('\n')}\n`,
   });
   const install = spawnSync(
     process.execPath,

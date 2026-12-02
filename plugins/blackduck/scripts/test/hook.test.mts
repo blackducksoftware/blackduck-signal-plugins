@@ -1094,9 +1094,10 @@ test('Edit and Write without a patch fall back to content search', async () => {
   // A reshaped patch takes the same fallback, logs why, and never throws or writes to stderr.
   const stderr: string[] = [];
   const write = process.stderr.write;
-  process.stderr.write = ((chunk: string | Uint8Array) => (
-    stderr.push(String(chunk)), true
-  )) as typeof process.stderr.write;
+  process.stderr.write = ((chunk: string | Uint8Array) => {
+    stderr.push(String(chunk));
+    return true;
+  }) as typeof process.stderr.write;
   try {
     for (const structuredPatch of [
       [{ oldStart: 1, newStart: 1 }],
@@ -1129,8 +1130,7 @@ test('Edit and Write without a patch fall back to content search', async () => {
 import { recordKey, recordPath, scanLinkPath } from '../lib/sigma-install.mts';
 import { scanFixture } from './fake-bridge.mts';
 
-const CONSOLE =
-  '"${sigma.execution.path}" analyze\nSigma version : 2026.9.1\n\nIdentified\n\n│File Type │Occurrences│\n├──────────┼───────────┤\n│JavaScript│          1│\n\n\nFound 1 issues in 1 second\n';
+const CONSOLE = `"\${sigma.execution.path}" analyze\nSigma version : 2026.9.1\n\nIdentified\n\n│File Type │Occurrences│\n├──────────┼───────────┤\n│JavaScript│          1│\n\n\nFound 1 issues in 1 second\n`;
 
 /** The default runSigmaBatch, scanning `t.file` through a fake Bridge that reports one finding on line 2. */
 function bridged(t: Harness) {

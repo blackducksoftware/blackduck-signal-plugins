@@ -209,9 +209,10 @@ test('outside git, Bash changes only dependency files and Edit is unchanged', as
   const file = join(c.root, 'app.js');
   const stderr: string[] = [];
   const write = process.stderr.write;
-  process.stderr.write = ((chunk: string | Uint8Array) => (
-    stderr.push(String(chunk)), true
-  )) as typeof process.stderr.write;
+  process.stderr.write = ((chunk: string | Uint8Array) => {
+    stderr.push(String(chunk));
+    return true;
+  }) as typeof process.stderr.write;
   try {
     await handle(pre(c.root), c.deps);
     writeFileSync(file, 'line1\nchanged\nline3\nline4\n');
@@ -355,9 +356,10 @@ test('in-repo git failures are reported at Stop', async () => {
   const n = setup({ repo: false });
   const stderr: string[] = [];
   const write = process.stderr.write;
-  process.stderr.write = ((chunk: string | Uint8Array) => (
-    stderr.push(String(chunk)), true
-  )) as typeof process.stderr.write;
+  process.stderr.write = ((chunk: string | Uint8Array) => {
+    stderr.push(String(chunk));
+    return true;
+  }) as typeof process.stderr.write;
   try {
     await handle(pre(n.root), n.deps);
     writeFileSync(join(n.root, 'app.js'), 'line1\nchanged\nline3\nline4\n');

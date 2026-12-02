@@ -133,7 +133,13 @@ test('a record written during the scan survives an allowing Stop', async () => {
   };
   const allowed = await decide(
     ws,
-    { now: Date.now, runSigmaBatch: async () => (await midScan(), { status: 'ok', issues: [] }) },
+    {
+      now: Date.now,
+      runSigmaBatch: async () => {
+        await midScan();
+        return { status: 'ok', issues: [] };
+      },
+    },
     root,
   );
   assert.ok('notes' in allowed);
@@ -158,7 +164,13 @@ test('a record written during the scan survives an allowing Stop', async () => {
   };
   await decide(
     ws2,
-    { now: Date.now, runSigmaBatch: async () => (await midScan(), { status: 'ok', issues: [] }) },
+    {
+      now: Date.now,
+      runSigmaBatch: async () => {
+        await midScan();
+        return { status: 'ok', issues: [] };
+      },
+    },
     root2,
   );
   assert.deepEqual(await rangesOf(ws2, file2), [

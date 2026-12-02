@@ -233,8 +233,7 @@ setTimeout(() => { clearInterval(timer); rmSync(lock, { force: true }); }, 2000)
   const started = lines.findIndex((l) => l.msg === 'turn 1 started (prompt p1)');
   const timeout = lines.findIndex(
     (l) =>
-      l.level === 'WARN' &&
-      new RegExp(`^lock timeout on .*/sessions/[0-9a-f]{16}\\.json after \\d+ ms; ran unlocked$`).test(l.msg),
+      l.level === 'WARN' && /^lock timeout on .*\/sessions\/[0-9a-f]{16}\.json after \d+ ms; ran unlocked$/.test(l.msg),
   );
   assert.ok(started >= 0 && timeout > started, 'the timeout WARN follows the turn start');
   assert.equal(lines[timeout]!.turn, '1');

@@ -8,13 +8,13 @@ import type { Scannability } from './types.mts';
  * names every issue by its real path.
  */
 export async function classify(file: string): Promise<Scannability> {
-  let realPath;
+  let realPath: string;
   try {
     realPath = await realpath(file);
   } catch {
     return { scannable: false, reason: 'missing' };
   }
-  let info;
+  let info: Awaited<ReturnType<typeof stat>>;
   try {
     info = await stat(realPath);
     await access(realPath, constants.R_OK);

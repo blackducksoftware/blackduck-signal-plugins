@@ -13,9 +13,9 @@ const STAGE = 'sigma-execution';
 /** The first version that appends no directory to the scan when `project.directory` is unset. */
 export const MIN_SIGMA_EXECUTION = '0.0.13';
 
-// `result` is Sigma's JSON output; unchecked, so it is validated below.
-export function parseResult(result: any): Issue[] {
-  const issues = result?.issues?.issues;
+// `result` is Sigma's JSON output; the issues list is checked below.
+export function parseResult(result: unknown): Issue[] {
+  const issues = (result as { issues?: { issues?: unknown } } | null)?.issues?.issues;
   if (!Array.isArray(issues)) {
     throw new Error('Unexpected sigma output: missing issues.issues');
   }
@@ -192,12 +192,14 @@ export async function runSigmaBatch(paths: string[], opts: SigmaBatchOptions = {
       timeoutMs: scanTimeoutMs,
       scratchRoot: stateRoot(env),
       log: (m) => logger.debug(`Sigma ${m}`),
-      readHome: async (home) => void (output = await readConsole(home)),
+      readHome: async (home) => {
+        output = await readConsole(home);
+      },
     });
     // Sigma's own output is the one place code may appear, and only here at DEBUG.
     await logger.debug(`Sigma console stdout:\n${output.stdout || '(none)'}`, { raw: true });
     if (output.stderr) await logger.debug(`Sigma console stderr:\n${output.stderr}`, { raw: true });
-    const exitCode = run.out?.data?.sigma?.exitCode;
+    const exitCode = (run.out as { data?: { sigma?: { exitCode?: unknown } } } | null)?.data?.sigma?.exitCode;
     const ran: Ran = { bridgeExit: run.exit, sigmaExit: exitCode };
     if (run.timedOut) return finish({ status: 'timeout' }, ran);
 
@@ -217,7 +219,7 @@ export async function runSigmaBatch(paths: string[], opts: SigmaBatchOptions = {
       );
     }
 
-    let raw;
+    let raw: string;
     try {
       raw = await readFile(resultFile, 'utf8');
     } catch {

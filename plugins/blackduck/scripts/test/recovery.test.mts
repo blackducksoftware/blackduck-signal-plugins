@@ -12,7 +12,6 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { handle } from '../sast-hook.mts';
 import { bashDir, listEdits, listFailures, scopeKey, storeDir, writeEditUnlocked } from '../lib/state.mts';
 import { logEnv } from './helpers/log-env.mts';
@@ -279,7 +278,7 @@ test('a Post and a Stop record a racing window once in every order', async () =>
     await handle(pre(c, 'T1'), c.deps);
     append(c, 'app.js', 'r1\nr2\n');
 
-    let out;
+    let out: Awaited<ReturnType<typeof handle>>;
     if (order === 'stop first') {
       out = await handle(stop(c), c.deps);
       await handle(post(c, 'T1'), c.deps);

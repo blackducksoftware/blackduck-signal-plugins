@@ -55,7 +55,7 @@ function history(dir: string, base: string): string {
 
 /** The `<stamp>` a file rotated at `ms` would carry. */
 const stampAt = (ms: number) =>
-  new Date(ms).toISOString().replace(/[-:]/g, '').replace('T', '-').replace('.', '-').replace('Z', '') + '-1-abcd';
+  `${new Date(ms).toISOString().replace(/[-:]/g, '').replace('T', '-').replace('.', '-').replace('Z', '')}-1-abcd`;
 
 test('log: log set folders sit under the Black Duck home and are named from server, application and project', () => {
   const named: LogSet = { kind: 'project', server: 'https://a.example', application: 'My App', project: 'a/b' };
@@ -267,7 +267,7 @@ test('log: an entry larger than the rotation size goes whole to a file of its ow
   const env = envFor(h);
   const dir = setDir(env, NONE);
   mkdirSync(dir, { recursive: true });
-  const existing = 'y'.repeat(299) + '\n';
+  const existing = `${'y'.repeat(299)}\n`;
   writeFileSync(join(dir, 'hook.log'), existing);
   const log = createLogger(env, NONE, {}, { rotateBytes: 1024, settleMs: 0 });
   const big = Array.from({ length: 50 }, (_, i) => `row${i} ${'z'.repeat(100)}`).join('\n');
@@ -456,7 +456,7 @@ test('log: no failure to write, rotate or compress reaches the caller', async (t
     const leftover = join(dir, 'hook.20000101-000000-000-1-abcd.log.1.gzipping');
     mkdirSync(leftover);
     utimesSync(leftover, new Date(0), new Date(0));
-    writeFileSync(join(dir, 'hook.log'), 'v'.repeat(189) + '\n');
+    writeFileSync(join(dir, 'hook.log'), `${'v'.repeat(189)}\n`);
     const log = createLogger(envFor(h), NONE, {}, { rotateBytes: 200, settleMs: 0 });
     await log.info(`entry 0 ${'w'.repeat(60)}`);
     assert.ok(statSync(join(dir, 'hook.log')).size > 200, 'the failed rotation left the entry in the live file');

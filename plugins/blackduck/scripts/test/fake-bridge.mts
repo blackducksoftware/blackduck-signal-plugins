@@ -56,7 +56,20 @@ setTimeout(() => {
   return { path, calls };
 }
 
-export const readCalls = (calls: string): any[] =>
+type BridgeCall = {
+  argv: string[];
+  start: number;
+  end: number;
+  token: string | null;
+  polarisToken: string | null;
+  cache: string | null;
+  input: string;
+  bridgeKeys: string[];
+  inputMode: number;
+  home: string;
+};
+
+export const readCalls = (calls: string): BridgeCall[] =>
   existsSync(calls)
     ? readFileSync(calls, 'utf8')
         .trim()

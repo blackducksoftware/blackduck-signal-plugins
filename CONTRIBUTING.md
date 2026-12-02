@@ -284,7 +284,7 @@ If Claude Code CLI validation fails, the entire pipeline fails - ensuring only w
 
 Run `npm run format` to format the hook's TypeScript (`plugins/blackduck/scripts/**/*.mts`) with Biome. Run `npm run format:check` to list files needing formatting without changing them, and `npm run lint` to check for lint findings, including warnings. Run both checks before committing; the pipeline does not run them.
 
-Settings are in `biome.json`. `noNonNullAssertion` is disabled because tests use assertions for expected values and production uses follow earlier checks or indexing. Suppress an individual finding with `// biome-ignore <rule>: <reason>`.
+Settings are in `biome.json`. `noNonNullAssertion` is disabled because tests use assertions for expected values and production uses follow earlier checks or indexing.
 
 To exclude the one-time reformat from `git blame`, run `git config blame.ignoreRevsFile .git-blame-ignore-revs`.
 

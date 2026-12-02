@@ -146,7 +146,10 @@ const repoCache = new WeakMap<Workspace, Promise<boolean>>();
 export function usesGit(ws: Workspace): Promise<boolean> {
   if (!ws.git) return Promise.resolve(false);
   let known = repoCache.get(ws);
-  if (!known) repoCache.set(ws, (known = isGitWorkspace(ws.root)));
+  if (!known) {
+    known = isGitWorkspace(ws.root);
+    repoCache.set(ws, known);
+  }
   return known;
 }
 

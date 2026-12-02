@@ -88,7 +88,7 @@ export async function checkStateRoot(base: string, opts: { chmod?: boolean } = {
 }
 
 // Parsed file contents; unchecked, callers validate the shape.
-const readJson = async (path: string): Promise<any> => {
+const readJson = async (path: string): Promise<unknown> => {
   try {
     return JSON.parse(await readFile(path, 'utf8'));
   } catch {
@@ -99,7 +99,10 @@ const readJson = async (path: string): Promise<any> => {
 export const editPath = (workspace: string, file: string, base: string) =>
   join(editsDir(workspace, base), `${sha(file).slice(0, 16)}.json`);
 
-const isRecord = (r: any): r is EditRecord => r && typeof r.file === 'string' && Array.isArray(r.ranges);
+const isRecord = (r: unknown): r is EditRecord => {
+  const record = r as Partial<EditRecord> | null;
+  return Boolean(record && typeof record.file === 'string' && Array.isArray(record.ranges));
+};
 
 // ---- unlocked bodies: callers already hold the record's lock ----
 
@@ -221,7 +224,7 @@ export function removeIfUnchanged(
 }
 
 export async function listEdits(workspace: string, base: string): Promise<EditRecord[]> {
-  let names;
+  let names: string[];
   try {
     names = await readdir(editsDir(workspace, base));
   } catch {
@@ -302,7 +305,7 @@ export async function recordManifest(workspace: string, file: string, base: stri
 }
 
 export async function listManifests(workspace: string, base: string): Promise<string[]> {
-  let names;
+  let names: string[];
   try {
     names = await readdir(manifestsDir(workspace, base));
   } catch {
@@ -310,7 +313,7 @@ export async function listManifests(workspace: string, base: string): Promise<st
   }
   const files: string[] = [];
   for (const name of names.filter((n) => n.endsWith('.json'))) {
-    const manifest = await readJson(join(manifestsDir(workspace, base), name));
+    const manifest = (await readJson(join(manifestsDir(workspace, base), name))) as { file?: unknown } | null;
     if (typeof manifest?.file === 'string') files.push(manifest.file);
   }
   return files.sort();
@@ -333,7 +336,7 @@ export async function recordFailure(workspace: string, failure: WorkspaceFailure
 }
 
 export async function listFailures(workspace: string, base: string): Promise<WorkspaceFailure[]> {
-  let names;
+  let names: string[];
   try {
     names = await readdir(failuresDir(workspace, base));
   } catch {
@@ -341,7 +344,7 @@ export async function listFailures(workspace: string, base: string): Promise<Wor
   }
   const failures: WorkspaceFailure[] = [];
   for (const name of names.filter((n) => n.endsWith('.json')).sort()) {
-    const f = await readJson(join(failuresDir(workspace, base), name));
+    const f = (await readJson(join(failuresDir(workspace, base), name))) as { detail?: unknown; root?: unknown } | null;
     if (typeof f?.detail === 'string') failures.push({ name, root: String(f.root ?? ''), detail: f.detail });
   }
   return failures;
@@ -365,8 +368,10 @@ export async function saveBashPre(dir: string, pre: WindowPre): Promise<void> {
   await writeAtomic(join(dir, 'pre.json'), JSON.stringify(pre));
 }
 
-const validPre = (pre: any): pre is WindowPre =>
-  typeof pre?.root === 'string' && (pre.tree === null || typeof pre.tree === 'string');
+const validPre = (value: unknown): value is WindowPre => {
+  const pre = value as Partial<WindowPre> | null;
+  return typeof pre?.root === 'string' && (pre.tree === null || typeof pre.tree === 'string');
+};
 
 // Null when absent or malformed. The folder is left for the caller to discard.
 export async function takeBashPre(dir: string): Promise<WindowPre | null> {
@@ -415,7 +420,7 @@ export async function updateBashPre(
 
 /** Every command window on disk, with the age of its before-state. Windows of any session and root. */
 export async function listWindows(base: string): Promise<Array<{ dir: string; pre: WindowPre; ageMs: number }>> {
-  let names;
+  let names: string[];
   try {
     names = await readdir(base);
   } catch {
@@ -457,7 +462,7 @@ export function resetStopCycles(workspace: string, base: string, logger?: LockLo
 // Issues shown to Claude and awaiting an outcome (see tracking.mts). Lives and dies with the session folder.
 export async function loadTracked(workspace: string, base: string): Promise<Tracked> {
   const tracked = await readJson(trackedFile(workspace, base));
-  return tracked && typeof tracked === 'object' && !Array.isArray(tracked) ? tracked : {};
+  return tracked && typeof tracked === 'object' && !Array.isArray(tracked) ? (tracked as Tracked) : {};
 }
 
 export async function saveTracked(workspace: string, tracked: Tracked, base: string): Promise<void> {
@@ -500,7 +505,7 @@ const mtimeMs = (path: string) =>
 
 // Removes the hook's own entries (by STATE_PREFIXES) untouched for maxAgeMs: abandoned by crashed or finished sessions. Anything else in the root is kept.
 export async function pruneStale(maxAgeMs: number, base: string): Promise<void> {
-  let names;
+  let names: string[];
   try {
     names = await readdir(base);
   } catch {

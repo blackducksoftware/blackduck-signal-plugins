@@ -441,7 +441,13 @@ test('SessionStart names the Polaris default recommended Sigma for an unlinked w
   const start: HookInput = { hook_event_name: 'SessionStart', cwd: c.root, session_id: SESSION, source: 'startup' };
   const sentence = `${DEFAULT_SENTENCE} 2026.9.1. Run /scan to link it.`;
   let started = 0;
-  const base = { ...c.deps, startInstall: () => void (started += 1), sigmaNote: async () => sentence };
+  const base = {
+    ...c.deps,
+    startInstall: () => {
+      started += 1;
+    },
+    sigmaNote: async () => sentence,
+  };
   assert.equal((await handle(start, base)).systemMessage, `${SESSION_BANNER} ${sentence} ${GIT_SCAN_OFF}`);
   const git = setup();
   const gitStart: HookInput = { ...start, cwd: git.root };

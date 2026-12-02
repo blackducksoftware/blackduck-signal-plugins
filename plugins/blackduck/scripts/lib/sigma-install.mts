@@ -190,7 +190,8 @@ async function sigmaVersion(path: string, env: Env): Promise<string> {
 
 /** The Sigma a finished run installed, or null: exit 0, not timed out, and a path that names a file. */
 async function installedSigma(run: StageRun, env: Env): Promise<{ path: string; version: string } | null> {
-  const path = run.out?.data?.sigma?.execution?.path;
+  const path = (run.out as { data?: { sigma?: { execution?: { path?: unknown } } } } | null)?.data?.sigma?.execution
+    ?.path;
   if (run.exit !== 0 || run.timedOut || typeof path !== 'string' || !(await isFile(path))) return null;
   return { path, version: await sigmaVersion(path, env) };
 }

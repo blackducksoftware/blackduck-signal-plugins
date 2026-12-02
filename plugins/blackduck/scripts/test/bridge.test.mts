@@ -16,11 +16,11 @@ import { fakeBridge, readCalls } from './fake-bridge.mts';
 
 const scratch = (prefix: string) => realpathSync(mkdtempSync(join(tmpdir(), prefix)));
 
-test('bridge: blackduckHome honours BLACKDUCK_HOME and ignores blank and ${…} values', () => {
+test(`bridge: blackduckHome honours BLACKDUCK_HOME and ignores blank and \${…} values`, () => {
   assert.equal(mcpHome({ BLACKDUCK_HOME: '/x' }), '/x/mcp');
   assert.equal(mcpHome({ BLACKDUCK_HOME: ' /x ' }), '/x/mcp');
   const fallback = join(homedir(), '.blackduck', 'mcp');
-  for (const v of [undefined, '', '  ', '${user_config.blackduck_home}']) {
+  for (const v of [undefined, '', '  ', `\${user_config.blackduck_home}`]) {
     assert.equal(mcpHome({ BLACKDUCK_HOME: v }), fallback, String(v));
   }
   assert.equal(blackduckHome({}), join(homedir(), '.blackduck'));
@@ -90,6 +90,7 @@ test('bridge: runStage passes the token only in the environment and removes its 
     assert.equal(run.stdout, 'hello');
     assert.deepEqual(run.out, { data: { sigma: { exitCode: 0 } } });
     const call = readCalls(bridge.calls).at(-1);
+    assert.ok(call);
     assert.equal(call.token, token);
     assert.equal(call.polarisToken, null, 'POLARIS_ACCESS_TOKEN is not passed on');
     assert.equal(call.cache, '/cache');
@@ -122,12 +123,14 @@ test('bridge: runStage drops every inherited BRIDGE_ key, in any letter case', a
     { env: inherited, timeoutMs: 10_000, scratchRoot, secretEnv: { BRIDGE_polaris_accessToken: token } },
   );
   const install = readCalls(bridge.calls).at(-1);
+  assert.ok(install);
   assert.deepEqual(install.bridgeKeys, ['BRIDGE_CACHE_DIR', 'BRIDGE_polaris_accessToken']);
   assert.equal(install.token, token);
   assert.equal(install.polarisToken, null);
 
   await runStage(bridge.path, 's@1', {}, { env: inherited, timeoutMs: 10_000, scratchRoot });
   const scan = readCalls(bridge.calls).at(-1);
+  assert.ok(scan);
   assert.deepEqual(scan.bridgeKeys, ['BRIDGE_CACHE_DIR']);
   assert.equal(scan.token, null);
 });
@@ -152,6 +155,7 @@ test('bridge: runStage makes its folder under scratchRoot and removes it', async
     const run = await runStage(bridge.path, 's@1', {}, { env: {}, timeoutMs: 10_000, scratchRoot });
     assert.equal(run.exit, code);
     const call = readCalls(bridge.calls).at(-1);
+    assert.ok(call);
     const folder = dirname(call.home);
     assert.equal(dirname(folder), scratchRoot);
     assert.ok(basename(folder).startsWith('tmp-'));

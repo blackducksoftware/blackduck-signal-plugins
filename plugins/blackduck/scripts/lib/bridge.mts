@@ -103,7 +103,7 @@ export async function requireWorkflow(
   return { stage };
 }
 
-export type StageRun = { exit: number | null; timedOut: boolean; stdout: string; stderr: string; out: any };
+export type StageRun = { exit: number | null; timedOut: boolean; stdout: string; stderr: string; out: unknown };
 
 export type StageOptions = {
   env: Env;

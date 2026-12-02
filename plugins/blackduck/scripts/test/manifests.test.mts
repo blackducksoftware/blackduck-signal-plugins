@@ -276,7 +276,7 @@ test('the tree walk skips virtualenv and cache folders', async () => {
   const paths = Object.keys(manifests);
   for (const dir of skipped) {
     assert.equal(
-      paths.some((p) => p.startsWith(join(t.cwd, dir) + '/')),
+      paths.some((p) => p.startsWith(`${join(t.cwd, dir)}/`)),
       false,
       dir,
     );

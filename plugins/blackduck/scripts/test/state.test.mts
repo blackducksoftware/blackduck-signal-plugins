@@ -280,7 +280,7 @@ test('moveEdit returns false and writes nothing when the old path has no record'
 
 // ---- locks ----
 import { spawn } from 'node:child_process';
-import { readFileSync as readText, statSync, writeFileSync as writeText, mkdirSync as makeDir } from 'node:fs';
+import { statSync, writeFileSync as writeText, mkdirSync as makeDir } from 'node:fs';
 import { withLock } from '../lib/lock.mts';
 import { editPath, moveEdit as moveRecord, recordChange, updateTracked } from '../lib/state.mts';
 
@@ -422,7 +422,17 @@ test('lock: a stale lock that cannot be removed is waited on like a held one, th
     const logger = captureLogger();
     let runs = 0;
     const started = Date.now();
-    assert.equal(await withLock(path, async () => ((runs += 1), 'ran'), { timeoutMs: 300, logger }), 'ran');
+    assert.equal(
+      await withLock(
+        path,
+        async () => {
+          runs += 1;
+          return 'ran';
+        },
+        { timeoutMs: 300, logger },
+      ),
+      'ran',
+    );
     assert.ok(Date.now() - started < 300 + 1000, `${Date.now() - started} ms`);
     assert.equal(runs, 1);
     assert.equal(logger.messages('WARN').length, 1);
@@ -468,10 +478,16 @@ test('lock: a stale lock that cannot be removed is waited on like a held one, th
   utimesSync(`${removable}.lock`, old, old);
   const logger = captureLogger();
   let lockedDuring = false;
-  await withLock(removable, async () => void (lockedDuring = existsSync(`${removable}.lock`)), {
-    timeoutMs: 300,
-    logger,
-  });
+  await withLock(
+    removable,
+    async () => {
+      lockedDuring = existsSync(`${removable}.lock`);
+    },
+    {
+      timeoutMs: 300,
+      logger,
+    },
+  );
   assert.ok(lockedDuring, 'the lock exists while the work runs');
   assert.equal(existsSync(`${removable}.lock`), false);
   assert.ok(logger.messages('DEBUG').includes(`stale lock taken over on ${removable}`));
@@ -486,7 +502,7 @@ test('updateTracked is a locked load-modify-save', async () => {
 test('stateRoot resolves under the Black Duck home', () => {
   assert.equal(stateRoot({ BLACKDUCK_HOME: '/h' }), join('/h', 'hook', 'state'));
   const fallback = join(homedir(), '.blackduck', 'hook', 'state');
-  for (const v of [undefined, '', '  ', '${user_config.blackduck_home}'])
+  for (const v of [undefined, '', '  ', `\${user_config.blackduck_home}`])
     assert.equal(stateRoot({ BLACKDUCK_HOME: v }), fallback, String(v));
 });
 
