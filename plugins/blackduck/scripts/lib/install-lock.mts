@@ -35,7 +35,8 @@ export async function snapshot(lock: string): Promise<LockSnapshot | null> {
   }
 }
 
-const sameFile = (a: { dev: bigint; ino: bigint }, b: { dev: bigint; ino: bigint }) => a.dev === b.dev && a.ino === b.ino;
+const sameFile = (a: { dev: bigint; ino: bigint }, b: { dev: bigint; ino: bigint }) =>
+  a.dev === b.dev && a.ino === b.ino;
 
 /** Stale when the holder's process is dead or the file is older than `maxAgeMs`. */
 function judge(snap: LockSnapshot, maxAgeMs: number): boolean {
@@ -44,7 +45,8 @@ function judge(snap: LockSnapshot, maxAgeMs: number): boolean {
   try {
     const doc = JSON.parse(snap.content);
     pid = doc.pid;
-    if (typeof doc.startedAt === 'string' && !Number.isNaN(Date.parse(doc.startedAt))) startedAt = Date.parse(doc.startedAt);
+    if (typeof doc.startedAt === 'string' && !Number.isNaN(Date.parse(doc.startedAt)))
+      startedAt = Date.parse(doc.startedAt);
   } catch {
     // A half-written lock: judge it by age alone.
   }
@@ -68,7 +70,10 @@ async function sweepAside(lock: string, maxAgeMs: number): Promise<void> {
   const names = await readdir(dirname(lock)).catch(() => [] as string[]);
   for (const name of names.filter((n) => n.startsWith(prefix))) {
     const file = join(dirname(lock), name);
-    const mtime = await stat(file).then((s) => s.mtimeMs, () => null);
+    const mtime = await stat(file).then(
+      (s) => s.mtimeMs,
+      () => null,
+    );
     if (mtime !== null && Date.now() - mtime > maxAgeMs) await rm(file, { force: true }).catch(() => {});
   }
 }
@@ -97,7 +102,12 @@ async function takeGuard(lock: string): Promise<Guard | null> {
     const old = await snapshot(path);
     if (old && judge(old, GUARD_MAX_AGE_MS)) {
       const moved = aside(path);
-      if (await rename(path, moved).then(() => true, () => false)) {
+      if (
+        await rename(path, moved).then(
+          () => true,
+          () => false,
+        )
+      ) {
         const st = await stat(moved, { bigint: true }).catch(() => null);
         if (st && sameFile(st, old)) await rm(moved, { force: true }).catch(() => {});
       }
@@ -111,7 +121,11 @@ async function takeGuard(lock: string): Promise<Guard | null> {
  * guard so two waiters cannot remove each other's new lock. `taken`: the path is free; `not-stale`: the lock
  * changed or went; `busy`: another waiter holds the guard, or a lock this call had not checked was moved aside.
  */
-export async function takeOverStale(lock: string, snap: LockSnapshot, maxAgeMs: number = MAX_AGE_MS): Promise<'taken' | 'not-stale' | 'busy'> {
+export async function takeOverStale(
+  lock: string,
+  snap: LockSnapshot,
+  maxAgeMs: number = MAX_AGE_MS,
+): Promise<'taken' | 'not-stale' | 'busy'> {
   const guard = await takeGuard(lock);
   if (!guard) return 'busy';
   try {
@@ -187,7 +201,11 @@ export async function withInstallLock<T>(
     } catch (err) {
       // `summary` is the reason without the error's own text, which is free text a log must not carry above DEBUG.
       if ((err as NodeJS.ErrnoException).code !== 'EEXIST') {
-        return { locked: false, reason: `cannot create ${lock}: ${(err as Error).message}`, summary: `cannot create ${lock}` };
+        return {
+          locked: false,
+          reason: `cannot create ${lock}: ${(err as Error).message}`,
+          summary: `cannot create ${lock}`,
+        };
       }
     }
     const snap = await snapshot(lock);
@@ -196,7 +214,8 @@ export async function withInstallLock<T>(
       const taken = await takeOverStale(lock, snap, maxAgeMs);
       if (taken === 'taken' || (taken === 'not-stale' && Date.now() < deadline)) continue;
     }
-    if (Date.now() >= deadline) return { locked: false, reason: `timed out waiting for ${lock}`, summary: `timed out waiting for ${lock}` };
+    if (Date.now() >= deadline)
+      return { locked: false, reason: `timed out waiting for ${lock}`, summary: `timed out waiting for ${lock}` };
     await sleep(opts.pollMs ?? POLL_MS);
   }
   try {

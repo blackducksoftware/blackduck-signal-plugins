@@ -66,7 +66,10 @@ test('overlaps is true when an issue range touches an edited range', () => {
 });
 
 test('overlaps is false when the issue is outside every edited range', () => {
-  const ranges = [{ start: 10, end: 12 }, { start: 20, end: 22 }];
+  const ranges = [
+    { start: 10, end: 12 },
+    { start: 20, end: 22 },
+  ];
   assert.equal(overlaps({ startLine: 13, endLine: 19 }, ranges), false);
   assert.equal(overlaps({ startLine: 1, endLine: 9 }, ranges), false);
   assert.equal(overlaps({ startLine: 1, endLine: 5 }, []), false);
@@ -77,10 +80,19 @@ test('shiftRanges moves, keeps and drops lines', () => {
   const insertAt10 = { oldStart: 9, oldLines: 0, newStart: 10, newLines: 10 };
   assert.deepEqual(shiftRanges([r(50, 52)], [insertAt10]), [r(60, 62)]);
   assert.deepEqual(shiftRanges([r(50, 52)], [{ oldStart: 60, oldLines: 0, newStart: 61, newLines: 10 }]), [r(50, 52)]);
-  assert.deepEqual(shiftRanges([r(50, 52)], [{ oldStart: 51, oldLines: 1, newStart: 51, newLines: 1 }]), [r(50, 50), r(52, 52)]);
-  assert.deepEqual(shiftRanges([r(50, 52)], [insertAt10, { oldStart: 51, oldLines: 1, newStart: 61, newLines: 1 }]), [r(60, 60), r(62, 62)]);
+  assert.deepEqual(shiftRanges([r(50, 52)], [{ oldStart: 51, oldLines: 1, newStart: 51, newLines: 1 }]), [
+    r(50, 50),
+    r(52, 52),
+  ]);
+  assert.deepEqual(shiftRanges([r(50, 52)], [insertAt10, { oldStart: 51, oldLines: 1, newStart: 61, newLines: 1 }]), [
+    r(60, 60),
+    r(62, 62),
+  ]);
   assert.deepEqual(shiftRanges([r(50, 52)], [{ oldStart: 5, oldLines: 5, newStart: 4, newLines: 0 }]), [r(45, 47)]);
-  assert.deepEqual(shiftRanges([r(1, Number.MAX_SAFE_INTEGER)], [insertAt10]), [r(1, 9), r(20, Number.MAX_SAFE_INTEGER)]);
+  assert.deepEqual(shiftRanges([r(1, Number.MAX_SAFE_INTEGER)], [insertAt10]), [
+    r(1, 9),
+    r(20, Number.MAX_SAFE_INTEGER),
+  ]);
   assert.deepEqual(shiftRanges([r(5, 5)], [{ oldStart: 5, oldLines: 1, newStart: 5, newLines: 0 }]), []);
   assert.deepEqual(shiftRanges([r(3, 3)], [{ oldStart: 3, oldLines: 0, newStart: 4, newLines: 2 }]), [r(3, 3)]);
   assert.deepEqual(shiftRanges([r(4, 4)], [{ oldStart: 3, oldLines: 0, newStart: 4, newLines: 2 }]), [r(6, 6)]);

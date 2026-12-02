@@ -8,7 +8,15 @@ import { dirname, join } from 'node:path';
 import { handle } from '../sast-hook.mts';
 import type { Level, LogContext, Logger } from '../lib/log.mts';
 import {
-  endStop, removeIdleSessions, sessionsDir, startEvent, turnPath, updateTurn, type TurnEntry, type TurnEvent, type TurnState,
+  endStop,
+  removeIdleSessions,
+  sessionsDir,
+  startEvent,
+  turnPath,
+  updateTurn,
+  type TurnEntry,
+  type TurnEvent,
+  type TurnState,
 } from '../lib/turn.mts';
 import { runHook, runNode } from './helpers/hook-process.mts';
 import { logEnv, readLogs } from './helpers/log-env.mts';
@@ -77,7 +85,10 @@ test('turn: transitions open, keep and close turns as the table says', async () 
   // The first event with no open turn opens one, with its prompt.
   assert.equal((await event({ event: 'PostToolUse', promptId: 'p1' })).turn, 1);
   assert.deepEqual(take(), ['INFO turn=1 turn 1 started (prompt p1)']);
-  assert.deepEqual({ ...(await state()), startedAt: undefined }, { turn: 1, open: true, promptId: 'p1', startedAt: undefined, stops: 0, scanned: 0, notAnalysed: 0 });
+  assert.deepEqual(
+    { ...(await state()), startedAt: undefined },
+    { turn: 1, open: true, promptId: 'p1', startedAt: undefined, stops: 0, scanned: 0, notAnalysed: 0 },
+  );
 
   // Another event of the same prompt stays in the turn.
   assert.equal((await event({ event: 'PostToolUse', promptId: 'p1' })).turn, 1);
@@ -94,7 +105,9 @@ test('turn: transitions open, keep and close turns as the table says', async () 
   assert.equal(blocked.scanned, 1);
   assert.equal((await event({ event: 'Stop', promptId: 'p1' })).turn, 1);
   await stopEnd(false);
-  assert.deepEqual(take(), ['INFO turn=1 turn 1 ended: stops=2 blocked=yes scanned=2 findings=0 not_analysed=0 deferred=0']);
+  assert.deepEqual(take(), [
+    'INFO turn=1 turn 1 ended: stops=2 blocked=yes scanned=2 findings=0 not_analysed=0 deferred=0',
+  ]);
   assert.equal((await state()).open, false);
 
   // The first event after a let-through Stop opens the next turn.
@@ -128,7 +141,9 @@ test('turn: transitions open, keep and close turns as the table says', async () 
   assert.equal((await state()).promptId, 'p5');
   assert.deepEqual(take(), []);
   await stopEnd(false);
-  assert.deepEqual(take(), ['INFO turn=4 turn 4 ended: stops=1 blocked=no scanned=1 findings=0 not_analysed=0 deferred=0']);
+  assert.deepEqual(take(), [
+    'INFO turn=4 turn 4 ended: stops=1 blocked=no scanned=1 findings=0 not_analysed=0 deferred=0',
+  ]);
 
   for (const line of all) assert.doesNotMatch(line, /without a prompt|next prompt|prompt changed/);
 });
@@ -150,7 +165,9 @@ const turn = await updateTurn({ BLACKDUCK_HOME: home }, session, (s) => {
 process.stdout.write(String(turn));
 `,
   );
-  const open = () => spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', script, home, 'S1'], { encoding: 'utf8' }).stdout;
+  const open = () =>
+    spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', script, home, 'S1'], { encoding: 'utf8' })
+      .stdout;
   assert.deepEqual([open(), open(), open()], ['1', '2', '3']);
 
   // Each call carries a new prompt_id, so each opens a turn.
@@ -182,7 +199,12 @@ async function lockEntriesCarryTheTurn() {
   const write = (name: string) => {
     const file = join(root, name);
     writeFileSync(file, 'a\nb\n');
-    return event({ hook_event_name: 'PostToolUse', tool_name: 'Write', tool_input: { file_path: file, content: 'a\nb\n' }, prompt_id: 'p1' });
+    return event({
+      hook_event_name: 'PostToolUse',
+      tool_name: 'Write',
+      tool_input: { file_path: file, content: 'a\nb\n' },
+      prompt_id: 'p1',
+    });
   };
 
   const base = mkdtempSync(join(tmpdir(), 'bd-turn-state-'));
@@ -194,11 +216,14 @@ async function lockEntriesCarryTheTurn() {
   const lock = `${turnPath(env, session)}.lock`;
   writeFileSync(lock, '');
   const holder = join(mkdtempSync(join(tmpdir(), 'bd-turn-hold-')), 'hold.mts');
-  writeFileSync(holder, `import { rmSync, utimesSync } from 'node:fs';
+  writeFileSync(
+    holder,
+    `import { rmSync, utimesSync } from 'node:fs';
 const lock = process.argv[2];
 const timer = setInterval(() => utimesSync(lock, new Date(), new Date()), 50);
 setTimeout(() => { clearInterval(timer); rmSync(lock, { force: true }); }, 2000);
-`);
+`,
+  );
   const held = runNode(holder, [lock]);
   await runHook(write('c.js'), childEnv);
   await held;
@@ -206,7 +231,11 @@ setTimeout(() => { clearInterval(timer); rmSync(lock, { force: true }); }, 2000)
   const lines = linesOf(home).map(parse);
   for (const l of lines.slice(sessionLines)) assert.notEqual(l.turn, '-', l.msg);
   const started = lines.findIndex((l) => l.msg === 'turn 1 started (prompt p1)');
-  const timeout = lines.findIndex((l) => l.level === 'WARN' && new RegExp(`^lock timeout on .*/sessions/[0-9a-f]{16}\\.json after \\d+ ms; ran unlocked$`).test(l.msg));
+  const timeout = lines.findIndex(
+    (l) =>
+      l.level === 'WARN' &&
+      new RegExp(`^lock timeout on .*/sessions/[0-9a-f]{16}\\.json after \\d+ ms; ran unlocked$`).test(l.msg),
+  );
   assert.ok(started >= 0 && timeout > started, 'the timeout WARN follows the turn start');
   assert.equal(lines[timeout]!.turn, '1');
   for (const l of lines.filter((x) => x.level === 'DEBUG' && /lock waited|stale lock taken over/.test(x.msg))) {

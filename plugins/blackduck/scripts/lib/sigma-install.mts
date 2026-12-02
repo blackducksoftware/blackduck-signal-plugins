@@ -5,7 +5,17 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { basename, dirname, join, resolve } from 'node:path';
-import { blackduckHome, findBridge, mcpHome, requireWorkflow, runStage, sanitize, serverOrigin, type BridgeLookup, type StageRun } from './bridge.mts';
+import {
+  blackduckHome,
+  findBridge,
+  mcpHome,
+  requireWorkflow,
+  runStage,
+  sanitize,
+  serverOrigin,
+  type BridgeLookup,
+  type StageRun,
+} from './bridge.mts';
 import { isStale, withInstallLock, type InstallLockOptions } from './install-lock.mts';
 import { noLogger, type Logger } from './log.mts';
 import { stateRoot } from './state.mts';
@@ -24,7 +34,11 @@ const DOWNLOAD_MARK = 'Beginning download for sigma';
 export const MIN_INSTALL_TOOLS = '0.0.22';
 
 const sha16 = (s: string) => createHash('sha256').update(s).digest('hex').slice(0, 16);
-const isFile = (path: string) => stat(path).then((s) => s.isFile(), () => false);
+const isFile = (path: string) =>
+  stat(path).then(
+    (s) => s.isFile(),
+    () => false,
+  );
 
 export async function scanLinkPath(env: Env, workspaceRoot: string): Promise<string> {
   const canonical = await realpath(resolve(workspaceRoot)).catch(() => resolve(workspaceRoot));
@@ -34,7 +48,10 @@ export async function scanLinkPath(env: Env, workspaceRoot: string): Promise<str
 
 /** The application and project /scan linked this workspace to, or null before /scan has run. */
 export async function readScanLink(env: Env, workspaceRoot: string): Promise<ScanLink | null> {
-  const doc = await readFile(await scanLinkPath(env, workspaceRoot), 'utf8').then((s) => JSON.parse(s), () => null);
+  const doc = await readFile(await scanLinkPath(env, workspaceRoot), 'utf8').then(
+    (s) => JSON.parse(s),
+    () => null,
+  );
   const { applicationName, projectName, username } = doc ?? {};
   if (![applicationName, projectName, username].every((v) => typeof v === 'string' && v !== '')) return null;
   return { applicationName, projectName, branchName: `bdagent_${username}` };
@@ -79,7 +96,12 @@ const readRecords = async (env: Env, logger: Logger = noLogger): Promise<Record<
 };
 
 /** Not locked against other writers: callers hold the install lock. */
-async function writeRecord(env: Env, key: string, update: (old: InstallRecord) => InstallRecord, logger: Logger = noLogger): Promise<void> {
+async function writeRecord(
+  env: Env,
+  key: string,
+  update: (old: InstallRecord) => InstallRecord,
+  logger: Logger = noLogger,
+): Promise<void> {
   await mkdir(hookDir(env), { recursive: true });
   const all = await readRecords(env, logger);
   all[key] = update(all[key] ?? {});
@@ -94,12 +116,17 @@ async function writeRecord(env: Env, key: string, update: (old: InstallRecord) =
 }
 
 /** Signed download URLs and the masked token tails Bridge prints must not reach the log, the record or a Stop note. */
-const redact = (text: string) => text.replace(/Signature=[^&\s"'<>]*/g, 'Signature=<redacted>').replace(/\*{3,}\S*/g, '****');
+const redact = (text: string) =>
+  text.replace(/Signature=[^&\s"'<>]*/g, 'Signature=<redacted>').replace(/\*{3,}\S*/g, '****');
 
 const tail = (text: string, n = 20) => redact(text).trimEnd().split('\n').slice(-n).join('\n');
 
 /** The first line Bridge flagged as an error, which names the cause where the last line is only `Adapter failed`. */
-const firstError = (text: string) => redact(text).split('\n').find((l) => /\bERROR\b/.test(l))?.trim();
+const firstError = (text: string) =>
+  redact(text)
+    .split('\n')
+    .find((l) => /\bERROR\b/.test(l))
+    ?.trim();
 
 type Prerequisites = {
   serverUrl: string | undefined;
@@ -141,7 +168,10 @@ async function prerequisites(env: Env, workspaceRoot: string): Promise<Prerequis
 /** The URL and the tool list install the Polaris recommended Sigma; the names, when linked, only select the project's. */
 function installInput(serverUrl: string, link: ScanLink | null) {
   const core = { install: { tools: ['sigma'] } };
-  if (link) return { polaris: { serverUrl, application: { name: link.applicationName }, project: { name: link.projectName }, core } };
+  if (link)
+    return {
+      polaris: { serverUrl, application: { name: link.applicationName }, project: { name: link.projectName }, core },
+    };
   return { polaris: { serverUrl, core } };
 }
 
@@ -151,7 +181,9 @@ async function sigmaVersion(path: string, env: Env): Promise<string> {
   for (const k of Object.keys(clean)) if (/^BRIDGE_/i.test(k)) delete clean[k];
   delete clean.POLARIS_ACCESS_TOKEN;
   const printed = await new Promise<string>((done) => {
-    execFile(path, ['--version'], { timeout: VERSION_TIMEOUT_MS, env: clean }, (err, stdout) => done(err ? '' : String(stdout)));
+    execFile(path, ['--version'], { timeout: VERSION_TIMEOUT_MS, env: clean }, (err, stdout) =>
+      done(err ? '' : String(stdout)),
+    );
   });
   return printed.match(/^sigma\s+(\S+)/m)?.[1] ?? basename(dirname(path));
 }
@@ -172,11 +204,19 @@ async function writeMarker(env: Env, key: string): Promise<string> {
 
 async function removeMarker(path: string): Promise<void> {
   // Remove only our own marker, as the lock does.
-  const doc = await readFile(path, 'utf8').then((s) => JSON.parse(s), () => null);
+  const doc = await readFile(path, 'utf8').then(
+    (s) => JSON.parse(s),
+    () => null,
+  );
   if (doc?.pid === process.pid) await rm(path, { force: true }).catch(() => {});
 }
 
-export async function installSigma(env: Env, workspaceRoot: string, logger: Logger = noLogger, opts: InstallOptions = {}): Promise<InstallOutcome> {
+export async function installSigma(
+  env: Env,
+  workspaceRoot: string,
+  logger: Logger = noLogger,
+  opts: InstallOptions = {},
+): Promise<InstallOutcome> {
   const { serverUrl, token, link, key, bridge, stage, missing, failures } = await prerequisites(env, workspaceRoot);
   if (!serverUrl || !token || !key || 'missing' in bridge || !stage) {
     await logger.warn(`Sigma install skipped: ${failures.join('; ')}`);
@@ -192,22 +232,45 @@ export async function installSigma(env: Env, workspaceRoot: string, logger: Logg
       async (): Promise<InstallOutcome> => {
         // The marker's age should measure this install, not the wait for the lock.
         await writeMarker(env, key);
-        await logger.debug(`Sigma install: bridge ${bridge.path} (${bridge.version}) stage ${stage} server ${serverOrigin(serverUrl)}`);
-        await logger.debug(link ? `Sigma install: mode linked ${link.applicationName}/${link.projectName}` : 'Sigma install: mode default (no /scan link)');
+        await logger.debug(
+          `Sigma install: bridge ${bridge.path} (${bridge.version}) stage ${stage} server ${serverOrigin(serverUrl)}`,
+        );
+        await logger.debug(
+          link
+            ? `Sigma install: mode linked ${link.applicationName}/${link.projectName}`
+            : 'Sigma install: mode default (no /scan link)',
+        );
         const timeoutMs = opts.timeoutMs ?? INSTALL_TIMEOUT_MS;
-        const run = await runStage(bridge.path, stage, data, { env, timeoutMs, scratchRoot: stateRoot(env), secretEnv: { BRIDGE_polaris_accessToken: token } });
+        const run = await runStage(bridge.path, stage, data, {
+          env,
+          timeoutMs,
+          scratchRoot: stateRoot(env),
+          secretEnv: { BRIDGE_polaris_accessToken: token },
+        });
         const found = await installedSigma(run, env);
         if (found) {
           const { path, version } = found;
           const downloaded = run.stdout.includes(DOWNLOAD_MARK);
-          await writeRecord(env, key, () => ({ path, version, installedAt: new Date().toISOString(), ...(link ? {} : { default: true }) }), logger);
-          await logger.info(`Sigma install: installed ${path} version ${version} (${downloaded ? 'downloaded' : 'already installed'}) in ${Date.now() - started} ms`);
+          await writeRecord(
+            env,
+            key,
+            () => ({ path, version, installedAt: new Date().toISOString(), ...(link ? {} : { default: true }) }),
+            logger,
+          );
+          await logger.info(
+            `Sigma install: installed ${path} version ${version} (${downloaded ? 'downloaded' : 'already installed'}) in ${Date.now() - started} ms`,
+          );
           return { ok: true, path, version, downloaded };
         }
         const output = run.stdout || run.stderr;
         const detail = run.timedOut ? `timed out after ${timeoutMs} ms` : tail(output);
         const cause = run.timedOut ? detail : (firstError(output) ?? tail(output, 1));
-        await writeRecord(env, key, (old) => ({ ...old, failed: { at: new Date().toISOString(), detail: cause } }), logger);
+        await writeRecord(
+          env,
+          key,
+          (old) => ({ ...old, failed: { at: new Date().toISOString(), detail: cause } }),
+          logger,
+        );
         const failure = `polaris-install-tools exited ${run.exit ?? '-'}${run.timedOut ? ' (timeout)' : ''}`;
         // The output tail is Bridge's text: DEBUG only.
         await logger.error(`Sigma install failed: ${failure}`);
@@ -245,7 +308,12 @@ export type ResolveOptions = { waitMs?: number; pollMs?: number; maxAgeMs?: numb
  * The Sigma a Stop scans with: the override or the recorded install (the last good one when the latest install
  * failed). It never installs: a SessionStart install still running is waited for at most `waitMs`.
  */
-export async function resolveSigma(env: Env, workspaceRoot: string, logger: Logger = noLogger, opts: ResolveOptions = {}): Promise<SigmaResolution> {
+export async function resolveSigma(
+  env: Env,
+  workspaceRoot: string,
+  logger: Logger = noLogger,
+  opts: ResolveOptions = {},
+): Promise<SigmaResolution> {
   const override = sanitize(env.BLACKDUCK_SIGMA_PATH);
   if (override) {
     if (await isFile(override)) return { path: override, source: 'override' };
@@ -258,7 +326,9 @@ export async function resolveSigma(env: Env, workspaceRoot: string, logger: Logg
     const rec = key ? await usableRecord(env, key, logger) : null;
     if (!rec) return null;
     if (!rec.failed) return { path: rec.path, version: rec.version ?? 'unknown', source: 'installed' };
-    await logger.warn(`Sigma fallback: using last installed Sigma ${rec.path} version ${rec.version ?? 'unknown'}; latest install failed`);
+    await logger.warn(
+      `Sigma fallback: using last installed Sigma ${rec.path} version ${rec.version ?? 'unknown'}; latest install failed`,
+    );
     await logger.debug(`Sigma install failure detail: ${rec.failed.detail}`);
     return fallback(rec, rec.failed.detail);
   };
@@ -267,11 +337,16 @@ export async function resolveSigma(env: Env, workspaceRoot: string, logger: Logg
   if (pre.failures.length > 0 || !key) return { missing: pre.missing, failures: pre.failures };
 
   const marker = markerPath(env, key);
-  const running = async () => (await stat(marker).then(() => true, () => false)) && !(await isStale(marker, maxAgeMs));
+  const running = async () =>
+    (await stat(marker).then(
+      () => true,
+      () => false,
+    )) && !(await isStale(marker, maxAgeMs));
   const started = Date.now();
   // The outcome of a wait is logged where the wait ends, so the line names what the waiter got.
   let waited = false;
-  const waitedFor = (outcome: string) => (waited ? logger.info(`waited ${Date.now() - started} ms for the Sigma install: ${outcome}`) : Promise.resolve());
+  const waitedFor = (outcome: string) =>
+    waited ? logger.info(`waited ${Date.now() - started} ms for the Sigma install: ${outcome}`) : Promise.resolve();
   const installed = (rec: SigmaResolution) => `installed ${'version' in rec ? rec.version : 'unknown'}`;
   if (await running()) {
     waited = true;

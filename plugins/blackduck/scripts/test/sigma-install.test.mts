@@ -2,13 +2,34 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { platformSuffix } from '../lib/bridge.mts';
 import { stateRoot } from '../lib/state.mts';
 import { snapshot, takeOverStale, withInstallLock } from '../lib/install-lock.mts';
-import { defaultKey, defaultSigmaNote, installLockPath, installSigma, readScanLink, recordKey, recordPath, resolveSigma, scanLinkPath } from '../lib/sigma-install.mts';
+import {
+  defaultKey,
+  defaultSigmaNote,
+  installLockPath,
+  installSigma,
+  readScanLink,
+  recordKey,
+  recordPath,
+  resolveSigma,
+  scanLinkPath,
+} from '../lib/sigma-install.mts';
 import type { Env } from '../lib/types.mts';
 import { installMain, startInstall } from '../sast-hook.mts';
 import { fakeBridge, readCalls } from './fake-bridge.mts';
@@ -19,7 +40,14 @@ const scratch = (prefix: string) => realpathSync(mkdtempSync(join(tmpdir(), pref
 const TOKEN = 'tok-SECRET-456';
 const LINK = { applicationName: 'app', projectName: 'proj', username: 'jdoe' };
 
-type Fixture = { env: Env; root: string; home: string; sigma: string; bridge: ReturnType<typeof fakeBridge>; logger: CaptureLogger };
+type Fixture = {
+  env: Env;
+  root: string;
+  home: string;
+  sigma: string;
+  bridge: ReturnType<typeof fakeBridge>;
+  logger: CaptureLogger;
+};
 
 /** A fake Sigma that prints `sigma <version>`, or `sigma leaked` if it inherited a token or a BRIDGE_ key. */
 const sigmaScript = (version: string) => `#!${process.execPath}
@@ -31,7 +59,17 @@ console.log(leaked ? 'sigma leaked' : 'sigma ${version}');
  * An MCP home with a Bridge, the install workflow, a /scan link for `root`, and a fake Bridge that reports `sigma`:
  * an empty file under a version folder, or with `prints` an executable under `x` that prints that version.
  */
-function setup(opts: { code?: number; stdout?: string; sleepMs?: number; link?: boolean; workflow?: boolean | string; noFile?: boolean; prints?: string } = {}): Fixture {
+function setup(
+  opts: {
+    code?: number;
+    stdout?: string;
+    sleepMs?: number;
+    link?: boolean;
+    workflow?: boolean | string;
+    noFile?: boolean;
+    prints?: string;
+  } = {},
+): Fixture {
   const home = scratch('bd-inst-home-');
   const root = scratch('bd-inst-ws-');
   const sigma = join(home, 'tools', 'sigma', opts.prints ? 'x' : '2026.9.1', 'sigma');
@@ -43,7 +81,12 @@ function setup(opts: { code?: number; stdout?: string; sleepMs?: number; link?: 
   mkdirSync(bridgeDir, { recursive: true });
   writeFileSync(join(home, 'mcp', 'bridge', '.bridge-version'), '3.0.199');
   const out = JSON.stringify({ data: { sigma: { execution: { path: opts.noFile ? join(home, 'nope') : sigma } } } });
-  const bridge = fakeBridge(bridgeDir, { code: opts.code ?? 0, out, stdout: opts.stdout ?? '', sleepMs: opts.sleepMs ?? 0 });
+  const bridge = fakeBridge(bridgeDir, {
+    code: opts.code ?? 0,
+    out,
+    stdout: opts.stdout ?? '',
+    sleepMs: opts.sleepMs ?? 0,
+  });
   if (opts.workflow !== false) cacheInstallTools(home, typeof opts.workflow === 'string' ? opts.workflow : '0.0.22');
   const fx = { env, root, home, sigma, bridge, logger: captureLogger() };
   if (opts.link !== false) link(fx);
@@ -57,7 +100,10 @@ function cacheInstallTools(home: string, version: string) {
 }
 
 function link(fx: { env: Env; root: string }) {
-  const name = fx.root.split('/').pop()!.replace(/[^A-Za-z0-9._-]/g, '_');
+  const name = fx.root
+    .split('/')
+    .pop()!
+    .replace(/[^A-Za-z0-9._-]/g, '_');
   const hash = createHash('sha256').update(fx.root).digest('hex').slice(0, 16);
   const dir = join(fx.env.BLACKDUCK_HOME!, 'mcp', 'projects', `${name}-${hash}`, 'polaris');
   mkdirSync(dir, { recursive: true });
@@ -79,7 +125,11 @@ test('sigma-install: readScanLink finds the MCP link file by real path and build
 
   mkdirSync(join(expected, '..'), { recursive: true });
   writeFileSync(expected, JSON.stringify({ ...LINK, applicationId: 'x' }));
-  assert.deepEqual(await readScanLink(env, root), { applicationName: 'app', projectName: 'proj', branchName: 'bdagent_jdoe' });
+  assert.deepEqual(await readScanLink(env, root), {
+    applicationName: 'app',
+    projectName: 'proj',
+    branchName: 'bdagent_jdoe',
+  });
 
   const alias = join(scratch('bd-link-alias-'), 'alias');
   symlinkSync(root, alias);
@@ -107,16 +157,25 @@ test("sigma-install: installSigma sends the link's application and project, with
   const folder = dirname(call.home);
   assert.equal(dirname(folder), stateRoot(fx.env));
   assert.ok(basename(folder).startsWith('tmp-'));
-  assert.deepEqual(readdirSync(stateRoot(fx.env)).filter((n) => n.startsWith('tmp-')), []);
+  assert.deepEqual(
+    readdirSync(stateRoot(fx.env)).filter((n) => n.startsWith('tmp-')),
+    [],
+  );
 
   const key = recordKey('https://polaris.example', { ...LINK, branchName: '' });
   assert.equal(records(fx.env)[key].path, fx.sigma);
   assert.equal(records(fx.env)[key].version, '2026.9.1');
 
   const again = setup({ stdout: '"Sigma" tool is already installed...\n' });
-  assert.deepEqual(await installSigma(again.env, again.root), { ok: true, path: again.sigma, version: '2026.9.1', downloaded: false });
+  assert.deepEqual(await installSigma(again.env, again.root), {
+    ok: true,
+    path: again.sigma,
+    version: '2026.9.1',
+    downloaded: false,
+  });
 
-  for (const text of [readFileSync(recordPath(fx.env), 'utf8'), fx.logger.text(), call.argv.join(' ')]) assert.ok(!text.includes(TOKEN));
+  for (const text of [readFileSync(recordPath(fx.env), 'utf8'), fx.logger.text(), call.argv.join(' ')])
+    assert.ok(!text.includes(TOKEN));
   assert.match(fx.logger.text(), /^INFO Sigma install: installed .* version 2026\.9\.1 \(downloaded\) in \d+ ms$/m);
 });
 
@@ -124,20 +183,29 @@ test('sigma-install: installSigma reports missing prerequisites without calling 
   const cases: Array<[string, (fx: Fixture) => void, RegExp]> = [
     ['no URL', (fx) => delete fx.env.POLARIS_SERVER_URL, /POLARIS_SERVER_URL/],
     ['no token', (fx) => (fx.env.POLARIS_ACCESS_TOKEN = '  '), /POLARIS_ACCESS_TOKEN/],
-    ['no Bridge', (fx) => writeFileSync(join(fx.home, 'mcp', 'bridge', '.bridge-version'), '9.9.9'), /Bridge CLI not found/],
+    [
+      'no Bridge',
+      (fx) => writeFileSync(join(fx.home, 'mcp', 'bridge', '.bridge-version'), '9.9.9'),
+      /Bridge CLI not found/,
+    ],
     ['no workflow', () => {}, /polaris-install-tools workflow/],
     ['old workflow', () => {}, /polaris-install-tools 0\.0\.17 is too old: the hook needs 0\.0\.22 or later/],
   ];
   for (const [name, change, failure] of cases) {
-    const fx = setup({ link: false, workflow: name === 'no workflow' ? false : name === 'old workflow' ? '0.0.17' : true });
+    const fx = setup({
+      link: false,
+      workflow: name === 'no workflow' ? false : name === 'old workflow' ? '0.0.17' : true,
+    });
     change(fx);
     const result = await installSigma(fx.env, fx.root, fx.logger);
     assert.equal(result.ok, false, name);
     if (result.ok) continue;
     assert.match(result.failures.join('; '), failure, name);
     if (name === 'no Bridge') assert.ok(result.missing.some((p) => p.includes('bridge-cli-thin-client-9.9.9')));
-    if (name === 'no workflow') assert.ok(result.missing.some((p) => p.endsWith(join('workflows', 'polaris-install-tools'))));
-    if (name === 'old workflow') assert.ok(result.missing.some((p) => p.endsWith(join('polaris-install-tools', 'versions', '0.0.17'))));
+    if (name === 'no workflow')
+      assert.ok(result.missing.some((p) => p.endsWith(join('workflows', 'polaris-install-tools'))));
+    if (name === 'old workflow')
+      assert.ok(result.missing.some((p) => p.endsWith(join('polaris-install-tools', 'versions', '0.0.17'))));
     assert.deepEqual(readCalls(fx.bridge.calls), [], `${name}: Bridge never ran`);
   }
 
@@ -185,12 +253,21 @@ test('sigma-install: two concurrent installs serialise on the install lock', asy
   await new Promise((r) => gone.on('exit', r));
   mkdirSync(join(crowd.home, 'hook'), { recursive: true });
   writeFileSync(crowdLock, JSON.stringify({ pid: gone.pid, startedAt: new Date().toISOString() }));
-  const all = await Promise.all([1, 2, 3].map(() => installSigma(crowd.env, crowd.root, undefined, { lock: { pollMs: 20, timeoutMs: 10_000 } })));
-  assert.deepEqual(all.map((r) => r.ok), [true, true, true]);
+  const all = await Promise.all(
+    [1, 2, 3].map(() => installSigma(crowd.env, crowd.root, undefined, { lock: { pollMs: 20, timeoutMs: 10_000 } })),
+  );
+  assert.deepEqual(
+    all.map((r) => r.ok),
+    [true, true, true],
+  );
   const runs = readCalls(crowd.bridge.calls).sort((p, q) => p.start - q.start);
   assert.equal(runs.length, 3);
-  for (let i = 1; i < runs.length; i++) assert.ok(runs[i - 1].end <= runs[i].start, `runs overlap: ${JSON.stringify(runs)}`);
-  assert.deepEqual(hookFiles(crowd).filter((f) => /\.lock|\.takeover|\.stale-/.test(f)), []);
+  for (let i = 1; i < runs.length; i++)
+    assert.ok(runs[i - 1].end <= runs[i].start, `runs overlap: ${JSON.stringify(runs)}`);
+  assert.deepEqual(
+    hookFiles(crowd).filter((f) => /\.lock|\.takeover|\.stale-/.test(f)),
+    [],
+  );
 });
 
 test('sigma-install: withInstallLock removes only its own lock', async () => {
@@ -223,7 +300,10 @@ test('sigma-install: the detached install child returns at once and writes the r
 
 test('sigma-install: resolveSigma honours BLACKDUCK_SIGMA_PATH without installing', async () => {
   const fx = setup();
-  assert.deepEqual(await resolveSigma({ ...fx.env, BLACKDUCK_SIGMA_PATH: fx.sigma }, fx.root), { path: fx.sigma, source: 'override' });
+  assert.deepEqual(await resolveSigma({ ...fx.env, BLACKDUCK_SIGMA_PATH: fx.sigma }, fx.root), {
+    path: fx.sigma,
+    source: 'override',
+  });
   const gone = join(fx.home, 'nope');
   const missing = await resolveSigma({ ...fx.env, BLACKDUCK_SIGMA_PATH: gone }, fx.root);
   assert.ok('missing' in missing && missing.missing[0] === gone);
@@ -242,16 +322,30 @@ test('sigma-install: resolveSigma uses the recorded Sigma without calling Bridge
 test('sigma-install: resolveSigma falls back to the recorded Sigma when the install fails', async () => {
   const fx = setup();
   assert.equal((await installSigma(fx.env, fx.root)).ok, true);
-  const failing = fakeBridge(join(fx.bridge.path, '..'), { code: 2, out: '{"data":{}}', stdout: 'ERROR: Adapter failed\n' });
+  const failing = fakeBridge(join(fx.bridge.path, '..'), {
+    code: 2,
+    out: '{"data":{}}',
+    stdout: 'ERROR: Adapter failed\n',
+  });
   assert.equal((await installSigma(fx.env, fx.root)).ok, false);
 
   const fell = await resolveSigma(fx.env, fx.root, fx.logger);
   assert.equal('source' in fell && fell.source, 'fallback');
-  assert.ok('warning' in fell && fell.warning.includes('could not be confirmed with Polaris (ERROR: Adapter failed)') && fell.warning.includes('2026.9.1'));
+  assert.ok(
+    'warning' in fell &&
+      fell.warning.includes('could not be confirmed with Polaris (ERROR: Adapter failed)') &&
+      fell.warning.includes('2026.9.1'),
+  );
   assert.equal('path' in fell && fell.path, fx.sigma);
-  assert.match(fx.logger.text(), /^WARN Sigma fallback: using last installed Sigma .* version 2026\.9\.1; latest install failed$/m);
+  assert.match(
+    fx.logger.text(),
+    /^WARN Sigma fallback: using last installed Sigma .* version 2026\.9\.1; latest install failed$/m,
+  );
   assert.match(fx.logger.text(), /^DEBUG Sigma install failure detail: ERROR: Adapter failed$/m);
-  assert.ok(Object.values(records(fx.env)).some((r: any) => r.path === fx.sigma), 'record kept');
+  assert.ok(
+    Object.values(records(fx.env)).some((r: any) => r.path === fx.sigma),
+    'record kept',
+  );
   assert.equal(readCalls(failing.calls).length, 2);
 
   // A failed install that recorded no Sigma: resolveSigma names the failure and never calls Bridge.
@@ -330,7 +424,10 @@ test("sigma-install: only this workspace's live install marker counts as install
   const live = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 10000)']);
   try {
     mkdirSync(join(fx.home, 'hook'), { recursive: true });
-    writeFileSync(`${installLockPath(fx.env)}.lock`, JSON.stringify({ pid: live.pid, startedAt: new Date().toISOString() }));
+    writeFileSync(
+      `${installLockPath(fx.env)}.lock`,
+      JSON.stringify({ pid: live.pid, startedAt: new Date().toISOString() }),
+    );
     const t = Date.now();
     const res = await resolveSigma(fx.env, fx.root, undefined, opts);
     assert.ok('pending' in res && res.pending === 'not_installed');
@@ -340,7 +437,10 @@ test("sigma-install: only this workspace's live install marker counts as install
     const dead = spawn(process.execPath, ['-e', '']);
     await new Promise((r) => dead.on('exit', r));
     const key = recordKey('https://polaris.example', { ...LINK, branchName: '' });
-    writeFileSync(join(fx.home, 'hook', `sigma-install-${key}.pending`), JSON.stringify({ pid: dead.pid, startedAt: new Date().toISOString() }));
+    writeFileSync(
+      join(fx.home, 'hook', `sigma-install-${key}.pending`),
+      JSON.stringify({ pid: dead.pid, startedAt: new Date().toISOString() }),
+    );
     const t2 = Date.now();
     const res2 = await resolveSigma(fx.env, fx.root, undefined, opts);
     assert.ok('pending' in res2 && res2.pending === 'not_installed');
@@ -375,7 +475,10 @@ test('sigma-install: an unlinked workspace uses the per-server default key', asy
 });
 
 test('sigma-install: the DEBUG bridge line names only the server origin', async () => {
-  for (const [url, shown] of [['https://u:pw@polaris.example/api?x=1', 'https://polaris.example'], ['polaris.example', 'invalid']]) {
+  for (const [url, shown] of [
+    ['https://u:pw@polaris.example/api?x=1', 'https://polaris.example'],
+    ['polaris.example', 'invalid'],
+  ]) {
     const fx = setup();
     fx.env.POLARIS_SERVER_URL = url;
     await installSigma(fx.env, fx.root, fx.logger);
@@ -390,7 +493,9 @@ test('sigma-install: an unlinked install sends only the URL and the tool list an
   const res = await installSigma(fx.env, fx.root, fx.logger);
   assert.deepEqual(res, { ok: true, path: fx.sigma, version: '2026.9.1', downloaded: true });
   const [call] = readCalls(fx.bridge.calls);
-  assert.deepEqual(JSON.parse(call.input).data, { polaris: { serverUrl: 'https://polaris.example', core: { install: { tools: ['sigma'] } } } });
+  assert.deepEqual(JSON.parse(call.input).data, {
+    polaris: { serverUrl: 'https://polaris.example', core: { install: { tools: ['sigma'] } } },
+  });
   assert.doesNotMatch(call.input, /accessToken|application|project|branch|onboarding|sastRapid/);
   assert.equal(call.token, TOKEN);
   assert.deepEqual(records(fx.env)[defaultKey('https://polaris.example')].default, true);
@@ -419,7 +524,11 @@ test('sigma-install: an install is accepted only on exit 0 with an existing Sigm
     assert.equal((await installSigma(bare.env, bare.root)).ok, false, `${name}: no sigma in out.json`);
 
     const slow = setup({ link: linked, sleepMs: 500 });
-    assert.equal((await installSigma(slow.env, slow.root, undefined, { timeoutMs: 100 })).ok, false, `${name}: timed out`);
+    assert.equal(
+      (await installSigma(slow.env, slow.root, undefined, { timeoutMs: 100 })).ok,
+      false,
+      `${name}: timed out`,
+    );
   }
 });
 
@@ -437,7 +546,12 @@ test('sigma-install: the installed version comes from sigma --version, else the 
   assert.match((await defaultSigmaNote(open.env, open.root)) ?? '', /default recommended Sigma 2026\.9\.2\./);
 
   const plain = setup();
-  assert.deepEqual(await installSigma(plain.env, plain.root), { ok: true, path: plain.sigma, version: '2026.9.1', downloaded: false });
+  assert.deepEqual(await installSigma(plain.env, plain.root), {
+    ok: true,
+    path: plain.sigma,
+    version: '2026.9.1',
+    downloaded: false,
+  });
   assert.notEqual(records(plain.env)[key].version, 'unknown');
 });
 
@@ -454,10 +568,16 @@ test('sigma-install: a failed install records its first ERROR line', async () =>
   assert.deepEqual(result.ok ? [] : result.failures, ['polaris-install-tools exited 2']);
   assert.ok(!result.ok && result.detail?.includes('Adapter failed'), 'the returned detail keeps the tail');
   const key = recordKey('https://polaris.example', { ...LINK, branchName: '' });
-  assert.equal(records(fx.env)[key].failed.detail, "[Polaris Install Tools] ERROR: install_tools: sigma: request failed: '401 Unauthorized'");
+  assert.equal(
+    records(fx.env)[key].failed.detail,
+    "[Polaris Install Tools] ERROR: install_tools: sigma: request failed: '401 Unauthorized'",
+  );
   const resolved = await resolveSigma(fx.env, fx.root, undefined, FAST);
   assert.ok('missing' in resolved);
-  assert.equal(resolved.failures.join(), "the last Sigma install failed: [Polaris Install Tools] ERROR: install_tools: sigma: request failed: '401 Unauthorized'");
+  assert.equal(
+    resolved.failures.join(),
+    "the last Sigma install failed: [Polaris Install Tools] ERROR: install_tools: sigma: request failed: '401 Unauthorized'",
+  );
   assert.doesNotMatch(resolved.failures.join(), /Adapter failed/);
 
   const quiet = setup({ code: 2, stdout: 'starting\nconnection lost\n' });
@@ -489,9 +609,13 @@ test('sigma-install: an unreadable install record counts as no record and the ne
     writeFileSync(recordPath(fx.env), bad);
     const got = await resolveSigma(fx.env, fx.root, fx.logger, FAST);
     assert.deepEqual(got, { pending: 'not_installed', waitedMs: (got as { waitedMs: number }).waitedMs }, bad);
-    assert.ok(fx.logger.entries.some((e) => e.level === 'WARN' && e.msg === 'Sigma install record unreadable, ignored'));
+    assert.ok(
+      fx.logger.entries.some((e) => e.level === 'WARN' && e.msg === 'Sigma install record unreadable, ignored'),
+    );
     assert.equal((await installSigma(fx.env, fx.root, fx.logger)).ok, true);
-    const rec = records(fx.env)[recordKey('https://polaris.example', { applicationName: 'app', projectName: 'proj', branchName: 'bdagent_jdoe' })];
+    const rec = records(fx.env)[
+      recordKey('https://polaris.example', { applicationName: 'app', projectName: 'proj', branchName: 'bdagent_jdoe' })
+    ];
     assert.equal(rec.path, fx.sigma);
   }
 });
@@ -522,11 +646,16 @@ test("sigma-install: the install marker's age starts when the install lock is ta
 });
 
 test('sigma-install: a failed install redacts signed URLs and masked tokens', async () => {
-  const stdout = 'GET https://tool-download.example/sigma?Expires=1&KeyName=k&Signature=abcDEF123_-\npolaris.accessToken = ****wxyz\n';
+  const stdout =
+    'GET https://tool-download.example/sigma?Expires=1&KeyName=k&Signature=abcDEF123_-\npolaris.accessToken = ****wxyz\n';
   const fx = setup({ code: 2, stdout, noFile: true });
   const result = await installSigma(fx.env, fx.root, fx.logger);
   assert.equal(result.ok, false);
-  const key = recordKey('https://polaris.example', { applicationName: 'app', projectName: 'proj', branchName: 'bdagent_jdoe' });
+  const key = recordKey('https://polaris.example', {
+    applicationName: 'app',
+    projectName: 'proj',
+    branchName: 'bdagent_jdoe',
+  });
   const resolved = await resolveSigma(fx.env, fx.root, fx.logger, FAST);
   const texts = [fx.logger.text(), records(fx.env)[key].failed.detail, JSON.stringify(resolved)];
   for (const t of texts) {
@@ -571,9 +700,10 @@ test('sigma-install: the outcome is INFO on success and ERROR on failure, and a 
   // Downloaded, then already installed.
   const first = setup({ stdout: 'x\nBeginning download for sigma (115MB)\ny\n' });
   await installSigma(first.env, first.root, first.logger);
-  assert.deepEqual(first.logger.entries.filter((e) => e.level === 'INFO').map((e) => e.msg.replace(/ in \d+ ms/, '')), [
-    `Sigma install: installed ${first.sigma} version 2026.9.1 (downloaded)`,
-  ]);
+  assert.deepEqual(
+    first.logger.entries.filter((e) => e.level === 'INFO').map((e) => e.msg.replace(/ in \d+ ms/, '')),
+    [`Sigma install: installed ${first.sigma} version 2026.9.1 (downloaded)`],
+  );
   const again = setup({ stdout: '"Sigma" tool is already installed...\n' });
   await installSigma(again.env, again.root, again.logger);
   assert.match(again.logger.messages('INFO')[0]!, /\(already installed\) in \d+ ms$/);
@@ -582,13 +712,18 @@ test('sigma-install: the outcome is INFO on success and ERROR on failure, and a 
   const fail = setup({ code: 1, stdout: 'Adapter exploded SEEDTAIL\n', noFile: true });
   assert.equal((await installSigma(fail.env, fail.root, fail.logger)).ok, false);
   assert.deepEqual(fail.logger.messages('ERROR'), ['Sigma install failed: polaris-install-tools exited 1']);
-  assert.deepEqual(fail.logger.messages('DEBUG').filter((m) => m.startsWith('Sigma install output:')), ['Sigma install output:\nAdapter exploded SEEDTAIL']);
+  assert.deepEqual(
+    fail.logger.messages('DEBUG').filter((m) => m.startsWith('Sigma install output:')),
+    ['Sigma install output:\nAdapter exploded SEEDTAIL'],
+  );
   assert.ok(!fail.logger.entries.some((e) => e.level !== 'DEBUG' && e.msg.includes('SEEDTAIL')));
 
   // A cached workflow below the minimum: skipped at WARN, and Bridge never runs.
   const old = setup({ workflow: '0.0.17' });
   await installSigma(old.env, old.root, old.logger);
-  assert.deepEqual(old.logger.messages('WARN'), ['Sigma install skipped: polaris-install-tools 0.0.17 is too old: the hook needs 0.0.22 or later']);
+  assert.deepEqual(old.logger.messages('WARN'), [
+    'Sigma install skipped: polaris-install-tools 0.0.17 is too old: the hook needs 0.0.22 or later',
+  ]);
   assert.deepEqual(readCalls(old.bridge.calls), []);
 
   // Exit 2 is a failure: ERROR with the exit and no suffix, the cause in the record and the output at DEBUG only.
@@ -596,19 +731,29 @@ test('sigma-install: the outcome is INFO on success and ERROR on failure, and a 
   assert.equal((await installSigma(exit2.env, exit2.root, exit2.logger)).ok, false);
   assert.deepEqual(exit2.logger.messages('ERROR'), ['Sigma install failed: polaris-install-tools exited 2']);
   assert.doesNotMatch(exit2.logger.text(), /\(Sigma exit/);
-  assert.equal(records(exit2.env)[recordKey('https://polaris.example', { ...LINK, branchName: '' })].failed.detail, 'ERROR cause-xyz');
+  assert.equal(
+    records(exit2.env)[recordKey('https://polaris.example', { ...LINK, branchName: '' })].failed.detail,
+    'ERROR cause-xyz',
+  );
   assert.ok(!exit2.logger.entries.some((e) => e.level !== 'DEBUG' && e.msg.includes('cause-xyz')));
-  assert.ok(exit2.logger.messages('DEBUG').some((m) => m.startsWith('Sigma install output:') && m.includes('cause-xyz')));
+  assert.ok(
+    exit2.logger.messages('DEBUG').some((m) => m.startsWith('Sigma install output:') && m.includes('cause-xyz')),
+  );
 
   // A lock that is never released: the install is not run.
   const locked = setup();
   mkdirSync(join(locked.home, 'hook'), { recursive: true });
   const holder = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 10000)']);
   try {
-    writeFileSync(`${installLockPath(locked.env)}.lock`, JSON.stringify({ pid: holder.pid, startedAt: new Date().toISOString() }));
+    writeFileSync(
+      `${installLockPath(locked.env)}.lock`,
+      JSON.stringify({ pid: holder.pid, startedAt: new Date().toISOString() }),
+    );
     const res = await installSigma(locked.env, locked.root, locked.logger, { lock: { pollMs: 20, timeoutMs: 150 } });
     assert.equal(res.ok, false);
-    assert.deepEqual(locked.logger.messages('ERROR'), [`Sigma install failed: timed out waiting for ${installLockPath(locked.env)}.lock`]);
+    assert.deepEqual(locked.logger.messages('ERROR'), [
+      `Sigma install failed: timed out waiting for ${installLockPath(locked.env)}.lock`,
+    ]);
   } finally {
     holder.kill();
   }
@@ -654,7 +799,9 @@ test('sigma-install: the background install writes its crash and a missing root 
   await installMain(root, 'S1', { env, installSigma: boom });
   for (const file of ['hook.log', 'hook-error.log']) {
     const lines = read('no-project', file).split('\n');
-    const at = lines.findIndex((l) => l.endsWith('[ERROR] session=S1 turn=- agent=install Sigma install crashed: Error'));
+    const at = lines.findIndex((l) =>
+      l.endsWith('[ERROR] session=S1 turn=- agent=install Sigma install crashed: Error'),
+    );
     assert.ok(at >= 0, file);
     assert.match(lines[at + 1]!, /\[ERROR\] session=S1 turn=- agent=install at .*\.mts:\d+:\d+/, file);
     assert.ok(!lines.some((l) => l.includes(seed)), `${file}: no message text`);
@@ -662,11 +809,18 @@ test('sigma-install: the background install writes its crash and a missing root 
 
   const debug = logEnv({ BLACKDUCK_HOOK_LOG_LEVEL: 'debug' });
   await installMain(root, 'S1', { env: debug.env, installSigma: boom });
-  assert.match(debug.read('no-project'), new RegExp(`\\[DEBUG\\] session=S1 turn=- agent=install error message: boom ${seed}$`, 'm'));
+  assert.match(
+    debug.read('no-project'),
+    new RegExp(`\\[DEBUG\\] session=S1 turn=- agent=install error message: boom ${seed}$`, 'm'),
+  );
 
   const none = logEnv();
   await installMain(undefined, 'S1', { env: none.env });
   for (const file of ['hook.log', 'hook-error.log']) {
-    assert.match(none.read('no-project', file), /\[ERROR\] session=S1 turn=- agent=install Sigma install not run: no workspace root given\n/, file);
+    assert.match(
+      none.read('no-project', file),
+      /\[ERROR\] session=S1 turn=- agent=install Sigma install not run: no workspace root given\n/,
+      file,
+    );
   }
 });

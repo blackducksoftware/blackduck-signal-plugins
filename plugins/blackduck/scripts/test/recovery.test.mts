@@ -1,7 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,7 +22,8 @@ import type { HookDeps, Issue, ScanResult } from '../lib/types.mts';
 const SESSION = 'S1';
 const hookModule = new URL('../sast-hook.mts', import.meta.url).href;
 
-const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 
 const issue = (file: string, line: number): Issue => ({
   id: 'rule',
@@ -67,11 +76,21 @@ function setup(env: Record<string, string> = {}): Ctx {
     return { status: 'ok', issues };
   };
   const logs = logEnv(env);
-  return { root, base, deps: { base, env: logs.env, runSigmaBatch, now: () => clock.value }, scans, findings, clock, home: logs.home, log: () => logs.read() };
+  return {
+    root,
+    base,
+    deps: { base, env: logs.env, runSigmaBatch, now: () => clock.value },
+    scans,
+    findings,
+    clock,
+    home: logs.home,
+    log: () => logs.read(),
+  };
 }
 
 const key = (c: Ctx) => scopeKey(c.root, SESSION);
-const ranges = async (c: Ctx, name: string) => (await listEdits(key(c), c.base)).find((e) => e.file === join(c.root, name))?.ranges;
+const ranges = async (c: Ctx, name: string) =>
+  (await listEdits(key(c), c.base)).find((e) => e.file === join(c.root, name))?.ranges;
 const folder = (c: Ctx, id: string) => bashDir(SESSION, id, c.base);
 
 const pre = (c: Ctx, id: string, agent?: string): HookInput => ({
@@ -104,7 +123,7 @@ const append = (c: Ctx, name: string, text: string) => appendFileSync(join(c.roo
 
 const DEFERRED = /1 background command\(s\) still running; their changes will be scanned when they finish/;
 
-test('a cancelled command\'s change is recovered at the next Stop', async () => {
+test("a cancelled command's change is recovered at the next Stop", async () => {
   const c = setup();
   await handle(pre(c, 'T1'), c.deps);
   write(c, 'ca.py', 'a = 1\nb = 2\n');
@@ -208,7 +227,7 @@ test('without background_tasks each Stop records only the new span', async () =>
   assert.ok(existsSync(folder(c, 'B1')), 'the window stays until its command is known to have ended');
 });
 
-test('a subagent\'s in-flight window waits for its Post', async () => {
+test("a subagent's in-flight window waits for its Post", async () => {
   const c = setup();
   await handle(pre(c, 'A1', 'agent-1'), c.deps);
   append(c, 'app.js', 'sub1\nsub2\n');
@@ -233,7 +252,7 @@ test('a subagent\'s in-flight window waits for its Post', async () => {
   assert.equal(existsSync(folder(d, 'A1')), false);
 });
 
-test('recovery takes only this session\'s windows in this root', async () => {
+test("recovery takes only this session's windows in this root", async () => {
   const c = setup();
   const other = setup();
   await handle(pre(c, 'T1'), c.deps);
@@ -315,7 +334,14 @@ await handle(JSON.parse(input), { base, env: { BLACKDUCK_HOME: home, BLACKDUCK_H
   );
   const run = (input: HookInput) =>
     new Promise<string>((done, fail) => {
-      const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', script, JSON.stringify(input), c.base, join(c.root, 'app.js'), c.home]);
+      const child = spawn(process.execPath, [
+        '--disable-warning=ExperimentalWarning',
+        script,
+        JSON.stringify(input),
+        c.base,
+        join(c.root, 'app.js'),
+        c.home,
+      ]);
       let err = '';
       child.stderr.on('data', (d) => (err += d));
       child.on('exit', (code) => (code === 0 ? done(err) : fail(new Error(`exit ${code}: ${err}`))));
@@ -375,7 +401,10 @@ test('recovery stops before the scan deadline', async () => {
   assert.match(c.log(), /recovery deferred: 1 window\(s\) left for the next Stop/);
 
   await handle(stop(c), { ...c.deps, now: () => clock.value });
-  assert.equal(dirs.some((d) => existsSync(d)), false);
+  assert.equal(
+    dirs.some((d) => existsSync(d)),
+    false,
+  );
 });
 
 test('no recovery while git scanning is off', async () => {

@@ -44,7 +44,8 @@ export const turnPath = (env: Env, session: string) => join(sessionsDir(env), `$
 async function readTurn(file: string): Promise<TurnState> {
   try {
     const doc = JSON.parse(await readFile(file, 'utf8'));
-    if (doc && typeof doc === 'object' && Number.isInteger(doc.turn) && doc.turn >= 0) return { ...doc, open: doc.open === true };
+    if (doc && typeof doc === 'object' && Number.isInteger(doc.turn) && doc.turn >= 0)
+      return { ...doc, open: doc.open === true };
   } catch {
     // Missing or unreadable: start over.
   }
@@ -90,7 +91,16 @@ export function startEvent(s: TurnState, ev: TurnEvent): { next: TurnState; entr
     next = closed(next);
   };
   const open = () => {
-    next = { ...closed(next), turn: next.turn + 1, open: true, promptId: ev.promptId, startedAt: new Date().toISOString(), stops: 0, scanned: 0, notAnalysed: 0 };
+    next = {
+      ...closed(next),
+      turn: next.turn + 1,
+      open: true,
+      promptId: ev.promptId,
+      startedAt: new Date().toISOString(),
+      stops: 0,
+      scanned: 0,
+      notAnalysed: 0,
+    };
     entries.push({ turn: next.turn, message: `turn ${next.turn} started (prompt ${ev.promptId ?? '-'})` });
   };
 
@@ -132,7 +142,10 @@ export async function removeIdleSessions(env: Env, maxIdleMs = YEAR_MS, now: () 
     for (const name of await readdir(dir)) {
       if (!/^[0-9a-f]{16}\.json$/.test(name)) continue;
       const path = join(dir, name);
-      const mtime = await stat(path).then((s) => s.mtimeMs, () => null);
+      const mtime = await stat(path).then(
+        (s) => s.mtimeMs,
+        () => null,
+      );
       if (mtime !== null && now() - mtime > maxIdleMs) await rm(path, { force: true }).catch(ignore);
     }
   } catch {

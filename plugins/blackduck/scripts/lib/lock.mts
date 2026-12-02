@@ -34,15 +34,25 @@ export async function withLock<T>(path: string, fn: () => Promise<T>, opts: Lock
     } catch (err) {
       // Anything but contention (a read-only folder, say) cannot be waited out.
       if ((err as NodeJS.ErrnoException).code !== 'EEXIST') {
-        await opts.logger?.warn(`lock unavailable on ${path} (${(err as NodeJS.ErrnoException).code ?? 'unknown'}); ran unlocked`);
+        await opts.logger?.warn(
+          `lock unavailable on ${path} (${(err as NodeJS.ErrnoException).code ?? 'unknown'}); ran unlocked`,
+        );
         break;
       }
       contendedAt ??= Date.now();
     }
-    const mtime = await stat(lock).then((s) => s.mtimeMs, () => null);
+    const mtime = await stat(lock).then(
+      (s) => s.mtimeMs,
+      () => null,
+    );
     // A stale lock that cannot be removed (read-only folder, a directory) is waited on like a held one.
     const cleared =
-      mtime !== null && Date.now() - mtime > staleMs && (await rm(lock, { force: true }).then(() => true, () => false));
+      mtime !== null &&
+      Date.now() - mtime > staleMs &&
+      (await rm(lock, { force: true }).then(
+        () => true,
+        () => false,
+      ));
     if (cleared) await opts.logger?.debug(`stale lock taken over on ${path}`);
     if (Date.now() >= deadline) {
       await opts.logger?.warn(`lock timeout on ${path} after ${Date.now() - started} ms; ran unlocked`);

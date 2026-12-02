@@ -37,9 +37,14 @@ const PLATFORMS: Record<string, string> = {
 };
 
 /** The MCP's folder suffix for this OS and CPU; undefined where the MCP ships no Bridge. */
-export const platformSuffix = (platform: string = process.platform, arch: string = process.arch) => PLATFORMS[`${platform}_${arch}`];
+export const platformSuffix = (platform: string = process.platform, arch: string = process.arch) =>
+  PLATFORMS[`${platform}_${arch}`];
 
-const isFile = (path: string) => stat(path).then((s) => s.isFile(), () => false);
+const isFile = (path: string) =>
+  stat(path).then(
+    (s) => s.isFile(),
+    () => false,
+  );
 
 export type BridgeLookup = { path: string; version: string } | { missing: string[] };
 
@@ -81,12 +86,20 @@ export async function findWorkflow(env: Env, name: string): Promise<string | nul
 }
 
 /** The stage to run, `<name>@<version>`, for the highest cached version; an absent or older one is missing. */
-export async function requireWorkflow(env: Env, name: string, min: string): Promise<{ stage: string } | { missing: string; failure: string }> {
+export async function requireWorkflow(
+  env: Env,
+  name: string,
+  min: string,
+): Promise<{ stage: string } | { missing: string; failure: string }> {
   const stage = await findWorkflow(env, name);
   const dir = join(cacheDir(env), 'workflows', name);
   if (!stage) return { missing: dir, failure: `${name} workflow not installed by the Black Duck MCP` };
   const version = stage.slice(name.length + 1);
-  if (compareVersions(version, min) < 0) return { missing: join(dir, 'versions', version), failure: `${name} ${version} is too old: the hook needs ${min} or later` };
+  if (compareVersions(version, min) < 0)
+    return {
+      missing: join(dir, 'versions', version),
+      failure: `${name} ${version} is too old: the hook needs ${min} or later`,
+    };
   return { stage };
 }
 
@@ -136,7 +149,10 @@ export async function runStage(bridge: string, stage: string, data: unknown, opt
         });
       });
     });
-    const out = await readFile(outFile, 'utf8').then((s) => JSON.parse(s), () => null);
+    const out = await readFile(outFile, 'utf8').then(
+      (s) => JSON.parse(s),
+      () => null,
+    );
     await opts.readHome?.(join(tmp, 'home')).catch(() => {});
     return { ...run, out };
   } finally {

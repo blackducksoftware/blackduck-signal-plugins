@@ -1,7 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,7 +19,8 @@ import { bashDir, listEdits as listRecords, listManifests, scopeKey, takeBashPre
 import { logEnv } from './helpers/log-env.mts';
 
 // Records without their base version, which most tests here do not compare.
-const listEdits = async (key: string, base: string) => (await listRecords(key, base)).map(({ base: _, ...rest }) => rest);
+const listEdits = async (key: string, base: string) =>
+  (await listRecords(key, base)).map(({ base: _, ...rest }) => rest);
 import type { HookInput } from '../lib/claude-code.mts';
 import type { HookDeps, Issue, ScanResult } from '../lib/types.mts';
 
@@ -74,7 +84,10 @@ function setup({ repo = true }: { repo?: boolean } = {}): Ctx {
       deps: { ...deps, env: { ...deps.env, BLACKDUCK_SAST_OUTCOMES_FILE: path } },
       outcomes: () =>
         existsSync(path)
-          ? readFileSync(path, 'utf8').trim().split('\n').map((l) => JSON.parse(l))
+          ? readFileSync(path, 'utf8')
+              .trim()
+              .split('\n')
+              .map((l) => JSON.parse(l))
           : [],
     };
   };
@@ -104,7 +117,8 @@ const edit = (cwd: string, file: string, newString: string): HookInput => ({
 });
 
 const key = (cwd: string) => scopeKey(cwd, SESSION);
-const ranges = (c: Ctx, file: string) => listEdits(key(c.root), c.base).then((all) => all.find((e) => e.file === file)?.ranges);
+const ranges = (c: Ctx, file: string) =>
+  listEdits(key(c.root), c.base).then((all) => all.find((e) => e.file === file)?.ranges);
 
 test('a code change made through Bash is recorded and blocks the stop', async () => {
   const c = setup();
@@ -120,7 +134,7 @@ test('a code change made through Bash is recorded and blocks the stop', async ()
   assert.match(out.reason!, /app\.js:2/);
 });
 
-test('a failed Bash command\'s change is still recorded', async () => {
+test("a failed Bash command's change is still recorded", async () => {
   const c = setup();
   const file = join(c.root, 'app.js');
   await handle(pre(c.root), c.deps);
@@ -153,7 +167,10 @@ test('a file changed by Edit and by Bash is scanned once', async () => {
   await handle(pre(c.root), c.deps);
   writeFileSync(file, 'edited\nline2\nline3\nbash\n');
   await handle(post(c.root), c.deps);
-  assert.deepEqual(await ranges(c, file), [{ start: 1, end: 1 }, { start: 4, end: 4 }]);
+  assert.deepEqual(await ranges(c, file), [
+    { start: 1, end: 1 },
+    { start: 4, end: 4 },
+  ]);
 
   await handle(stop(c.root), c.deps);
   assert.deepEqual(c.scans, [file]);
@@ -192,7 +209,9 @@ test('outside git, Bash changes only dependency files and Edit is unchanged', as
   const file = join(c.root, 'app.js');
   const stderr: string[] = [];
   const write = process.stderr.write;
-  process.stderr.write = ((chunk: string | Uint8Array) => (stderr.push(String(chunk)), true)) as typeof process.stderr.write;
+  process.stderr.write = ((chunk: string | Uint8Array) => (
+    stderr.push(String(chunk)), true
+  )) as typeof process.stderr.write;
   try {
     await handle(pre(c.root), c.deps);
     writeFileSync(file, 'line1\nchanged\nline3\nline4\n');
@@ -265,8 +284,19 @@ test('overlapping Bash windows shift once', async () => {
   git(c.root, 'commit', '-qam', 'ten');
   const tenEdited = lines(10).replace('line5\n', 'edited5\n');
   writeFileSync(file, tenEdited);
-  const patch = [{ oldStart: 2, oldLines: 7, newStart: 2, newLines: 7, lines: [' line2', ' line3', ' line4', '-line5', '+edited5', ' line6', ' line7', ' line8'] }];
-  await handle({ ...edit(c.root, file, 'edited5'), tool_response: { structuredPatch: patch, originalFile: lines(10) } }, c.deps);
+  const patch = [
+    {
+      oldStart: 2,
+      oldLines: 7,
+      newStart: 2,
+      newLines: 7,
+      lines: [' line2', ' line3', ' line4', '-line5', '+edited5', ' line6', ' line7', ' line8'],
+    },
+  ];
+  await handle(
+    { ...edit(c.root, file, 'edited5'), tool_response: { structuredPatch: patch, originalFile: lines(10) } },
+    c.deps,
+  );
   assert.deepEqual(await ranges(c, file), [{ start: 5, end: 5 }]);
 
   await handle(pre(c.root, 'A'), c.deps);
@@ -274,7 +304,10 @@ test('overlapping Bash windows shift once', async () => {
   writeFileSync(file, `n1\nn2\nn3\n${tenEdited}`);
   await handle(post(c.root, 'B'), c.deps);
   await handle(post(c.root, 'A'), c.deps);
-  assert.deepEqual(await ranges(c, file), [{ start: 1, end: 3 }, { start: 8, end: 8 }]);
+  assert.deepEqual(await ranges(c, file), [
+    { start: 1, end: 3 },
+    { start: 8, end: 8 },
+  ]);
 });
 
 test('an Edit inside an open Bash window shifts once', async () => {
@@ -283,8 +316,13 @@ test('an Edit inside an open Bash window shifts once', async () => {
   await handle(pre(c.root), c.deps);
   const original = lines(4);
   writeFileSync(file, `n1\nn2\n${original}`);
-  const patch = [{ oldStart: 1, oldLines: 3, newStart: 1, newLines: 5, lines: ['+n1', '+n2', ' line1', ' line2', ' line3'] }];
-  await handle({ ...edit(c.root, file, 'n1\nn2'), tool_response: { structuredPatch: patch, originalFile: original } }, c.deps);
+  const patch = [
+    { oldStart: 1, oldLines: 3, newStart: 1, newLines: 5, lines: ['+n1', '+n2', ' line1', ' line2', ' line3'] },
+  ];
+  await handle(
+    { ...edit(c.root, file, 'n1\nn2'), tool_response: { structuredPatch: patch, originalFile: original } },
+    c.deps,
+  );
   await handle(post(c.root), c.deps);
   assert.deepEqual(await ranges(c, file), [{ start: 1, end: 2 }]);
 });
@@ -317,7 +355,9 @@ test('in-repo git failures are reported at Stop', async () => {
   const n = setup({ repo: false });
   const stderr: string[] = [];
   const write = process.stderr.write;
-  process.stderr.write = ((chunk: string | Uint8Array) => (stderr.push(String(chunk)), true)) as typeof process.stderr.write;
+  process.stderr.write = ((chunk: string | Uint8Array) => (
+    stderr.push(String(chunk)), true
+  )) as typeof process.stderr.write;
   try {
     await handle(pre(n.root), n.deps);
     writeFileSync(join(n.root, 'app.js'), 'line1\nchanged\nline3\nline4\n');
@@ -345,7 +385,10 @@ test('a rename moves the record and its tracked issue', async () => {
 
   c.setResult({ status: 'ok', issues: [] });
   await handle(stop(c.root), log.deps);
-  assert.deepEqual(log.outcomes().map((o) => [o.outcome, o.file]), [['fixed', 'moved.js']]);
+  assert.deepEqual(
+    log.outcomes().map((o) => [o.outcome, o.file]),
+    [['fixed', 'moved.js']],
+  );
 });
 
 test('a pure rename of an unrecorded file records nothing', async () => {
@@ -375,10 +418,21 @@ test('hooks.json registers Bash before, after and on failure only', async () => 
   const { hooks }: { hooks: Record<string, Array<{ matcher?: string }>> } = JSON.parse(
     readFileSync(join(pluginRoot, 'hooks', 'hooks.json'), 'utf8'),
   );
-  assert.deepEqual(hooks.PreToolUse!.map((e) => e.matcher), ['Bash']);
-  assert.deepEqual(hooks.PostToolUse!.map((e) => e.matcher), ['Edit|Write|Bash']);
-  assert.deepEqual(hooks.PostToolUseFailure!.map((e) => e.matcher), ['Bash']);
-  const matchers = Object.values(hooks).flat().map((e) => e.matcher ?? '');
+  assert.deepEqual(
+    hooks.PreToolUse!.map((e) => e.matcher),
+    ['Bash'],
+  );
+  assert.deepEqual(
+    hooks.PostToolUse!.map((e) => e.matcher),
+    ['Edit|Write|Bash'],
+  );
+  assert.deepEqual(
+    hooks.PostToolUseFailure!.map((e) => e.matcher),
+    ['Bash'],
+  );
+  const matchers = Object.values(hooks)
+    .flat()
+    .map((e) => e.matcher ?? '');
   assert.ok(!matchers.some((m) => /MultiEdit|NotebookEdit/.test(m)));
 
   const c = setup();
@@ -403,7 +457,10 @@ test('a file deleted through Bash is dropped without a missing note', async () =
   assert.deepEqual(await listEdits(key(c.root), c.base), []);
   const out = await handle(stop(c.root), log.deps);
   assert.doesNotMatch(out.systemMessage ?? '', /did not analyse/);
-  assert.deepEqual(log.outcomes().map((o) => o.outcome), ['unverified']);
+  assert.deepEqual(
+    log.outcomes().map((o) => o.outcome),
+    ['unverified'],
+  );
 });
 
 test('a file deleted without the Bash path seeing it is still reported missing', async () => {
@@ -423,7 +480,15 @@ test('a Bash insertion above an earlier Edit shifts its range', async () => {
     {
       ...edit(c.root, file, 'line4'),
       tool_response: {
-        structuredPatch: [{ oldStart: 1, oldLines: 4, newStart: 1, newLines: 4, lines: [' line1', ' line2', ' line3', '-old', '+line4'] }],
+        structuredPatch: [
+          {
+            oldStart: 1,
+            oldLines: 4,
+            newStart: 1,
+            newLines: 4,
+            lines: [' line1', ' line2', ' line3', '-old', '+line4'],
+          },
+        ],
       },
     },
     c.deps,
@@ -433,5 +498,8 @@ test('a Bash insertion above an earlier Edit shifts its range', async () => {
   await handle(pre(c.root), c.deps);
   writeFileSync(file, 'new1\nnew2\nnew3\nline1\nline2\nline3\nline4\n');
   await handle(post(c.root), c.deps);
-  assert.deepEqual(await ranges(c, file), [{ start: 1, end: 3 }, { start: 7, end: 7 }]);
+  assert.deepEqual(await ranges(c, file), [
+    { start: 1, end: 3 },
+    { start: 7, end: 7 },
+  ]);
 });

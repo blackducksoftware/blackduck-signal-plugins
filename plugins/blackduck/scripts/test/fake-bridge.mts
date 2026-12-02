@@ -57,7 +57,12 @@ setTimeout(() => {
 }
 
 export const readCalls = (calls: string): any[] =>
-  existsSync(calls) ? readFileSync(calls, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : [];
+  existsSync(calls)
+    ? readFileSync(calls, 'utf8')
+        .trim()
+        .split('\n')
+        .map((l) => JSON.parse(l))
+    : [];
 
 /**
  * A Black Duck home whose MCP holds a fake Bridge and the `sigma-execution` workflow, plus a Sigma file

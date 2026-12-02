@@ -58,7 +58,12 @@ function setup(extra: Env = {}) {
     sigmaNote: async () => null,
     runSigmaBatch: async (paths) => ({ status: 'ok', issues: lines.map((l) => issue(paths[0]!, l)) }),
   };
-  const event = (name: string, more: Partial<HookInput> = {}): HookInput => ({ hook_event_name: name, cwd: root, session_id: SESSION, ...more });
+  const event = (name: string, more: Partial<HookInput> = {}): HookInput => ({
+    hook_event_name: name,
+    cwd: root,
+    session_id: SESSION,
+    ...more,
+  });
   // Writes the file and returns its PostToolUse Write event.
   const write = (name: string, more: Partial<HookInput> = {}): HookInput => {
     const file = join(root, name);
@@ -69,7 +74,10 @@ function setup(extra: Env = {}) {
   return { root, logs, deps, event, write, findings: (l: number[]) => (lines = l), lines: () => parse(logs.read()) };
 }
 
-const sets = (home: string) => readdirSync(join(home, 'hook', 'logs')).filter((n) => n !== 'sessions').sort();
+const sets = (home: string) =>
+  readdirSync(join(home, 'hook', 'logs'))
+    .filter((n) => n !== 'sessions')
+    .sort();
 
 test('lifecycle: a prompt turn with an edit and a let-through Stop reads start to end in one log set', async () => {
   const c = setup();
@@ -84,8 +92,9 @@ test('lifecycle: a prompt turn with an edit and a let-through Stop reads start t
   const started = info.indexOf('turn 1 started (prompt p1)');
   assert.ok(started > 0, 'the turn starts after the session start');
   assert.ok(info.findIndex((m) => m.startsWith('Write ')) > started, 'the edit result is inside the turn');
-  assert.match(info.at(-1)!,/^turn 1 ended: stops=1 blocked=no scanned=1 findings=0 not_analysed=0 deferred=0$/);
-  const fromStart = (l: Line) => l.msg.startsWith('session start') || l.msg.startsWith('SessionStart: ') || l.msg.startsWith('Sigma install ');
+  assert.match(info.at(-1)!, /^turn 1 ended: stops=1 blocked=no scanned=1 findings=0 not_analysed=0 deferred=0$/);
+  const fromStart = (l: Line) =>
+    l.msg.startsWith('session start') || l.msg.startsWith('SessionStart: ') || l.msg.startsWith('Sigma install ');
   for (const l of lines) assert.equal(l.turn, fromStart(l) ? '-' : '1', l.msg);
   for (const l of lines) assert.equal(l.session, SESSION);
 });
@@ -96,7 +105,10 @@ test('lifecycle: a blocked Stop and its re-check are one turn', async () => {
   c.findings([2]);
   assert.equal((await handle(c.event('Stop', { prompt_id: 'p1', stop_hook_active: false }), c.deps)).decision, 'block');
   c.findings([]);
-  assert.equal((await handle(c.event('Stop', { prompt_id: 'p1', stop_hook_active: true }), c.deps)).decision, undefined);
+  assert.equal(
+    (await handle(c.event('Stop', { prompt_id: 'p1', stop_hook_active: true }), c.deps)).decision,
+    undefined,
+  );
 
   const lines = c.lines();
   for (const l of lines.filter((x) => x.msg.startsWith('Stop: '))) assert.equal(l.turn, '1', l.msg);
@@ -117,7 +129,10 @@ test('lifecycle: a turn opens at its first event, and an interrupted turn is clo
   await handle(c.write('app.js', { prompt_id: 'p1' }), c.deps);
   let lines = c.lines();
   assert.equal(lines[0]!.msg, 'turn 1 started (prompt p1)', 'before the event’s other entries');
-  assert.ok(lines.slice(1).length > 0 && lines.slice(1).every((l) => l.msg.startsWith('PostToolUse: ') || /^Write \S+: /.test(l.msg)));
+  assert.ok(
+    lines.slice(1).length > 0 &&
+      lines.slice(1).every((l) => l.msg.startsWith('PostToolUse: ') || /^Write \S+: /.test(l.msg)),
+  );
 
   const at = (msg: string) => c.lines().findIndex((l) => l.msg === msg);
   await handle(c.write('app.js', { prompt_id: 'p2' }), c.deps);
@@ -140,7 +155,10 @@ test('lifecycle: a turn opens at its first event, and an interrupted turn is clo
 
   await handle(c.event('Stop', { prompt_id: 'p3' }), c.deps);
   await handle(c.write('app.js'), c.deps);
-  assert.ok(at('turn 5 started (prompt -)') > at('turn 4 ended: stops=1 blocked=no scanned=1 findings=0 not_analysed=0 deferred=0'));
+  assert.ok(
+    at('turn 5 started (prompt -)') >
+      at('turn 4 ended: stops=1 blocked=no scanned=1 findings=0 not_analysed=0 deferred=0'),
+  );
   for (const l of c.lines()) assert.doesNotMatch(l.msg, RETIRED);
 
   // Two processes opening the same turn at once: its start is still its first line, and there is one.
@@ -149,7 +167,10 @@ test('lifecycle: a turn opens at its first event, and an interrupted turn is clo
     await handle(r.write('app.js', { prompt_id: 'p1' }), r.deps);
     await handle(r.event('Stop', { prompt_id: 'p1' }), r.deps);
     const env = { ...r.logs.env, TMPDIR: mkdtempSync(join(tmpdir(), 'bd-life-tmp-')) };
-    await Promise.all([runHook(r.write('a.js', { prompt_id: 'p2' }), env), runHook(r.write('b.js', { prompt_id: 'p2' }), env)]);
+    await Promise.all([
+      runHook(r.write('a.js', { prompt_id: 'p2' }), env),
+      runHook(r.write('b.js', { prompt_id: 'p2' }), env),
+    ]);
     const second = r.lines().filter((l) => l.turn === '2');
     assert.equal(second[0]!.msg, 'turn 2 started (prompt p2)', `round ${round}`);
     assert.equal(second.filter((l) => l.msg.startsWith('turn 2 started')).length, 1, `round ${round}`);
@@ -187,13 +208,19 @@ test('lifecycle: subagent entries name the agent', async () => {
   assert.equal((await handle(b.event('Stop', { prompt_id: 'p2' }), b.deps)).decision, 'block');
   b.findings([]);
   await handle(b.write('f.js', bg), b.deps);
-  assert.equal((await handle(b.event('Stop', { prompt_id: 'p2', stop_hook_active: true }), b.deps)).decision, undefined);
+  assert.equal(
+    (await handle(b.event('Stop', { prompt_id: 'p2', stop_hook_active: true }), b.deps)).decision,
+    undefined,
+  );
 
   const all = b.lines();
   const from = all.findIndex((l) => l.msg === 'turn 2 started (prompt p2)');
   assert.ok(from >= 0);
   for (const l of all.slice(from)) assert.equal(l.turn, '2', l.msg);
-  assert.ok(all.slice(from).some((l) => l.agent === 'general-purpose(bg1)'), 'the subagent’s entries are in turn 2');
+  assert.ok(
+    all.slice(from).some((l) => l.agent === 'general-purpose(bg1)'),
+    'the subagent’s entries are in turn 2',
+  );
   assert.equal(all.filter((l) => l.msg.startsWith('turn 2 started')).length, 1);
   assert.equal(all.filter((l) => /^turn 2 ended: stops=2 blocked=yes /.test(l.msg)).length, 1);
   assert.ok(!all.some((l) => l.msg.includes('ended without outcome')));
@@ -213,8 +240,14 @@ test("lifecycle: entries go to the linked project's log set, and a link switch i
   const { env, home } = shared.logs;
   const ws = () => realpathSync(mkdtempSync(join(tmpdir(), 'bd-life-ws-')));
   // A Write of a file that is not code: an event that writes one result line and nothing else.
-  const note = (root: string, session: string) =>
-    ({ hook_event_name: 'PostToolUse', tool_name: 'Write', tool_input: { file_path: join(root, 'note') }, cwd: root, session_id: session, prompt_id: 'p1' });
+  const note = (root: string, session: string) => ({
+    hook_event_name: 'PostToolUse',
+    tool_name: 'Write',
+    tool_input: { file_path: join(root, 'note') },
+    cwd: root,
+    session_id: session,
+    prompt_id: 'p1',
+  });
   const prompt = (root: string, session: string) => handle(note(root, session), shared.deps);
   const [a, b, unlinked] = [ws(), ws(), ws()];
   await link(env, a);
@@ -236,13 +269,20 @@ test("lifecycle: entries go to the linked project's log set, and a link switch i
   assert.equal(before.at(-1)!.msg, `log set changed from no-project to ${PROJECT_SET} (project app/proj on ${SERVER})`);
   assert.equal(before.at(-1)!.turn, '1');
   assert.equal(after[0]!.msg, `log set changed from no-project to ${PROJECT_SET}`);
-  assert.ok(after.some((l) => l.msg.startsWith('PostToolUse: Write ')), 'the event’s entries are in the project set');
+  assert.ok(
+    after.some((l) => l.msg.startsWith('PostToolUse: Write ')),
+    'the event’s entries are in the project set',
+  );
   assert.ok(!before.some((l) => l.msg.startsWith('PostToolUse: ')), 'and not in no-project');
 
   await handle(c.event('Stop', { prompt_id: 'p1' }), c.deps);
   assert.equal(parse(c.logs.read('no-project')).length, before.length, 'later entries go to the project set only');
   assert.ok(parse(c.logs.read(PROJECT_SET)).some((l) => l.msg.startsWith('turn 1 ended')));
-  assert.equal(parse(c.logs.read(PROJECT_SET)).filter((l) => l.msg.startsWith('log set changed')).length, 1, 'one switch');
+  assert.equal(
+    parse(c.logs.read(PROJECT_SET)).filter((l) => l.msg.startsWith('log set changed')).length,
+    1,
+    'one switch',
+  );
 });
 
 test("lifecycle: the background install logs to its session's log set", async () => {
@@ -257,18 +297,32 @@ test("lifecycle: the background install logs to its session's log set", async ()
   const wf = join(home, 'mcp', 'innerloop', 'workflows', 'polaris-install-tools', 'versions', '0.0.22');
   mkdirSync(wf, { recursive: true });
   writeFileSync(join(wf, 'workflow.json'), '{}');
-  fakeBridge(bridgeDir, { out: JSON.stringify({ data: { sigma: { execution: { path: sigma }, id: 'sigma:2026.9.1', exitCode: 0 } } }) });
-  const env: Env = { BLACKDUCK_HOME: home, POLARIS_SERVER_URL: SERVER, POLARIS_ACCESS_TOKEN: 'tok-SECRET-321', BLACKDUCK_HOOK_LOG_LEVEL: 'debug' };
+  fakeBridge(bridgeDir, {
+    out: JSON.stringify({ data: { sigma: { execution: { path: sigma }, id: 'sigma:2026.9.1', exitCode: 0 } } }),
+  });
+  const env: Env = {
+    BLACKDUCK_HOME: home,
+    POLARIS_SERVER_URL: SERVER,
+    POLARIS_ACCESS_TOKEN: 'tok-SECRET-321',
+    BLACKDUCK_HOOK_LOG_LEVEL: 'debug',
+  };
   await link(env, root);
 
-  const run = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', hookScript, INSTALL_FLAG, root, 'S1'], {
-    encoding: 'utf8',
-    env: { ...env, PATH: process.env.PATH },
-  });
+  const run = spawnSync(
+    process.execPath,
+    ['--disable-warning=ExperimentalWarning', hookScript, INSTALL_FLAG, root, 'S1'],
+    {
+      encoding: 'utf8',
+      env: { ...env, PATH: process.env.PATH },
+    },
+  );
   assert.equal(run.status, 0, run.stderr);
   assert.deepEqual(sets(home), [PROJECT_SET]);
   const lines = parse(readLogs(home, PROJECT_SET));
-  assert.ok(lines.some((l) => l.level === 'INFO' && /^Sigma install: installed /.test(l.msg)), lines.map((l) => l.msg).join('\n'));
+  assert.ok(
+    lines.some((l) => l.level === 'INFO' && /^Sigma install: installed /.test(l.msg)),
+    lines.map((l) => l.msg).join('\n'),
+  );
   for (const l of lines) {
     assert.deepEqual([l.session, l.turn, l.agent], ['S1', '-', 'install'], l.msg);
     assert.match(l.msg, /^Sigma install/);
@@ -284,7 +338,10 @@ test("lifecycle: the background install logs to its session's log set", async ()
 
   const c = setup();
   const started: Array<[string, string | undefined]> = [];
-  await handle(c.event('SessionStart', { source: 'startup' }), { ...c.deps, startInstall: (r, s) => void started.push([r, s]) });
+  await handle(c.event('SessionStart', { source: 'startup' }), {
+    ...c.deps,
+    startInstall: (r, s) => void started.push([r, s]),
+  });
   assert.deepEqual(started, [[c.root, SESSION]]);
 });
 
@@ -309,20 +366,27 @@ test('lifecycle: unreadable input and a crash are logged at ERROR without a sess
   const c = setup();
   await handle(c.write('app.js'), c.deps);
   const boom = new Error('boom');
-  await assert.rejects(handle(c.event('Stop'), { ...c.deps, runSigmaBatch: async () => Promise.reject(boom) }), (err) => err === boom);
+  await assert.rejects(
+    handle(c.event('Stop'), { ...c.deps, runSigmaBatch: async () => Promise.reject(boom) }),
+    (err) => err === boom,
+  );
   for (const file of ['hook.log', 'hook-error.log']) {
     const lines = readLogs(c.logs.home, 'no-project', file).split('\n');
     const at = lines.findIndex((l) => l.endsWith('[ERROR] session=S1 turn=1 agent=main unexpected error: Error'));
     assert.ok(at >= 0, file);
     assert.match(lines[at + 1]!, /\[ERROR\] session=S1 turn=1 agent=main at .*\.mts:\d+:\d+/, file);
-    assert.ok(!lines.filter((l) => l.includes('[ERROR]')).some((l) => l.includes('boom')), `${file}: no message at ERROR`);
+    assert.ok(
+      !lines.filter((l) => l.includes('[ERROR]')).some((l) => l.includes('boom')),
+      `${file}: no message at ERROR`,
+    );
   }
   assert.match(c.logs.read('no-project'), /\[DEBUG\] session=S1 turn=1 agent=main Stop: error message: boom$/m);
 });
 
 test('lifecycle: a malformed server URL is logged as invalid and leaves the session start output alone', async () => {
   assert.equal(serverOrigin('https://p.example/x?y=1'), 'https://p.example');
-  for (const bad of ['polaris.example', 'polaris.example:443', '', 'u:pw@host']) assert.equal(serverOrigin(bad), 'invalid', bad);
+  for (const bad of ['polaris.example', 'polaris.example:443', '', 'u:pw@host'])
+    assert.equal(serverOrigin(bad), 'invalid', bad);
 
   const c = setup({ POLARIS_SERVER_URL: 'polaris.example', BLACKDUCK_HOOK_LOG_LEVEL: 'info' });
   const roots: string[] = [];
@@ -401,7 +465,10 @@ console.log(JSON.stringify({ outputs: JSON.parse(JSON.stringify(outputs).replace
     const home = realpathSync(mkdtempSync(join(tmpdir(), 'bd-life-home-')));
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'bd-life-ws-')));
     const base = mkdtempSync(join(tmpdir(), 'bd-life-state-'));
-    return { home, ...(JSON.parse(await runNode(script, [home, root, base, mode])) as { outputs: unknown[]; ms: number[] }) };
+    return {
+      home,
+      ...(JSON.parse(await runNode(script, [home, root, base, mode])) as { outputs: unknown[]; ms: number[] }),
+    };
   };
   const working = await run('working');
   assert.equal((working.outputs[2] as { decision?: string }).decision, 'block', 'the sequence blocks once');
@@ -409,6 +476,7 @@ console.log(JSON.stringify({ outputs: JSON.parse(JSON.stringify(outputs).replace
   for (const mode of isRoot ? ['file'] : ['file', 'read-only']) {
     const broken = await run(mode);
     assert.deepEqual(broken.outputs, working.outputs, mode);
-    for (const [i, ms] of broken.ms.entries()) assert.ok(ms - working.ms[i]! <= 2000, `${mode}: event ${i} took ${ms} ms against ${working.ms[i]} ms`);
+    for (const [i, ms] of broken.ms.entries())
+      assert.ok(ms - working.ms[i]! <= 2000, `${mode}: event ${i} took ${ms} ms against ${working.ms[i]} ms`);
   }
 });

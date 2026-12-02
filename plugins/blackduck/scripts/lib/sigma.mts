@@ -51,7 +51,13 @@ export function parseConsole(stdout: string): { missing: string[]; identified: n
     const row = line.trim();
     if (row.startsWith('│') || row.startsWith('├')) {
       inTable = true;
-      const count = Number(row.split('│').filter((c) => c.trim()).at(-1)?.trim());
+      const count = Number(
+        row
+          .split('│')
+          .filter((c) => c.trim())
+          .at(-1)
+          ?.trim(),
+      );
       if (row.startsWith('│') && Number.isInteger(count)) identified += count;
     } else if (inTable) {
       break;
@@ -99,7 +105,13 @@ type Ran = { bridgeExit?: number | null; sigmaExit?: unknown; identified?: numbe
  * 'no_sigma' | 'installing' | 'not_installed' | 'crash' | 'not_found' | 'timeout' | 'error'. Issue paths are Sigma's absolute real paths.
  */
 export async function runSigmaBatch(paths: string[], opts: SigmaBatchOptions = {}): Promise<ScanResult> {
-  const { timeoutMs = DEFAULT_TIMEOUT_MS, env = process.env, workspaceRoot = process.cwd(), log: logger = noLogger, installWaitMs = 0 } = opts;
+  const {
+    timeoutMs = DEFAULT_TIMEOUT_MS,
+    env = process.env,
+    workspaceRoot = process.cwd(),
+    log: logger = noLogger,
+    installWaitMs = 0,
+  } = opts;
   const unsafe = paths.filter((p) => UNSAFE.test(p));
   const safe = paths.filter((p) => !UNSAFE.test(p));
   const coverage: Coverage = { requested: safe.length, identified: null, missing: [], unsafe };
@@ -110,8 +122,15 @@ export async function runSigmaBatch(paths: string[], opts: SigmaBatchOptions = {
   const sigma = await resolveSigma(env, workspaceRoot, logger, { waitMs: installWaitMs });
   const waitedMs = Date.now() - started;
   // The detail of a failed install is Bridge's text, so the entries above DEBUG name the failure without it.
-  const notRun = async (status: string, level: 'info' | 'warn' | 'error', failures?: string[], installDetail?: string) => {
-    const shown = failures?.map((f) => (installDetail !== undefined && f.startsWith(LAST_INSTALL_FAILED) ? LAST_INSTALL_FAILED : f));
+  const notRun = async (
+    status: string,
+    level: 'info' | 'warn' | 'error',
+    failures?: string[],
+    installDetail?: string,
+  ) => {
+    const shown = failures?.map((f) =>
+      installDetail !== undefined && f.startsWith(LAST_INSTALL_FAILED) ? LAST_INSTALL_FAILED : f,
+    );
     await logger[level](`Sigma scan: not run, status=${status}${shown?.length ? ` (${shown.join('; ')})` : ''}`);
     if (installDetail !== undefined) await logger.debug(`Sigma install failure detail: ${installDetail}`);
   };
@@ -164,7 +183,9 @@ export async function runSigmaBatch(paths: string[], opts: SigmaBatchOptions = {
       },
     };
     const scanTimeoutMs = Math.max(1, timeoutMs - waitedMs);
-    await logger.debug(`Sigma batch: ${sigma.path} source ${sigma.source} stage ${stage} requested ${safe.length} timeout ${scanTimeoutMs}`);
+    await logger.debug(
+      `Sigma batch: ${sigma.path} source ${sigma.source} stage ${stage} requested ${safe.length} timeout ${scanTimeoutMs}`,
+    );
     let output = { stdout: '', stderr: '' };
     const run = await runStage(bridge.path, stage, data, {
       env,
@@ -182,14 +203,18 @@ export async function runSigmaBatch(paths: string[], opts: SigmaBatchOptions = {
 
     const hasResult = await exists(resultFile);
     if (run.exit !== 0) {
-      if (exitCode === undefined && /fork\/exec .*: no such file or directory/.test(run.stdout)) return finish({ status: 'not_found' }, ran);
+      if (exitCode === undefined && /fork\/exec .*: no such file or directory/.test(run.stdout))
+        return finish({ status: 'not_found' }, ran);
       // Bridge reports a Sigma killed by a signal as exit code -1.
       if (!hasResult && typeof exitCode === 'number' && (exitCode < 0 || exitCode >= 128)) {
         // The crash message is the last stderr line, so keep the tail.
         return finish({ status: 'crash', detail: tail(output.stderr || run.stdout, 3).slice(-500) }, ran);
       }
       const why = tail(output.stderr || run.stderr || run.stdout, 3).slice(-500);
-      return finish({ status: 'error', detail: `${STAGE} exited ${run.exit ?? '-'} (Sigma exit ${exitCode ?? '-'}): ${why}` }, ran);
+      return finish(
+        { status: 'error', detail: `${STAGE} exited ${run.exit ?? '-'} (Sigma exit ${exitCode ?? '-'}): ${why}` },
+        ran,
+      );
     }
 
     let raw;
@@ -207,7 +232,10 @@ export async function runSigmaBatch(paths: string[], opts: SigmaBatchOptions = {
     }
     const seen = parseConsole(output.stdout);
     const result: ScanResult = { status: 'ok', issues, coverage: { ...coverage, ...seen } };
-    return finish(sigma.source === 'fallback' ? { ...result, warning: sigma.warning } : result, { ...ran, identified: seen.identified });
+    return finish(sigma.source === 'fallback' ? { ...result, warning: sigma.warning } : result, {
+      ...ran,
+      identified: seen.identified,
+    });
   } finally {
     await rm(outDir, { recursive: true, force: true });
   }

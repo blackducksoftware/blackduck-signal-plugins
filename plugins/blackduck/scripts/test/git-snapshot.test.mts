@@ -1,7 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { MAX_DIFFED_FILES, changes, diffTexts, discard, snapshot } from '../lib/git-snapshot.mts';
@@ -215,8 +226,18 @@ test('deleted and mode-only changes carry no ranges', async () => {
     chmodSync(join(repo, 'Run.sh'), 0o755);
   });
 
-  assert.deepEqual(shape(byFile(all, join(repo, 'Gone.java'))), { kind: 'deleted', file: join(repo, 'Gone.java'), ranges: [], hunks: [] });
-  assert.deepEqual(shape(byFile(all, join(repo, 'Run.sh'))), { kind: 'mode', file: join(repo, 'Run.sh'), ranges: [], hunks: [] });
+  assert.deepEqual(shape(byFile(all, join(repo, 'Gone.java'))), {
+    kind: 'deleted',
+    file: join(repo, 'Gone.java'),
+    ranges: [],
+    hunks: [],
+  });
+  assert.deepEqual(shape(byFile(all, join(repo, 'Run.sh'))), {
+    kind: 'mode',
+    file: join(repo, 'Run.sh'),
+    ranges: [],
+    hunks: [],
+  });
 });
 
 test('a subfolder snapshot ignores sibling folders', async () => {
@@ -312,7 +333,12 @@ test('wantRanges limits which files are diffed', async () => {
     (file) => file.endsWith('.java'),
   );
 
-  assert.deepEqual(shape(byFile(all, join(repo, 'notes.md'))), { kind: 'modified', file: join(repo, 'notes.md'), ranges: [], hunks: [] });
+  assert.deepEqual(shape(byFile(all, join(repo, 'notes.md'))), {
+    kind: 'modified',
+    file: join(repo, 'notes.md'),
+    ranges: [],
+    hunks: [],
+  });
   const link = byFile(all, join(repo, 'Link.java'))!;
   assert.equal(link.kind, 'added');
   assert.deepEqual(link.ranges, []);
@@ -352,7 +378,9 @@ test('a failed per-file diff gives a whole-file range', async () => {
   const repo = newRepo();
   write(repo, 'A.java', lines(10));
   commitAll(repo);
-  const modified = await around(repo, () => write(repo, 'A.java', lines(10).replace('line 4', 'edit')), any, { maxBuffer: 16 });
+  const modified = await around(repo, () => write(repo, 'A.java', lines(10).replace('line 4', 'edit')), any, {
+    maxBuffer: 16,
+  });
   assert.deepEqual(byFile(modified, join(repo, 'A.java'))!.ranges, [{ start: 1, end: Number.MAX_SAFE_INTEGER }]);
 
   const added = await around(repo, () => write(repo, 'New.java', lines(10)), any, { maxBuffer: 16 });
@@ -375,7 +403,10 @@ test('an LFS-filtered file is snapshotted without running the filter', async () 
 
   const all = await around(repo, () => write(repo, 'a.bin', 'two\n'));
 
-  assert.deepEqual(all.map((c) => [c.kind, c.file]), [['modified', join(repo, 'a.bin')]]);
+  assert.deepEqual(
+    all.map((c) => [c.kind, c.file]),
+    [['modified', join(repo, 'a.bin')]],
+  );
   assert.equal(existsSync(marker), false, 'the LFS clean filter did not run');
   assert.equal(objectFiles(repo), objectsBefore);
 });
@@ -383,5 +414,8 @@ test('an LFS-filtered file is snapshotted without running the filter', async () 
 test('diffTexts works in, and removes, a scratch folder under its root', async () => {
   const root = temp();
   assert.deepEqual(await diffTexts('a\n', 'b\n', root), [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1 }]);
-  assert.deepEqual(readdirSync(root).filter((n) => n.startsWith('tmp-')), []);
+  assert.deepEqual(
+    readdirSync(root).filter((n) => n.startsWith('tmp-')),
+    [],
+  );
 });

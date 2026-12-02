@@ -3,7 +3,15 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import { blackduckHome, cacheDir, findBridge, findWorkflow, mcpHome, platformSuffix, runStage } from '../lib/bridge.mts';
+import {
+  blackduckHome,
+  cacheDir,
+  findBridge,
+  findWorkflow,
+  mcpHome,
+  platformSuffix,
+  runStage,
+} from '../lib/bridge.mts';
 import { fakeBridge, readCalls } from './fake-bridge.mts';
 
 const scratch = (prefix: string) => realpathSync(mkdtempSync(join(tmpdir(), prefix)));
@@ -26,7 +34,11 @@ test('bridge: findBridge reads .bridge-version and the platform folder, and list
   const dir = join(home, 'mcp', 'bridge');
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, '.bridge-version'), '3.0.199\n');
-  const exe = join(dir, `bridge-cli-thin-client-3.0.199-${platformSuffix()}`, process.platform === 'win32' ? 'bridge-cli.exe' : 'bridge-cli');
+  const exe = join(
+    dir,
+    `bridge-cli-thin-client-3.0.199-${platformSuffix()}`,
+    process.platform === 'win32' ? 'bridge-cli.exe' : 'bridge-cli',
+  );
 
   assert.deepEqual(await findBridge(env), { missing: [join(dir, '.bridge-version'), exe] });
 
@@ -36,8 +48,13 @@ test('bridge: findBridge reads .bridge-version and the platform folder, and list
 
   const other = join(home, 'my-bridge');
   writeFileSync(other, '');
-  assert.deepEqual(await findBridge({ ...env, BLACKDUCK_MCP_BRIDGE_PATH: other }), { path: other, version: 'override' });
-  assert.deepEqual(await findBridge({ ...env, BLACKDUCK_MCP_BRIDGE_PATH: join(home, 'nope') }), { missing: [join(home, 'nope')] });
+  assert.deepEqual(await findBridge({ ...env, BLACKDUCK_MCP_BRIDGE_PATH: other }), {
+    path: other,
+    version: 'override',
+  });
+  assert.deepEqual(await findBridge({ ...env, BLACKDUCK_MCP_BRIDGE_PATH: join(home, 'nope') }), {
+    missing: [join(home, 'nope')],
+  });
   assert.deepEqual(await findBridge({ BLACKDUCK_HOME: scratch('bd-bridge-empty-') }).then((r) => 'missing' in r), true);
 });
 
@@ -58,12 +75,17 @@ test('bridge: runStage passes the token only in the environment and removes its 
   const env = { BLACKDUCK_MCP_BRIDGE_CACHE_DIR: '/cache', POLARIS_ACCESS_TOKEN: token, PATH: process.env.PATH };
   for (const code of [0, 2]) {
     const bridge = fakeBridge(dir, { code, out: '{"data":{"sigma":{"exitCode":0}}}', stdout: 'hello' });
-    const run = await runStage(bridge.path, 'polaris-install-tools@0.0.17', { polaris: { serverUrl: 'u' } }, {
-      env,
-      timeoutMs: 10_000,
-      scratchRoot: scratch('bd-bridge-root-'),
-      secretEnv: { BRIDGE_polaris_accessToken: token },
-    });
+    const run = await runStage(
+      bridge.path,
+      'polaris-install-tools@0.0.17',
+      { polaris: { serverUrl: 'u' } },
+      {
+        env,
+        timeoutMs: 10_000,
+        scratchRoot: scratch('bd-bridge-root-'),
+        secretEnv: { BRIDGE_polaris_accessToken: token },
+      },
+    );
     assert.equal(run.exit, code);
     assert.equal(run.stdout, 'hello');
     assert.deepEqual(run.out, { data: { sigma: { exitCode: 0 } } });
@@ -93,7 +115,12 @@ test('bridge: runStage drops every inherited BRIDGE_ key, in any letter case', a
   };
   const token = 'tok-SECRET-123';
   const scratchRoot = scratch('bd-bridge-root-');
-  await runStage(bridge.path, 's@1', {}, { env: inherited, timeoutMs: 10_000, scratchRoot, secretEnv: { BRIDGE_polaris_accessToken: token } });
+  await runStage(
+    bridge.path,
+    's@1',
+    {},
+    { env: inherited, timeoutMs: 10_000, scratchRoot, secretEnv: { BRIDGE_polaris_accessToken: token } },
+  );
   const install = readCalls(bridge.calls).at(-1);
   assert.deepEqual(install.bridgeKeys, ['BRIDGE_CACHE_DIR', 'BRIDGE_polaris_accessToken']);
   assert.equal(install.token, token);
@@ -107,7 +134,12 @@ test('bridge: runStage drops every inherited BRIDGE_ key, in any letter case', a
 
 test('bridge: runStage reports a timeout', async () => {
   const bridge = fakeBridge(scratch('bd-bridge-slow-'), { sleepMs: 5_000 });
-  const run = await runStage(bridge.path, 's@1', {}, { env: {}, timeoutMs: 200, scratchRoot: scratch('bd-bridge-root-') });
+  const run = await runStage(
+    bridge.path,
+    's@1',
+    {},
+    { env: {}, timeoutMs: 200, scratchRoot: scratch('bd-bridge-root-') },
+  );
   assert.equal(run.timedOut, true);
   assert.notEqual(run.exit, 0);
 });

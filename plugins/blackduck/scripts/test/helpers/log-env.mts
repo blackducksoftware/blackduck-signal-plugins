@@ -7,7 +7,13 @@ import type { Env } from '../../lib/types.mts';
 /** `hook.log` of one log set, or of every set in name order, joined; '' when there is none. */
 export function readLogs(home: string, set?: string, file = 'hook.log'): string {
   const root = join(home, 'hook', 'logs');
-  const sets = set ? [set] : existsSync(root) ? readdirSync(root).filter((n) => n !== 'sessions').sort() : [];
+  const sets = set
+    ? [set]
+    : existsSync(root)
+      ? readdirSync(root)
+          .filter((n) => n !== 'sessions')
+          .sort()
+      : [];
   return sets
     .map((s) => join(root, s, file))
     .filter((p) => existsSync(p))
@@ -23,5 +29,10 @@ export function logEnv(extra: Env = {}): {
 } {
   const home = mkdtempSync(join(tmpdir(), 'bd-log-home-'));
   const read = (set?: string, file?: string) => readLogs(home, set, file);
-  return { env: { ...extra, BLACKDUCK_HOME: home }, home, read, lines: (set?: string, file?: string) => read(set, file).split('\n').filter(Boolean) };
+  return {
+    env: { ...extra, BLACKDUCK_HOME: home },
+    home,
+    read,
+    lines: (set?: string, file?: string) => read(set, file).split('\n').filter(Boolean),
+  };
 }

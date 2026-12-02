@@ -9,8 +9,18 @@ import { isManifestFile } from './manifests.mts';
 const run = promisify(execFile);
 // Python virtualenvs and caches hold thousands of packaged files that read as dependency changes.
 const SKIP_DIRS = new Set([
-  'node_modules', '.git', 'dist', 'build', 'target', 'vendor',
-  'venv', '.venv', 'site-packages', '__pycache__', '.tox', '.mypy_cache',
+  'node_modules',
+  '.git',
+  'dist',
+  'build',
+  'target',
+  'vendor',
+  'venv',
+  '.venv',
+  'site-packages',
+  '__pycache__',
+  '.tox',
+  '.mypy_cache',
 ]);
 const MAX_WALK_DEPTH = 6;
 
@@ -25,7 +35,10 @@ async function gitFiles(cwd: string): Promise<string[]> {
   const { stdout } = await run('git', listArgs, {
     maxBuffer: 64 * 1024 * 1024,
   });
-  return stdout.split('\0').filter(Boolean).map((f) => join(root, f));
+  return stdout
+    .split('\0')
+    .filter(Boolean)
+    .map((f) => join(root, f));
 }
 
 // Outside a git repository: walk the tree, skipping dependency and build folders.
@@ -57,7 +70,10 @@ async function listFiles(cwd: string, useGit: boolean): Promise<{ files: string[
 
 // A missing or unreadable file hashes to null, so creating or deleting one counts as a change.
 const hash = (path: string) =>
-  readFile(path).then((bytes) => createHash('sha256').update(bytes).digest('hex'), () => null);
+  readFile(path).then(
+    (bytes) => createHash('sha256').update(bytes).digest('hex'),
+    () => null,
+  );
 
 // Maps each manifest path under cwd to a hash of its contents, and says which listing found them.
 export async function snapshotManifests(
@@ -71,7 +87,10 @@ export async function snapshotManifests(
 }
 
 // Paths whose contents were created, changed, or deleted between two snapshots.
-export function changedManifests(before: Record<string, string | null>, after: Record<string, string | null>): string[] {
+export function changedManifests(
+  before: Record<string, string | null>,
+  after: Record<string, string | null>,
+): string[] {
   const paths = new Set([...Object.keys(before), ...Object.keys(after)]);
   return [...paths].filter((path) => before[path] !== after[path]).sort();
 }

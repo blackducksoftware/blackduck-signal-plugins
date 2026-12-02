@@ -5,7 +5,16 @@ import { blackduckHome } from './bridge.mts';
 import { withLock, type LockLogger } from './lock.mts';
 import { mergeRanges, shiftRanges } from './ranges.mts';
 import { SCRATCH_PREFIX } from './scratch.mts';
-import type { EditRecord, Env, Hunk, NotAnalysedReason, Range, Tracked, WindowPre, WorkspaceFailure } from './types.mts';
+import type {
+  EditRecord,
+  Env,
+  Hunk,
+  NotAnalysedReason,
+  Range,
+  Tracked,
+  WindowPre,
+  WorkspaceFailure,
+} from './types.mts';
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 
@@ -103,12 +112,25 @@ export async function readEditUnlocked(workspace: string, file: string, base: st
 export async function writeEditUnlocked(workspace: string, record: EditRecord, base: string): Promise<void> {
   await mkdir(editsDir(workspace, base), { recursive: true, mode: DIR_MODE });
   const { file, ranges, base: blob } = record;
-  await writeAtomic(editPath(workspace, file, base), JSON.stringify(blob ? { file, ranges, base: blob } : { file, ranges }));
+  await writeAtomic(
+    editPath(workspace, file, base),
+    JSON.stringify(blob ? { file, ranges, base: blob } : { file, ranges }),
+  );
 }
 
-export async function recordEditUnlocked(workspace: string, file: string, ranges: Range[], base: string, blob?: string): Promise<void> {
+export async function recordEditUnlocked(
+  workspace: string,
+  file: string,
+  ranges: Range[],
+  base: string,
+  blob?: string,
+): Promise<void> {
   const existing = await readEditUnlocked(workspace, file, base);
-  await writeEditUnlocked(workspace, { file, ranges: mergeRanges([...(existing?.ranges ?? []), ...ranges]), base: blob ?? existing?.base }, base);
+  await writeEditUnlocked(
+    workspace,
+    { file, ranges: mergeRanges([...(existing?.ranges ?? []), ...ranges]), base: blob ?? existing?.base },
+    base,
+  );
 }
 
 export async function recordChangeUnlocked(
@@ -122,7 +144,11 @@ export async function recordChangeUnlocked(
   const existing = await readEditUnlocked(workspace, file, base);
   const earlier = existing?.ranges ?? [];
   if (earlier.length === 0 && added.length === 0) return;
-  await writeEditUnlocked(workspace, { file, ranges: mergeRanges([...shiftRanges(earlier, hunks), ...added]), base: blob ?? existing?.base }, base);
+  await writeEditUnlocked(
+    workspace,
+    { file, ranges: mergeRanges([...shiftRanges(earlier, hunks), ...added]), base: blob ?? existing?.base },
+    base,
+  );
 }
 
 export async function removeEditUnlocked(workspace: string, file: string, base: string): Promise<void> {
@@ -132,11 +158,24 @@ export async function removeEditUnlocked(workspace: string, file: string, base: 
 // ---- locked wrappers ----
 
 /** Runs `fn` holding the lock of `file`'s record. `fn` may call only unlocked bodies. */
-export function lockEdit<T>(workspace: string, file: string, fn: () => Promise<T>, base: string, logger?: LockLogger): Promise<T> {
+export function lockEdit<T>(
+  workspace: string,
+  file: string,
+  fn: () => Promise<T>,
+  base: string,
+  logger?: LockLogger,
+): Promise<T> {
   return withLock(editPath(workspace, file, base), fn, { logger });
 }
 
-export function recordEdit(workspace: string, file: string, ranges: Range[], base: string, blob?: string, logger?: LockLogger): Promise<void> {
+export function recordEdit(
+  workspace: string,
+  file: string,
+  ranges: Range[],
+  base: string,
+  blob?: string,
+  logger?: LockLogger,
+): Promise<void> {
   return lockEdit(workspace, file, () => recordEditUnlocked(workspace, file, ranges, base, blob), base, logger);
 }
 
@@ -157,10 +196,16 @@ export function removeEdit(workspace: string, file: string, base: string, logger
   return lockEdit(workspace, file, () => removeEditUnlocked(workspace, file, base), base, logger);
 }
 
-const sameRanges = (a: Range[], b: Range[]) => a.length === b.length && a.every((r, i) => r.start === b[i]!.start && r.end === b[i]!.end);
+const sameRanges = (a: Range[], b: Range[]) =>
+  a.length === b.length && a.every((r, i) => r.start === b[i]!.start && r.end === b[i]!.end);
 
 /** Removes the record only if it still equals `listed` (same base and ranges). True when removed. */
-export function removeIfUnchanged(workspace: string, listed: EditRecord, base: string, logger?: LockLogger): Promise<boolean> {
+export function removeIfUnchanged(
+  workspace: string,
+  listed: EditRecord,
+  base: string,
+  logger?: LockLogger,
+): Promise<boolean> {
   return lockEdit(
     workspace,
     listed.file,
@@ -191,7 +236,13 @@ export async function listEdits(workspace: string, base: string): Promise<EditRe
 }
 
 // Marks a recorded file as already reported not analysed, so later Stops skip it until it is edited again.
-export function markWarned(workspace: string, file: string, reason: NotAnalysedReason, base: string, logger?: LockLogger): Promise<void> {
+export function markWarned(
+  workspace: string,
+  file: string,
+  reason: NotAnalysedReason,
+  base: string,
+  logger?: LockLogger,
+): Promise<void> {
   return lockEdit(
     workspace,
     file,
@@ -206,9 +257,17 @@ export function markWarned(workspace: string, file: string, reason: NotAnalysedR
 }
 
 // A recorded file was renamed: its ranges and base move to the new path. False when `from` has no record.
-export async function moveEdit(workspace: string, from: string, to: string, base: string, logger?: LockLogger): Promise<boolean> {
+export async function moveEdit(
+  workspace: string,
+  from: string,
+  to: string,
+  base: string,
+  logger?: LockLogger,
+): Promise<boolean> {
   // Both locks, in path order, so two moves cannot wait on each other.
-  const [first, second] = [from, to].sort((a, b) => editPath(workspace, a, base).localeCompare(editPath(workspace, b, base)));
+  const [first, second] = [from, to].sort((a, b) =>
+    editPath(workspace, a, base).localeCompare(editPath(workspace, b, base)),
+  );
   return lockEdit(
     workspace,
     first!,
@@ -233,7 +292,8 @@ export async function moveEdit(workspace: string, from: string, to: string, base
 
 // ---- dependency files ----
 
-const manifestPath = (workspace: string, file: string, base: string) => join(manifestsDir(workspace, base), `${sha(file).slice(0, 16)}.json`);
+const manifestPath = (workspace: string, file: string, base: string) =>
+  join(manifestsDir(workspace, base), `${sha(file).slice(0, 16)}.json`);
 
 // Dependency files changed. Only the path is kept; the file itself is never scanned.
 export async function recordManifest(workspace: string, file: string, base: string): Promise<void> {
@@ -266,7 +326,10 @@ export async function removeManifests(workspace: string, files: string[], base: 
 export async function recordFailure(workspace: string, failure: WorkspaceFailure, base: string): Promise<void> {
   await mkdir(failuresDir(workspace, base), { recursive: true, mode: DIR_MODE });
   const { root, detail } = failure;
-  await writeAtomic(join(failuresDir(workspace, base), `${sha(failure.name).slice(0, 16)}.json`), JSON.stringify({ root, detail }));
+  await writeAtomic(
+    join(failuresDir(workspace, base), `${sha(failure.name).slice(0, 16)}.json`),
+    JSON.stringify({ root, detail }),
+  );
 }
 
 export async function listFailures(workspace: string, base: string): Promise<WorkspaceFailure[]> {
@@ -302,7 +365,8 @@ export async function saveBashPre(dir: string, pre: WindowPre): Promise<void> {
   await writeAtomic(join(dir, 'pre.json'), JSON.stringify(pre));
 }
 
-const validPre = (pre: any): pre is WindowPre => typeof pre?.root === 'string' && (pre.tree === null || typeof pre.tree === 'string');
+const validPre = (pre: any): pre is WindowPre =>
+  typeof pre?.root === 'string' && (pre.tree === null || typeof pre.tree === 'string');
 
 // Null when absent or malformed. The folder is left for the caller to discard.
 export async function takeBashPre(dir: string): Promise<WindowPre | null> {
@@ -317,24 +381,36 @@ const preLock = (dir: string) => join(dir, 'pre.json');
 export async function claimBashPre(dir: string, logger?: LockLogger): Promise<WindowPre | null> {
   // No lock without a window: locking would recreate a folder another process just discarded.
   if (!(await takeBashPre(dir))) return null;
-  return withLock(preLock(dir), async () => {
-    const pre = await takeBashPre(dir);
-    if (!pre) return null;
-    await rename(join(dir, 'pre.json'), join(dir, 'pre.taken.json'));
-    return pre;
-  }, { logger });
+  return withLock(
+    preLock(dir),
+    async () => {
+      const pre = await takeBashPre(dir);
+      if (!pre) return null;
+      await rename(join(dir, 'pre.json'), join(dir, 'pre.taken.json'));
+      return pre;
+    },
+    { logger },
+  );
 }
 
 /** A locked read-modify-write of a window's pre.json. `fn` returns the new state, or null to leave it. True when written. */
-export async function updateBashPre(dir: string, fn: (pre: WindowPre) => Promise<WindowPre | null>, logger?: LockLogger): Promise<boolean> {
+export async function updateBashPre(
+  dir: string,
+  fn: (pre: WindowPre) => Promise<WindowPre | null>,
+  logger?: LockLogger,
+): Promise<boolean> {
   if (!(await takeBashPre(dir))) return false;
-  return withLock(preLock(dir), async () => {
-    const pre = await takeBashPre(dir);
-    const next = pre ? await fn(pre) : null;
-    if (!next) return false;
-    await writeAtomic(join(dir, 'pre.json'), JSON.stringify(next));
-    return true;
-  }, { logger });
+  return withLock(
+    preLock(dir),
+    async () => {
+      const pre = await takeBashPre(dir);
+      const next = pre ? await fn(pre) : null;
+      if (!next) return false;
+      await writeAtomic(join(dir, 'pre.json'), JSON.stringify(next));
+      return true;
+    },
+    { logger },
+  );
 }
 
 /** Every command window on disk, with the age of its before-state. Windows of any session and root. */
@@ -362,12 +438,16 @@ export async function getStopCycles(workspace: string, base: string): Promise<nu
 }
 
 export function bumpStopCycles(workspace: string, base: string, logger?: LockLogger): Promise<number> {
-  return withLock(cyclesFile(workspace, base), async () => {
-    const next = (await getStopCycles(workspace, base)) + 1;
-    await mkdir(stateDir(workspace, base), { recursive: true, mode: DIR_MODE });
-    await writeAtomic(cyclesFile(workspace, base), String(next));
-    return next;
-  }, { logger });
+  return withLock(
+    cyclesFile(workspace, base),
+    async () => {
+      const next = (await getStopCycles(workspace, base)) + 1;
+      await mkdir(stateDir(workspace, base), { recursive: true, mode: DIR_MODE });
+      await writeAtomic(cyclesFile(workspace, base), String(next));
+      return next;
+    },
+    { logger },
+  );
 }
 
 export function resetStopCycles(workspace: string, base: string, logger?: LockLogger): Promise<void> {
@@ -386,12 +466,21 @@ export async function saveTracked(workspace: string, tracked: Tracked, base: str
 }
 
 /** A locked load-modify-save of the tracked issues. */
-export function updateTracked(workspace: string, fn: (tracked: Tracked) => Tracked, base: string, logger?: LockLogger): Promise<Tracked> {
-  return withLock(trackedFile(workspace, base), async () => {
-    const next = fn(await loadTracked(workspace, base));
-    await saveTracked(workspace, next, base);
-    return next;
-  }, { logger });
+export function updateTracked(
+  workspace: string,
+  fn: (tracked: Tracked) => Tracked,
+  base: string,
+  logger?: LockLogger,
+): Promise<Tracked> {
+  return withLock(
+    trackedFile(workspace, base),
+    async () => {
+      const next = fn(await loadTracked(workspace, base));
+      await saveTracked(workspace, next, base);
+      return next;
+    },
+    { logger },
+  );
 }
 
 /** A new session: drops records, failures, dependency notes, tracked issues and the counter; keeps the object store. */
@@ -403,7 +492,11 @@ export async function clearSession(workspace: string, base: string): Promise<voi
   await rm(cyclesFile(workspace, base), { force: true });
 }
 
-const mtimeMs = (path: string) => stat(path).then((s) => s.mtimeMs, () => 0);
+const mtimeMs = (path: string) =>
+  stat(path).then(
+    (s) => s.mtimeMs,
+    () => 0,
+  );
 
 // Removes the hook's own entries (by STATE_PREFIXES) untouched for maxAgeMs: abandoned by crashed or finished sessions. Anything else in the root is kept.
 export async function pruneStale(maxAgeMs: number, base: string): Promise<void> {

@@ -71,7 +71,10 @@ function workspace(): { cwd: string; deps: Partial<HookDeps> } {
 async function write(ws: ReturnType<typeof workspace>, name: string, content: string) {
   const file = join(ws.cwd, name);
   writeFileSync(file, content);
-  await handle({ hook_event_name: 'PostToolUse', cwd: ws.cwd, tool_name: 'Write', tool_input: { file_path: file, content } }, ws.deps);
+  await handle(
+    { hook_event_name: 'PostToolUse', cwd: ws.cwd, tool_name: 'Write', tool_input: { file_path: file, content } },
+    ws.deps,
+  );
   return file;
 }
 
@@ -84,9 +87,11 @@ test('live: a vulnerable file inside a 121-file batch is reported', { skip }, as
     calls += 1;
     return live(paths, opts);
   };
-  for (let i = 0; i < 60; i++) await write(ws, `clean${i}.js`, `module.exports = function add${i}(a, b) { return a + b; };\n`);
+  for (let i = 0; i < 60; i++)
+    await write(ws, `clean${i}.js`, `module.exports = function add${i}(a, b) { return a + b; };\n`);
   await write(ws, 'vuln.js', VULN_JS);
-  for (let i = 60; i < 120; i++) await write(ws, `clean${i}.js`, `module.exports = function add${i}(a, b) { return a + b; };\n`);
+  for (let i = 60; i < 120; i++)
+    await write(ws, `clean${i}.js`, `module.exports = function add${i}(a, b) { return a + b; };\n`);
   const out = await stop(ws);
   assert.equal(calls, 1);
   assert.equal(out.decision, 'block');
@@ -101,7 +106,10 @@ test('live: a data flow across two files edited in one turn is found', { skip },
   for (const file of [ctl, store]) {
     const alone = await live([file], {});
     assert.equal(alone.status, 'ok');
-    assert.ok(alone.status === 'ok' && !alone.issues.some((i) => i.id === 'path_manipulation_core_java'), `${file} alone`);
+    assert.ok(
+      alone.status === 'ok' && !alone.issues.some((i) => i.id === 'path_manipulation_core_java'),
+      `${file} alone`,
+    );
   }
   const out = await stop(ws);
   assert.equal(out.decision, 'block');
@@ -109,7 +117,7 @@ test('live: a data flow across two files edited in one turn is found', { skip },
   assert.match(out.reason!, /Store\.java:10/);
 });
 
-test('live: a file that crashes sigma does not hide another file\'s finding', { skip }, async () => {
+test("live: a file that crashes sigma does not hide another file's finding", { skip }, async () => {
   const ws = workspace();
   await write(ws, 'crash.py', `x = ${Array(3000).fill('1').join('+')}\n`);
   await write(ws, 'vuln.js', VULN_JS);

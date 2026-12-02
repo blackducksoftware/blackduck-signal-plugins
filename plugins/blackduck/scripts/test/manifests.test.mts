@@ -44,7 +44,9 @@ function setup(): {
     env: logEnv().env,
     runSigmaBatch: async (paths) => {
       scans.push(...paths);
-      return result.status === 'ok' ? { status: 'ok', issues: result.issues.map((i) => ({ ...i, file: paths[0] })) } : result;
+      return result.status === 'ok'
+        ? { status: 'ok', issues: result.issues.map((i) => ({ ...i, file: paths[0] })) }
+        : result;
     },
   };
   return { cwd, base, file, deps, scans, setResult: (r) => (result = r) };
@@ -52,7 +54,11 @@ function setup(): {
 
 type Setup = ReturnType<typeof setup>;
 // Real tool inputs carry fields HookInput does not list (old_string, command), so the parameter is open.
-const post = (cwd: string, tool_name: string, tool_input: HookInput['tool_input'] & Record<string, unknown>): HookInput => ({
+const post = (
+  cwd: string,
+  tool_name: string,
+  tool_input: HookInput['tool_input'] & Record<string, unknown>,
+): HookInput => ({
   hook_event_name: 'PostToolUse',
   cwd,
   tool_name,
@@ -63,7 +69,17 @@ const edit = (t: Setup, file = join(t.cwd, 'package.json')) =>
   handle(post(t.cwd, 'Edit', { file_path: file, old_string: 'a', new_string: 'b' }), t.deps);
 
 test('isManifestFile matches listed names and lockfile suffixes', () => {
-  for (const name of ['package.json', 'yarn.lock', 'requirements.txt', 'go.sum', 'Cargo.lock', 'App.csproj', 'x.fsproj', 'x.vbproj', 'pom.xml']) {
+  for (const name of [
+    'package.json',
+    'yarn.lock',
+    'requirements.txt',
+    'go.sum',
+    'Cargo.lock',
+    'App.csproj',
+    'x.fsproj',
+    'x.vbproj',
+    'pom.xml',
+  ]) {
     assert.equal(isManifestFile(join('/repo', name)), true, name);
   }
   for (const name of ['package.jsonx', 'app.js', 'README.md', 'csproj.txt', 'lockfile.md']) {
@@ -73,17 +89,34 @@ test('isManifestFile matches listed names and lockfile suffixes', () => {
 
 test('isManifestFile matches the added dependency files', async () => {
   for (const name of [
-    'Directory.Packages.props', 'Directory.Build.props', 'bun.lockb', 'deno.json', 'conanfile.txt', 'vcpkg.json', 'environment.yml',
-    'requirements-dev.txt', 'requirements_test.txt', 'foo.gemspec',
+    'Directory.Packages.props',
+    'Directory.Build.props',
+    'bun.lockb',
+    'deno.json',
+    'conanfile.txt',
+    'vcpkg.json',
+    'environment.yml',
+    'requirements-dev.txt',
+    'requirements_test.txt',
+    'foo.gemspec',
   ]) {
     assert.equal(isManifestFile(join('/repo', name)), true, name);
   }
-  for (const name of ['requirements.md', 'requirements.txt.bak', 'conanfile.py', 'Dockerfile', 'requirements/base.txt']) {
+  for (const name of [
+    'requirements.md',
+    'requirements.txt.bak',
+    'conanfile.py',
+    'Dockerfile',
+    'requirements/base.txt',
+  ]) {
     assert.equal(isManifestFile(join('/repo', name)), false, name);
   }
 
   const t = setup();
-  await handle(post(t.cwd, 'Edit', { file_path: join(t.cwd, 'requirements-dev.txt'), old_string: 'a', new_string: 'b' }), t.deps);
+  await handle(
+    post(t.cwd, 'Edit', { file_path: join(t.cwd, 'requirements-dev.txt'), old_string: 'a', new_string: 'b' }),
+    t.deps,
+  );
   assert.deepEqual(await listManifests(t.cwd, t.base), [join(t.cwd, 'requirements-dev.txt')]);
   assert.deepEqual(await listEdits(t.cwd, t.base), []);
   const out = await handle(stop(t.cwd), t.deps);
@@ -154,7 +187,11 @@ test('the round-cap message and the notice are both shown', async () => {
   assert.match(out.systemMessage!, /package\.json/);
 });
 
-const bash = (cwd: string, extra: Partial<HookInput> = {}): HookInput => ({ ...post(cwd, 'Bash', { command: 'npm install' }), tool_use_id: 'T1', ...extra });
+const bash = (cwd: string, extra: Partial<HookInput> = {}): HookInput => ({
+  ...post(cwd, 'Bash', { command: 'npm install' }),
+  tool_use_id: 'T1',
+  ...extra,
+});
 const preBash = (cwd: string, extra: Partial<HookInput> = {}): HookInput => ({
   ...post(cwd, 'Bash', { command: 'npm install' }),
   hook_event_name: 'PreToolUse',
@@ -217,10 +254,7 @@ test('the snapshot is consumed, so a second PostToolUse does not record again', 
 
 test('changedManifests reports changed, created, and deleted paths only', async () => {
   const { changedManifests } = await import('../lib/manifest-snapshot.mts');
-  assert.deepEqual(
-    changedManifests({ a: 'h1', b: 'h2', c: 'h3' }, { a: 'h1', b: 'h9', d: 'h4' }),
-    ['b', 'c', 'd'],
-  );
+  assert.deepEqual(changedManifests({ a: 'h1', b: 'h2', c: 'h3' }, { a: 'h1', b: 'h9', d: 'h4' }), ['b', 'c', 'd']);
   assert.deepEqual(changedManifests({ a: 'h1' }, { a: 'h1' }), []);
 });
 
@@ -241,7 +275,11 @@ test('the tree walk skips virtualenv and cache folders', async () => {
   assert.equal(listing, 'walk');
   const paths = Object.keys(manifests);
   for (const dir of skipped) {
-    assert.equal(paths.some((p) => p.startsWith(join(t.cwd, dir) + '/')), false, dir);
+    assert.equal(
+      paths.some((p) => p.startsWith(join(t.cwd, dir) + '/')),
+      false,
+      dir,
+    );
   }
   assert.ok(paths.includes(join(t.cwd, 'env', 'package.json')));
   assert.ok(paths.includes(join(t.cwd, 'src', 'requirements.txt')));

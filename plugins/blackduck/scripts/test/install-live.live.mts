@@ -14,18 +14,23 @@ import { captureLogger } from './helpers/capture-logger.mts';
 
 async function skipReason(): Promise<string | null> {
   const env = process.env;
-  if (!sanitize(env.POLARIS_SERVER_URL) || !sanitize(env.POLARIS_ACCESS_TOKEN)) return 'POLARIS_SERVER_URL and POLARIS_ACCESS_TOKEN not set';
+  if (!sanitize(env.POLARIS_SERVER_URL) || !sanitize(env.POLARIS_ACCESS_TOKEN))
+    return 'POLARIS_SERVER_URL and POLARIS_ACCESS_TOKEN not set';
   if ('missing' in (await findBridge(env))) return 'no Black Duck MCP Bridge';
   const stage = await findWorkflow(env, 'polaris-install-tools');
   if (!stage) return 'polaris-install-tools not in the MCP cache';
   const cached = stage.split('@')[1];
-  if (compareVersions(cached, MIN_INSTALL_TOOLS) < 0) return `cached polaris-install-tools ${cached} is older than ${MIN_INSTALL_TOOLS}`;
+  if (compareVersions(cached, MIN_INSTALL_TOOLS) < 0)
+    return `cached polaris-install-tools ${cached} is older than ${MIN_INSTALL_TOOLS}`;
   return null;
 }
 
 const reason = await skipReason();
 
-test('install-live: polaris-install-tools installs and then reuses Sigma', { skip: reason ?? false, timeout: 900_000 }, async () => {
+test('install-live: polaris-install-tools installs and then reuses Sigma', {
+  skip: reason ?? false,
+  timeout: 900_000,
+}, async () => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'bd-install-live-')));
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'bd-install-live-ws-')));
   const bridge = await findBridge(process.env);
@@ -44,12 +49,18 @@ test('install-live: polaris-install-tools installs and then reuses Sigma', { ski
   if (!first.ok) return;
   assert.match(log.text(), /Sigma install: mode default \(no \/scan link\)/);
   assert.notEqual(first.version, 'unknown');
-  assert.equal(execFileSync(first.path, ['--version'], { encoding: 'utf8' }).match(/^sigma\s+(\S+)/m)?.[1], first.version);
+  assert.equal(
+    execFileSync(first.path, ['--version'], { encoding: 'utf8' }).match(/^sigma\s+(\S+)/m)?.[1],
+    first.version,
+  );
 
   const second = await installSigma(hookHome, root, log);
   assert.equal(second.ok && second.downloaded, false, 'second run reuses Sigma');
   assert.equal(second.ok && second.path, first.path);
 
   const both = await Promise.all([installSigma(hookHome, root), installSigma(hookHome, root)]);
-  assert.ok(both.every((r) => r.ok), JSON.stringify(both));
+  assert.ok(
+    both.every((r) => r.ok),
+    JSON.stringify(both),
+  );
 });

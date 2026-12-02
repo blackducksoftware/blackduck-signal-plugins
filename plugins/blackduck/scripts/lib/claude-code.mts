@@ -3,8 +3,20 @@ import { realpath, readFile } from 'node:fs/promises';
 import { isAbsolute, resolve } from 'node:path';
 import { sanitize, serverOrigin } from './bridge.mts';
 import {
-  beginWindow, decide, endWindow, isCodeFile, markBackground, openWorkspace, recordBaseContent, recordContentChange,
-  recordSearchedChange, spans, usesGit, type Running, type RunningTask, type Workspace,
+  beginWindow,
+  decide,
+  endWindow,
+  isCodeFile,
+  markBackground,
+  openWorkspace,
+  recordBaseContent,
+  recordContentChange,
+  recordSearchedChange,
+  spans,
+  usesGit,
+  type Running,
+  type RunningTask,
+  type Workspace,
 } from './core.mts';
 import { createLogger, errorSummary, removeIdleSets, setName, type Logger, type LogSet } from './log.mts';
 import { isManifestFile } from './manifests.mts';
@@ -40,8 +52,10 @@ export type HookInput = {
 
 export type HookOutput = { decision?: 'block'; reason?: string; systemMessage?: string };
 
-export const SESSION_BANNER = 'Black Duck: this session is protected. Platform security guardrails have been injected, and your changes are scanned for security issues.';
-export const GIT_SCAN_OFF = 'Git scanning is off (BLACKDUCK_SAST_DISABLE_GIT_SCAN): changes made by shell commands are not scanned; only Edit and Write changes are.';
+export const SESSION_BANNER =
+  'Black Duck: this session is protected. Platform security guardrails have been injected, and your changes are scanned for security issues.';
+export const GIT_SCAN_OFF =
+  'Git scanning is off (BLACKDUCK_SAST_DISABLE_GIT_SCAN): changes made by shell commands are not scanned; only Edit and Write changes are.';
 
 export const stateNotWritable = (dir: string, code: string) =>
   `Black Duck: the hook cannot write its state folder ${dir} (${code}), so changes in this session are not scanned.`;
@@ -58,13 +72,20 @@ export const workspaceRoot = (input: HookInput, env: Env) => real(env.CLAUDE_PRO
 
 async function workspace(input: HookInput, deps: HookDeps, logger: Logger): Promise<Workspace> {
   const root = await workspaceRoot(input, deps.env);
-  return openWorkspace(root, input.session_id, { base: deps.base, env: deps.env, git: !gitScanDisabled(deps.env), logger });
+  return openWorkspace(root, input.session_id, {
+    base: deps.base,
+    env: deps.env,
+    git: !gitScanDisabled(deps.env),
+    logger,
+  });
 }
 
 /** The log set of a /scan link: one per server, application and project, or `no-project` without a link or server URL. */
 export function logSetFor(env: Env, link: ScanLink | null): LogSet {
   const server = sanitize(env.POLARIS_SERVER_URL);
-  return link && server ? { kind: 'project', server, application: link.applicationName, project: link.projectName } : { kind: 'none' };
+  return link && server
+    ? { kind: 'project', server, application: link.applicationName, project: link.projectName }
+    : { kind: 'none' };
 }
 
 const describeSet = (set: LogSet) =>
@@ -110,23 +131,36 @@ async function openLog(input: HookInput, deps: HookDeps, event: string): Promise
     const base = createLogger(env, set, ctx, deps.logOptions);
     if (!session) return { logger: eventLogger(base, event) };
     const name = setName(set);
-    const project = set.kind === 'project' ? { server: set.server, application: set.application, project: set.project } : null;
-    const step = await updateTurn(env, session, (s) => {
-      const r = startEvent(s, { event, promptId: input.prompt_id, source: input.source, agent: Boolean(input.agent_id) });
-      const from = s.set !== undefined && s.set !== name ? { name: s.set, set: previousSet(s) } : null;
-      return { next: { ...r.next, set: name, project }, result: { ...r, from } };
-    }, {
-      logger: buffer,
-      after: async (r) => {
-        const logger = base.with({ turn: r.turn });
-        await writeEntries(base, r.entries);
-        if (r.from) {
-          await logger.moveTo(r.from.set).info(`log set changed from ${r.from.name} to ${name} (${describeSet(set)})`);
-          await logger.info(`log set changed from ${r.from.name} to ${name}`);
-        }
-        await flush(eventLogger(logger, event));
+    const project =
+      set.kind === 'project' ? { server: set.server, application: set.application, project: set.project } : null;
+    const step = await updateTurn(
+      env,
+      session,
+      (s) => {
+        const r = startEvent(s, {
+          event,
+          promptId: input.prompt_id,
+          source: input.source,
+          agent: Boolean(input.agent_id),
+        });
+        const from = s.set !== undefined && s.set !== name ? { name: s.set, set: previousSet(s) } : null;
+        return { next: { ...r.next, set: name, project }, result: { ...r, from } };
       },
-    });
+      {
+        logger: buffer,
+        after: async (r) => {
+          const logger = base.with({ turn: r.turn });
+          await writeEntries(base, r.entries);
+          if (r.from) {
+            await logger
+              .moveTo(r.from.set)
+              .info(`log set changed from ${r.from.name} to ${name} (${describeSet(set)})`);
+            await logger.info(`log set changed from ${r.from.name} to ${name}`);
+          }
+          await flush(eventLogger(logger, event));
+        },
+      },
+    );
     return { logger: eventLogger(base.with({ turn: step.turn }), event), turn: step.turn };
   } catch {
     const fallback = eventLogger(createLogger(env, { kind: 'none' }, ctx, deps.logOptions), event);
@@ -202,7 +236,9 @@ async function onSessionStart(input: HookInput, deps: HookDeps, logger: Logger):
   const set = logger.set;
   const url = sanitize(deps.env.POLARIS_SERVER_URL);
   const project = set.kind === 'project' ? `${set.application}/${set.project}` : 'none';
-  await logger.info(`session start source=${input.source ?? '-'} workspace=${ws.root} project=${project} server=${url ? serverOrigin(url) : '-'}`);
+  await logger.info(
+    `session start source=${input.source ?? '-'} workspace=${ws.root} project=${project} server=${url ? serverOrigin(url) : '-'}`,
+  );
   // Not awaited: a year-long sweep, once per session start.
   void removeIdleSets(deps.env);
   void removeIdleSessions(deps.env);
@@ -226,7 +262,16 @@ async function onSessionStart(input: HookInput, deps: HookDeps, logger: Logger):
     await logger.debug(`error message: ${errorMessage(err)}`);
     return null;
   });
-  return { systemMessage: [SESSION_BANNER, root.ok ? null : stateNotWritable(ws.base, root.code), note, ws.git ? null : GIT_SCAN_OFF].filter(Boolean).join(' ') };
+  return {
+    systemMessage: [
+      SESSION_BANNER,
+      root.ok ? null : stateNotWritable(ws.base, root.code),
+      note,
+      ws.git ? null : GIT_SCAN_OFF,
+    ]
+      .filter(Boolean)
+      .join(' '),
+  };
 }
 
 const windowId = (input: HookInput) => input.tool_use_id ?? 'none';
@@ -268,7 +313,11 @@ export function runningTasks(input: HookInput): Running {
     if (!t || typeof t !== 'object' || typeof t.id !== 'string') continue;
     // A task listed as finished is not running, whatever the host keeps listing.
     if (typeof t.status === 'string' && t.status !== 'running') continue;
-    tasks.push({ id: t.id, type: typeof t.type === 'string' ? t.type : '', ...(typeof t.command === 'string' ? { command: t.command } : {}) });
+    tasks.push({
+      id: t.id,
+      type: typeof t.type === 'string' ? t.type : '',
+      ...(typeof t.command === 'string' ? { command: t.command } : {}),
+    });
   }
   return { known: true, tasks };
 }
@@ -338,10 +387,15 @@ async function onStop(input: HookInput, deps: HookDeps, logger: Logger): Promise
     await logger.error(`state folder not writable (${root.code}): ${ws.base}; Stop not scanned`);
     if (input.session_id) {
       const none = { scanned: 0, findings: 0, notAnalysed: 0, deferred: 0, capped: false };
-      await updateTurn(deps.env, input.session_id, (state) => {
-        const r = endStop(state, false, none);
-        return { next: r.next, result: r.entries };
-      }, { logger, after: (entries) => writeEntries(logger, entries) }).catch(() => {});
+      await updateTurn(
+        deps.env,
+        input.session_id,
+        (state) => {
+          const r = endStop(state, false, none);
+          return { next: r.next, result: r.entries };
+        },
+        { logger, after: (entries) => writeEntries(logger, entries) },
+      ).catch(() => {});
     }
     return { systemMessage: stopNotScanned(ws.base, root.code) };
   }
@@ -350,10 +404,15 @@ async function onStop(input: HookInput, deps: HookDeps, logger: Logger): Promise
   const blocked = 'decision' in decision;
   if (input.session_id) {
     // The turn end is written under the turn lock, so it precedes the next turn's start.
-    await updateTurn(deps.env, input.session_id, (state) => {
-      const r = endStop(state, blocked, decision.summary);
-      return { next: r.next, result: r.entries };
-    }, { logger, after: (entries) => writeEntries(logger, entries) }).catch(() => {});
+    await updateTurn(
+      deps.env,
+      input.session_id,
+      (state) => {
+        const r = endStop(state, blocked, decision.summary);
+        return { next: r.next, result: r.entries };
+      },
+      { logger, after: (entries) => writeEntries(logger, entries) },
+    ).catch(() => {});
   }
   if ('decision' in decision) return { decision: 'block', reason: decision.reason };
   return decision.notes.length ? { systemMessage: decision.notes.join('\n') } : {};

@@ -6,7 +6,18 @@ import { captureLogger } from './helpers/capture-logger.mts';
 import { homedir, tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import {
-  stateDir, storeDir, recordEdit, listEdits, clearSession, bumpStopCycles, getStopCycles, stateRoot, checkStateRoot, writeEditUnlocked, STATE_PREFIXES, listWindows,
+  stateDir,
+  storeDir,
+  recordEdit,
+  listEdits,
+  clearSession,
+  bumpStopCycles,
+  getStopCycles,
+  stateRoot,
+  checkStateRoot,
+  writeEditUnlocked,
+  STATE_PREFIXES,
+  listWindows,
 } from '../lib/state.mts';
 
 const base = () => mkdtempSync(join(tmpdir(), 'bd-state-test-'));
@@ -30,9 +41,23 @@ test('recordEdit then listEdits returns the file with its ranges', async () => {
 test('recordEdit merges ranges for the same file', async () => {
   const b = base();
   await recordEdit('/work/a', '/work/a/x.js', [{ start: 3, end: 4 }], b);
-  await recordEdit('/work/a', '/work/a/x.js', [{ start: 5, end: 6 }, { start: 20, end: 20 }], b);
+  await recordEdit(
+    '/work/a',
+    '/work/a/x.js',
+    [
+      { start: 5, end: 6 },
+      { start: 20, end: 20 },
+    ],
+    b,
+  );
   assert.deepEqual(await listEdits('/work/a', b), [
-    { file: '/work/a/x.js', ranges: [{ start: 3, end: 6 }, { start: 20, end: 20 }] },
+    {
+      file: '/work/a/x.js',
+      ranges: [
+        { start: 3, end: 6 },
+        { start: 20, end: 20 },
+      ],
+    },
   ]);
 });
 
@@ -88,7 +113,10 @@ test('listEdits skips a corrupt state file instead of throwing', async () => {
   await recordEdit('/work/a', '/work/a/ok.js', [{ start: 1, end: 1 }], b);
   mkdirSync(join(stateDir('/work/a', b), 'edits'), { recursive: true });
   writeFileSync(join(stateDir('/work/a', b), 'edits', 'bad.json'), '{not json');
-  assert.deepEqual((await listEdits('/work/a', b)).map((e) => e.file), ['/work/a/ok.js']);
+  assert.deepEqual(
+    (await listEdits('/work/a', b)).map((e) => e.file),
+    ['/work/a/ok.js'],
+  );
 });
 
 import { removeEdit } from '../lib/state.mts';
@@ -98,7 +126,10 @@ test('removeEdit drops one file and keeps the others', async () => {
   await recordEdit('/work/a', '/work/a/x.js', [{ start: 1, end: 1 }], b);
   await recordEdit('/work/a', '/work/a/y.js', [{ start: 2, end: 2 }], b);
   await removeEdit('/work/a', '/work/a/x.js', b);
-  assert.deepEqual((await listEdits('/work/a', b)).map((e) => e.file), ['/work/a/y.js']);
+  assert.deepEqual(
+    (await listEdits('/work/a', b)).map((e) => e.file),
+    ['/work/a/y.js'],
+  );
 });
 
 test('removeEdit on an unknown file does not throw', async () => {
@@ -198,9 +229,19 @@ test('markWarned marks an edit and a new recordEdit clears it', async () => {
   const b = base();
   await recordEdit('/work/a', '/work/a/x.js', [{ start: 1, end: 2 }], b);
   await markWarned('/work/a', '/work/a/x.js', 'empty', b);
-  assert.deepEqual(await listEdits('/work/a', b), [{ file: '/work/a/x.js', ranges: [{ start: 1, end: 2 }], warned: 'empty' }]);
+  assert.deepEqual(await listEdits('/work/a', b), [
+    { file: '/work/a/x.js', ranges: [{ start: 1, end: 2 }], warned: 'empty' },
+  ]);
   await recordEdit('/work/a', '/work/a/x.js', [{ start: 5, end: 5 }], b);
-  assert.deepEqual(await listEdits('/work/a', b), [{ file: '/work/a/x.js', ranges: [{ start: 1, end: 2 }, { start: 5, end: 5 }] }]);
+  assert.deepEqual(await listEdits('/work/a', b), [
+    {
+      file: '/work/a/x.js',
+      ranges: [
+        { start: 1, end: 2 },
+        { start: 5, end: 5 },
+      ],
+    },
+  ]);
   await markWarned('/work/a', '/work/a/unknown.js', 'missing', b);
   assert.equal((await listEdits('/work/a', b)).length, 1);
 });
@@ -209,10 +250,24 @@ test('moveEdit merges into the new path and removes the old', async () => {
   const { moveEdit } = await import('../lib/state.mts');
   const b = base();
   await recordEdit('/work/a', '/work/a/old.js', [{ start: 3, end: 4 }], b);
-  await recordEdit('/work/a', '/work/a/new.js', [{ start: 5, end: 5 }, { start: 9, end: 9 }], b);
+  await recordEdit(
+    '/work/a',
+    '/work/a/new.js',
+    [
+      { start: 5, end: 5 },
+      { start: 9, end: 9 },
+    ],
+    b,
+  );
   assert.equal(await moveEdit('/work/a', '/work/a/old.js', '/work/a/new.js', b), true);
   assert.deepEqual(await listEdits('/work/a', b), [
-    { file: '/work/a/new.js', ranges: [{ start: 3, end: 5 }, { start: 9, end: 9 }] },
+    {
+      file: '/work/a/new.js',
+      ranges: [
+        { start: 3, end: 5 },
+        { start: 9, end: 9 },
+      ],
+    },
   ]);
 });
 
@@ -234,8 +289,16 @@ const stateModule = new URL('../lib/state.mts', import.meta.url).href;
 // Runs `body` in a separate Node process with `state` bound to the state module.
 const child = (body: string) =>
   new Promise<void>((done, fail) => {
-    const p = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e',
-      `const state = await import(${JSON.stringify(stateModule)}); ${body}`], { stdio: ['ignore', 'ignore', 'pipe'] });
+    const p = spawn(
+      process.execPath,
+      [
+        '--disable-warning=ExperimentalWarning',
+        '--input-type=module',
+        '-e',
+        `const state = await import(${JSON.stringify(stateModule)}); ${body}`,
+      ],
+      { stdio: ['ignore', 'ignore', 'pipe'] },
+    );
     let err = '';
     p.stderr.on('data', (d) => (err += d));
     p.on('exit', (code) => (code === 0 ? done() : fail(new Error(`child exited ${code}: ${err}`))));
@@ -246,7 +309,9 @@ test('parallel recording keeps every range', async () => {
   const file = '/work/a/x.js';
   await Promise.all(
     Array.from({ length: 20 }, (_, i) =>
-      child(`await state.recordChange('/work/a', ${JSON.stringify(file)}, [], [{ start: ${i * 2 + 1}, end: ${i * 2 + 1} }], ${JSON.stringify(b)});`),
+      child(
+        `await state.recordChange('/work/a', ${JSON.stringify(file)}, [], [{ start: ${i * 2 + 1}, end: ${i * 2 + 1} }], ${JSON.stringify(b)});`,
+      ),
     ),
   );
   const [record] = await listEdits('/work/a', b);
@@ -288,7 +353,11 @@ test('a stale lock is taken over and a held lock times out', async () => {
   const started = Date.now();
   await withLock(path, async () => {}, { timeoutMs: 200, logger });
   assert.ok(Date.now() - started >= 200);
-  assert.ok(logger.entries.some((e) => e.level === 'WARN' && new RegExp(`^lock timeout on ${path} after \\d+ ms; ran unlocked$`).test(e.msg)));
+  assert.ok(
+    logger.entries.some(
+      (e) => e.level === 'WARN' && new RegExp(`^lock timeout on ${path} after \\d+ ms; ran unlocked$`).test(e.msg),
+    ),
+  );
   assert.ok(statSync(`${path}.lock`), 'a lock it did not take is left in place');
 
   // moveEdit holds both locks and calls only unlocked bodies, so it never waits on itself.
@@ -298,7 +367,10 @@ test('a stale lock is taken over and a held lock times out', async () => {
   const t0 = Date.now();
   await moveRecord('/work/a', '/work/a/from.js', '/work/a/to.js', m, quiet);
   assert.ok(Date.now() - t0 < 1000, `moveEdit took ${Date.now() - t0} ms`);
-  assert.deepEqual((await listEdits('/work/a', m)).map((e) => e.file), ['/work/a/to.js']);
+  assert.deepEqual(
+    (await listEdits('/work/a', m)).map((e) => e.file),
+    ['/work/a/to.js'],
+  );
   assert.deepEqual(quiet.messages('WARN'), [], 'no contention, no WARN');
 });
 
@@ -310,14 +382,21 @@ test('state: a lock fault in a state function is logged at WARN', async () => {
   makeDir(join(lock, '..'), { recursive: true });
   const holder = spawn(
     process.execPath,
-    ['-e', `const fs=require('fs');const l=${JSON.stringify(lock)};fs.writeFileSync(l,'');const t=setInterval(()=>{const n=new Date();fs.utimesSync(l,n,n)},500);setTimeout(()=>{clearInterval(t);fs.rmSync(l,{force:true})},7000)`],
+    [
+      '-e',
+      `const fs=require('fs');const l=${JSON.stringify(lock)};fs.writeFileSync(l,'');const t=setInterval(()=>{const n=new Date();fs.utimesSync(l,n,n)},500);setTimeout(()=>{clearInterval(t);fs.rmSync(l,{force:true})},7000)`,
+    ],
     { stdio: 'ignore' },
   );
   try {
     await new Promise((r) => setTimeout(r, 300));
     const logger = captureLogger();
     await moveRecord('/work/a', '/work/a/from.js', '/work/a/to.js', m, logger);
-    assert.deepEqual((await listEdits('/work/a', m)).map((e) => e.file), ['/work/a/to.js'], 'it ran unlocked and completed');
+    assert.deepEqual(
+      (await listEdits('/work/a', m)).map((e) => e.file),
+      ['/work/a/to.js'],
+      'it ran unlocked and completed',
+    );
     const warns = logger.messages('WARN');
     assert.equal(warns.length, 1);
     assert.ok(warns[0]!.startsWith(`lock timeout on ${lock.slice(0, -'.lock'.length)} after `), warns[0]);
@@ -343,7 +422,7 @@ test('lock: a stale lock that cannot be removed is waited on like a held one, th
     const logger = captureLogger();
     let runs = 0;
     const started = Date.now();
-    assert.equal(await withLock(path, async () => (runs += 1, 'ran'), { timeoutMs: 300, logger }), 'ran');
+    assert.equal(await withLock(path, async () => ((runs += 1), 'ran'), { timeoutMs: 300, logger }), 'ran');
     assert.ok(Date.now() - started < 300 + 1000, `${Date.now() - started} ms`);
     assert.equal(runs, 1);
     assert.equal(logger.messages('WARN').length, 1);
@@ -389,7 +468,10 @@ test('lock: a stale lock that cannot be removed is waited on like a held one, th
   utimesSync(`${removable}.lock`, old, old);
   const logger = captureLogger();
   let lockedDuring = false;
-  await withLock(removable, async () => void (lockedDuring = existsSync(`${removable}.lock`)), { timeoutMs: 300, logger });
+  await withLock(removable, async () => void (lockedDuring = existsSync(`${removable}.lock`)), {
+    timeoutMs: 300,
+    logger,
+  });
   assert.ok(lockedDuring, 'the lock exists while the work runs');
   assert.equal(existsSync(`${removable}.lock`), false);
   assert.ok(logger.messages('DEBUG').includes(`stale lock taken over on ${removable}`));
@@ -404,7 +486,8 @@ test('updateTracked is a locked load-modify-save', async () => {
 test('stateRoot resolves under the Black Duck home', () => {
   assert.equal(stateRoot({ BLACKDUCK_HOME: '/h' }), join('/h', 'hook', 'state'));
   const fallback = join(homedir(), '.blackduck', 'hook', 'state');
-  for (const v of [undefined, '', '  ', '${user_config.blackduck_home}']) assert.equal(stateRoot({ BLACKDUCK_HOME: v }), fallback, String(v));
+  for (const v of [undefined, '', '  ', '${user_config.blackduck_home}'])
+    assert.equal(stateRoot({ BLACKDUCK_HOME: v }), fallback, String(v));
 });
 
 test('pruneStale removes old entries of each kind and nothing else', async () => {
@@ -428,7 +511,8 @@ test('pruneStale removes old entries of each kind and nothing else', async () =>
 
   const samples = [...folders, probe];
   for (const sample of samples) assert.equal(STATE_PREFIXES.filter((p) => sample.startsWith(p)).length, 1, sample);
-  for (const p of STATE_PREFIXES) for (const q of STATE_PREFIXES) if (p !== q) assert.ok(!p.startsWith(q), `${p} starts with ${q}`);
+  for (const p of STATE_PREFIXES)
+    for (const q of STATE_PREFIXES) if (p !== q) assert.ok(!p.startsWith(q), `${p} starts with ${q}`);
 
   const w = base();
   for (const name of ['bash-0123456789abcdef', 'ws-0123abcd', 'tmp-AbC123']) {
@@ -436,7 +520,10 @@ test('pruneStale removes old entries of each kind and nothing else', async () =>
     writeFileSync(join(w, name, 'pre.json'), JSON.stringify({ root: '/r', tree: null }));
   }
   const windows = await listWindows(w);
-  assert.deepEqual(windows.map((win) => basename(win.dir)), ['bash-0123456789abcdef']);
+  assert.deepEqual(
+    windows.map((win) => basename(win.dir)),
+    ['bash-0123456789abcdef'],
+  );
 });
 
 test('checkStateRoot reports whether the root can be written', async () => {
@@ -481,6 +568,9 @@ test('a failed state write leaves no temporary file', async () => {
   mkdirSync(editPath('/work/a', '/work/a/x.js', b), { recursive: true });
   await assert.rejects(writeEditUnlocked('/work/a', record('/work/a/x.js'), b));
   const dir = join(stateDir('/work/a', b), 'edits');
-  assert.deepEqual(readdirSync(dir).filter((n) => n.endsWith('.tmp')), []);
+  assert.deepEqual(
+    readdirSync(dir).filter((n) => n.endsWith('.tmp')),
+    [],
+  );
   assert.deepEqual(await listEdits('/work/a', b), [record('/work/a/kept.js')]);
 });
