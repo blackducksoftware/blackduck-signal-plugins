@@ -1,0 +1,37 @@
+// Test helper: runs a script in its own Node process, so per-process state (the log writer's give-up flag) starts fresh.
+import { spawn } from 'node:child_process';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { Env } from '../../lib/types.mts';
+
+export const hookScript = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'sast-hook.mts');
+
+/**
+ * Runs `script` with `args`, `stdin` and `env` (plus PATH). Rejects on a non-zero exit, on stderr output, or after
+ * 30 s, so an endless wait fails the test instead of hanging the suite.
+ */
+export function runNode(
+  script: string,
+  args: string[],
+  { env = {}, stdin = '' }: { env?: Env; stdin?: string } = {},
+): Promise<string> {
+  return new Promise((done, fail) => {
+    const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', script, ...args], {
+      env: { ...env, PATH: process.env.PATH },
+    });
+    const timer = setTimeout(() => child.kill('SIGKILL'), 30_000);
+    let out = '';
+    let err = '';
+    child.stdout.on('data', (d) => (out += d));
+    child.stderr.on('data', (d) => (err += d));
+    child.on('exit', (code, signal) => {
+      clearTimeout(timer);
+      if (code === 0 && !err) done(out);
+      else fail(new Error(`exit ${code ?? signal}: ${err}`));
+    });
+    child.stdin.end(stdin);
+  });
+}
+
+/** One hook event through `sast-hook.mts`, as Claude Code runs it; resolves the hook's stdout. */
+export const runHook = (input: object, env: Env) => runNode(hookScript, [], { env, stdin: JSON.stringify(input) });

@@ -1,0 +1,18 @@
+{
+  "compilerOptions": {
+    "noEmit": true,
+    "strict": true,
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "target": "es2022",
+    "types": ["node"],
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true
+  },
+  "include": [
+    "plugins/blackduck/scripts/*.mts",
+    "plugins/blackduck/scripts/lib/*.mts",
+    "plugins/blackduck/scripts/test/*.mts"
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "sigma_runtime": {
+    "version": "2026.9.1",
+    "command": [
+      "analyze",
+      "--make-paths-absolute",
+      "-o",
+      "/tmp/sigma-poc/out-notes.txt.json",
+      "/tmp/sigma-poc/notes.txt"
+    ]
+  },
+  "revision": "1.4.0",
+  "issues": {
+    "created": "2026-10-20 20:57:08.717196 +00:00:00",
+    "issues": []
+  }
+}
