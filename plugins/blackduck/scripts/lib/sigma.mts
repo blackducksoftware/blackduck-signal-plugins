@@ -83,18 +83,11 @@ async function readConsole(home: string): Promise<{ stdout: string; stderr: stri
   return { stdout: await read('-stdout'), stderr: await read('-stderr') };
 }
 
-/**
- * Bridge splits `sigma.args` itself and passes each quoted path on unchanged, except that it turns every `\` into `/`
- * (Bridge 3.0.199, sigma-execution 0.0.13; probes 2026-12-03). A `"` ends the quoted path and Bridge fails. Off Windows
- * a `\` belongs to the file name, so the `/` would name a different file.
- */
+/** Bridge turns every `\` in a path into `/` and fails on a `"`. Off Windows a `\` belongs to the file name, so the `/` would name another file. */
 export const unsafePath = (path: string, platform: string = process.platform): boolean =>
   path.includes('"') || (platform !== 'win32' && path.includes('\\'));
 
-/**
- * One key for every form of a Windows path that Sigma may write: `\\?\C:\…`, `\\?\UNC\server\share\…`, `C:\…` or `C:/…`, in
- * any case. Elsewhere the path itself.
- */
+/** One key for the forms a Windows path can take (`\\?\C:\…`, `C:\…`, `C:/…`, any case); elsewhere the path itself. */
 export function pathKey(path: string, platform: string = process.platform): string {
   if (platform !== 'win32') return path;
   return path
@@ -139,7 +132,7 @@ export async function runSigmaBatch(paths: string[], opts: SigmaBatchOptions = {
   // Sigma reports the paths it canonicalised; each one is returned as the path it was given, which the caller matches on.
   const given = new Map<string, string>();
   for (const p of safe) if (!given.has(pathKey(p, platform))) given.set(pathKey(p, platform), p);
-  const asGiven = (p: string) => given.get(pathKey(p, platform)) ?? p;
+  const asGiven = (p: string) => (typeof p === 'string' ? (given.get(pathKey(p, platform)) ?? p) : p);
   const coverage: Coverage = { requested: safe.length, identified: null, missing: [], unsafe };
   // With no paths Sigma scans its working directory, so an empty list is never passed.
   if (safe.length === 0) return { status: 'ok', issues: [], coverage: { ...coverage, identified: 0 } };

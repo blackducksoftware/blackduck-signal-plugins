@@ -196,6 +196,7 @@ test('sigma: on Windows, the paths Sigma reports map back to the given paths', a
     filepath,
     fingerprint: `f${n}`,
   }));
+  // The line is the form MISSING_LINE reads; Sigma's wording on Windows has not been observed.
   const consoleText = `[2026-11-18 21:59:07 (ThreadId(001)|RayonId(None))] WARNING: No such file or directory (os error 2): \\\\?\\C:\\w\\gone.js\n`;
   const given = ['C:\\w\\a.js', 'C:\\w\\b.js', 'C:\\w\\c.js', 'C:\\w\\gone.js', '\\\\srv\\share\\d.js'];
 
