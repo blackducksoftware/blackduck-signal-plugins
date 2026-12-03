@@ -83,8 +83,26 @@ async function readConsole(home: string): Promise<{ stdout: string; stderr: stri
   return { stdout: await read('-stdout'), stderr: await read('-stderr') };
 }
 
-/** Bridge appends `sigma.args` unescaped, so a path holding any of these cannot be quoted safely. */
-const UNSAFE = /["\\\n\r]|\$\{/;
+/**
+ * Bridge splits `sigma.args` itself and passes each quoted path on unchanged, except that it turns every `\` into `/`
+ * (Bridge 3.0.199, sigma-execution 0.0.13; probes 2026-12-03). A `"` ends the quoted path and Bridge fails. Off Windows
+ * a `\` belongs to the file name, so the `/` would name a different file.
+ */
+export const unsafePath = (path: string, platform: string = process.platform): boolean =>
+  path.includes('"') || (platform !== 'win32' && path.includes('\\'));
+
+/**
+ * One key for every form of a Windows path that Sigma may write: `\\?\C:\…`, `\\?\UNC\server\share\…`, `C:\…` or `C:/…`, in
+ * any case. Elsewhere the path itself.
+ */
+export function pathKey(path: string, platform: string = process.platform): string {
+  if (platform !== 'win32') return path;
+  return path
+    .replace(/^\\\\\?\\UNC\\/i, '\\\\')
+    .replace(/^\\\\\?\\/, '')
+    .replaceAll('\\', '/')
+    .toLowerCase();
+}
 
 const tail = (text: string, n: number) => text.trimEnd().split('\n').slice(-n).join('\n');
 
@@ -96,13 +114,16 @@ export type SigmaBatchOptions = {
   log?: Logger;
   /** How long to wait for an install for this workspace that is still running; the wait comes out of `timeoutMs`. */
   installWaitMs?: number;
+  /** The OS the paths belong to; `process.platform` unless a test sets one. */
+  platform?: string;
 };
 
 type Ran = { bridgeExit?: number | null; sigmaExit?: unknown; identified?: number | null };
 
 /**
  * Scans many files in one sigma-execution run. Always resolves: { status: 'ok', issues, coverage } |
- * 'no_sigma' | 'installing' | 'not_installed' | 'crash' | 'not_found' | 'timeout' | 'error'. Issue paths are Sigma's absolute real paths.
+ * 'no_sigma' | 'installing' | 'not_installed' | 'crash' | 'not_found' | 'timeout' | 'error'. Issue and missing paths are the
+ * given paths where Sigma's path matches one (`pathKey`), else Sigma's own.
  */
 export async function runSigmaBatch(paths: string[], opts: SigmaBatchOptions = {}): Promise<ScanResult> {
   const {
@@ -111,9 +132,14 @@ export async function runSigmaBatch(paths: string[], opts: SigmaBatchOptions = {
     workspaceRoot = process.cwd(),
     log: logger = noLogger,
     installWaitMs = 0,
+    platform = process.platform,
   } = opts;
-  const unsafe = paths.filter((p) => UNSAFE.test(p));
-  const safe = paths.filter((p) => !UNSAFE.test(p));
+  const unsafe = paths.filter((p) => unsafePath(p, platform));
+  const safe = paths.filter((p) => !unsafePath(p, platform));
+  // Sigma reports the paths it canonicalised; each one is returned as the path it was given, which the caller matches on.
+  const given = new Map<string, string>();
+  for (const p of safe) if (!given.has(pathKey(p, platform))) given.set(pathKey(p, platform), p);
+  const asGiven = (p: string) => given.get(pathKey(p, platform)) ?? p;
   const coverage: Coverage = { requested: safe.length, identified: null, missing: [], unsafe };
   // With no paths Sigma scans its working directory, so an empty list is never passed.
   if (safe.length === 0) return { status: 'ok', issues: [], coverage: { ...coverage, identified: 0 } };
@@ -228,12 +254,16 @@ export async function runSigmaBatch(paths: string[], opts: SigmaBatchOptions = {
     await logger.debug(`Sigma result:\n${raw}`, { raw: true });
     let issues: Issue[];
     try {
-      issues = parseResult(JSON.parse(raw));
+      issues = parseResult(JSON.parse(raw)).map((i) => ({ ...i, file: asGiven(i.file) }));
     } catch (e) {
       return finish({ status: 'error', detail: e instanceof Error ? e.message : String(e) }, ran);
     }
     const seen = parseConsole(output.stdout);
-    const result: ScanResult = { status: 'ok', issues, coverage: { ...coverage, ...seen } };
+    const result: ScanResult = {
+      status: 'ok',
+      issues,
+      coverage: { ...coverage, ...seen, missing: seen.missing.map(asGiven) },
+    };
     return finish(sigma.source === 'fallback' ? { ...result, warning: sigma.warning } : result, {
       ...ran,
       identified: seen.identified,
