@@ -53,7 +53,7 @@ export type HookInput = {
 export type HookOutput = { decision?: 'block'; reason?: string; systemMessage?: string };
 
 export const SESSION_BANNER =
-  'Black Duck: this session is protected. Platform security guardrails have been injected, and your changes are scanned for security issues.';
+  "Black Duck: this session's changes are scanned for security vulnerabilities.";
 export const GIT_SCAN_OFF =
   'Git scanning is off (BLACKDUCK_SAST_DISABLE_GIT_SCAN): changes made by shell commands are not scanned; only Edit and Write changes are.';
 

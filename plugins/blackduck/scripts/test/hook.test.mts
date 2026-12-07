@@ -162,7 +162,7 @@ test('SessionStart shows the protection banner for every source', async () => {
   const t = setup();
   for (const source of ['startup', 'resume', 'clear', 'compact']) {
     const out = await handle({ hook_event_name: 'SessionStart', cwd: t.cwd, source }, t.deps);
-    assert.match(out.systemMessage!, /^Black Duck: this session is protected/);
+    assert.match(out.systemMessage!, /^Black Duck: this session's changes are scanned/);
   }
 });
 
