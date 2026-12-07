@@ -62,7 +62,7 @@ test('parseResult throws a clear error when the result has no issues list', () =
 });
 
 // ---- parseConsole ----
-import { parseConsole, runSigmaBatch } from '../lib/sigma.mts';
+import { parseConsole, runSigmaBatch, unsafePath } from '../lib/sigma.mts';
 
 test('sigma: parseConsole reads missing paths and the Identified total from real captures', () => {
   assert.deepEqual(parseConsole(fixtureText('sigma-stdout-missing.txt')), {
@@ -128,20 +128,95 @@ test('sigma: runSigmaBatch makes no call for an empty list', async () => {
   assert.equal(readCalls(fx.bridge.calls).length, 0);
 });
 
-test('sigma: runSigmaBatch keeps unsafe paths out of the call', async () => {
+test('sigma: unsafePath refuses a double quote everywhere and a backslash off Windows', () => {
+  for (const platform of ['linux', 'darwin']) {
+    assert.equal(unsafePath('/w/q"uote.js', platform), true, platform);
+    assert.equal(unsafePath('/w/back\\slash.js', platform), true, platform);
+  }
+  assert.equal(unsafePath('C:\\w\\q"uote.js', 'win32'), true);
+  assert.equal(unsafePath('C:\\w\\a.js', 'win32'), false);
+  assert.equal(unsafePath('\\\\srv\\share\\a.js', 'win32'), false);
+  for (const platform of ['linux', 'darwin', 'win32']) {
+    for (const path of [
+      `/w/\${x}.js`,
+      '/w/new\nline.js',
+      '/w/cr\ra.js',
+      '/w/$HOME/a.js',
+      '/w/%USERPROFILE%/a.js',
+      "/w/a&b;c'd`e/f.js",
+    ]) {
+      assert.equal(unsafePath(path, platform), false, `${platform} ${JSON.stringify(path)}`);
+    }
+  }
+});
+
+test('sigma: runSigmaBatch keeps out only the paths Bridge would break', async () => {
   const fx = scanFixture({ result: fixtureText('clean.json'), console: fixtureText('sigma-stdout-missing.txt') });
-  const unsafe = ['/work/q"uote.js', '/work/back\\slash.js', `/work/\${x}.js`, '/work/new\nline.js'];
-  const res = await runSigmaBatch(['/work/ok.js', ...unsafe], { env: fx.env });
+  const unsafe = ['/work/q"uote.js', '/work/back\\slash.js'];
+  const passed = ['/work/ok.js', `/work/\${x}.js`, '/work/new\nline.js'];
+  const res = await runSigmaBatch(['/work/ok.js', unsafe[0], unsafe[1], passed[1], passed[2]], {
+    env: fx.env,
+    platform: 'linux',
+  });
   assert.equal(res.status, 'ok');
-  assert.equal(input(fx.bridge.calls).sigma.args, '--make-paths-absolute "/work/ok.js"');
+  assert.equal(input(fx.bridge.calls).sigma.args, `--make-paths-absolute ${passed.map((p) => `"${p}"`).join(' ')}`);
   assert.deepEqual(res.coverage?.unsafe, unsafe);
-  assert.equal(res.coverage?.requested, 1);
+  assert.equal(res.coverage?.requested, 3);
 
   const none = scanFixture({ result: RESULT });
-  const onlyUnsafe = await runSigmaBatch(unsafe, { env: none.env });
+  const onlyUnsafe = await runSigmaBatch(unsafe, { env: none.env, platform: 'linux' });
   assert.equal(onlyUnsafe.status, 'ok');
   assert.deepEqual(onlyUnsafe.coverage?.unsafe, unsafe);
   assert.equal(readCalls(none.bridge.calls).length, 0, 'no call when every path is unsafe');
+});
+
+test('sigma: on Windows, runSigmaBatch passes backslash paths to Bridge', async () => {
+  const fx = scanFixture({ result: fixtureText('clean.json'), console: fixtureText('sigma-stdout-clean.txt') });
+  const res = await runSigmaBatch(['C:\\w\\a.js', 'C:\\w\\b c.js', 'C:\\w\\q"uote.js'], {
+    env: fx.env,
+    platform: 'win32',
+  });
+  assert.equal(res.status, 'ok');
+  assert.equal(input(fx.bridge.calls).sigma.args, '--make-paths-absolute "C:\\w\\a.js" "C:\\w\\b c.js"');
+  assert.deepEqual(res.coverage?.unsafe, ['C:\\w\\q"uote.js']);
+  assert.equal(res.coverage?.requested, 2);
+});
+
+test('sigma: on Windows, the paths Sigma reports map back to the given paths', async () => {
+  const sigmaPaths = [
+    '\\\\?\\C:\\w\\a.js',
+    'c:/w/b.js',
+    'C:\\W\\C.JS',
+    '\\\\?\\UNC\\srv\\share\\d.js',
+    'C:\\w\\other.js',
+  ];
+  const template = fixture('multi.json');
+  template.issues.issues = sigmaPaths.map((filepath, n) => ({
+    ...template.issues.issues[0],
+    filepath,
+    fingerprint: `f${n}`,
+  }));
+  // The line is the form MISSING_LINE reads; Sigma's wording on Windows has not been observed.
+  const consoleText = `[2026-11-18 21:59:07 (ThreadId(001)|RayonId(None))] WARNING: No such file or directory (os error 2): \\\\?\\C:\\w\\gone.js\n`;
+  const given = ['C:\\w\\a.js', 'C:\\w\\b.js', 'C:\\w\\c.js', 'C:\\w\\gone.js', '\\\\srv\\share\\d.js'];
+
+  const win = scanFixture({ result: JSON.stringify(template), console: consoleText });
+  const res = await runSigmaBatch(given, { env: win.env, platform: 'win32' });
+  assert.equal(res.status, 'ok');
+  assert.deepEqual(
+    res.issues.map((i) => i.file),
+    ['C:\\w\\a.js', 'C:\\w\\b.js', 'C:\\w\\c.js', '\\\\srv\\share\\d.js', 'C:\\w\\other.js'],
+  );
+  assert.deepEqual(res.coverage?.missing, ['C:\\w\\gone.js']);
+
+  const linux = scanFixture({ result: JSON.stringify(template), console: consoleText });
+  const asWritten = await runSigmaBatch(['C:/w/a.js', 'C:/w/gone.js'], { env: linux.env, platform: 'linux' });
+  assert.equal(asWritten.status, 'ok');
+  assert.deepEqual(
+    asWritten.issues.map((i) => i.file),
+    sigmaPaths,
+  );
+  assert.deepEqual(asWritten.coverage?.missing, ['\\\\?\\C:\\w\\gone.js']);
 });
 
 // The shapes below were observed with Bridge's sigma-execution 0.0.13: a Sigma killed by a signal is
