@@ -57,7 +57,7 @@ Ask the user for the Polaris application and project names. They can either:
 
 **Switching.** If the workspace is already linked and the user asks to change the application or project, do this section from the Lookups on, and tell them that future scans will be linked to the new application and project. Do not switch silently, and do not offer to switch without the user asking.
 
-**Lookups** (Polaris MCP). Typed and searched names use the same steps: the text the user gives is the filter, and the result must still be an exact match.
+**Lookups** (Black Duck MCP). Typed and searched names use the same steps: the text the user gives is the filter, and the result must still be an exact match.
 
 1. Call `get_portfolio_id` once.
 2. Call `get_portfolio_applications` with the user's text as the filter. If there are several matches, list them by name and ask the user to choose.
@@ -114,7 +114,7 @@ Both scan types end here. The scan result identifies the project and the Polaris
 1. Get the IDs you need, in this order:
    1. `projectId` and `scanResultsBranchId` from the scan result. They are more reliable than any lookup.
    2. If the scan result lacks them, call `run_polaris_status` again. After a successful scan it returns `projectId` and, when Bridge reported it, `scanResultsBranchId`.
-   3. If there is still no branch ID, find it with `get_branches` in the Polaris findings MCP, using the `projectId` and the `scanResultsBranchName` from the scan result:
+   3. If there is still no branch ID, find it with `get_branches` in the Black Duck MCP, using the `projectId` and the `scanResultsBranchName` from the scan result:
       - Filter on the project and a partial name: `projectId=="<project id>" and name=ilike=("bdagent_")`. Never put the full branch name in the filter; a `+` in it never matches.
       - From the results, pick the branch whose name is **exactly** `scanResultsBranchName`. If none match, say the scan branch could not be found and stop; do not fall back to the project's default branch.
 

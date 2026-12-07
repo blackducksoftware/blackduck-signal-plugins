@@ -65,7 +65,7 @@ Show names only, never IDs.
 
 Skip this when status returned `scanResultsBranchId`.
 
-Otherwise find the ID with `get_branches` in the Polaris MCP, using `scanResultsBranchName` from status:
+Otherwise find the ID with `get_branches` in the Black Duck MCP, using `scanResultsBranchName` from status:
 
 - Branch names can contain a `+` (from an email address). A filter containing a `+` never matches, and percent-encoding it does not help. So never put the full branch name in the filter.
 - Filter on the project and a partial name: `projectId=="<project id>" and name=ilike=("bdagent_")`.
@@ -103,7 +103,7 @@ Call `run_polaris_status` with the absolute workspace path. Keep the result.
 
 #### Lookups
 
-Use the Polaris MCP: `get_portfolio_id` once, then `get_portfolio_applications`, then `get_portfolio_projects`.
+Use the Black Duck MCP: `get_portfolio_id` once, then `get_portfolio_applications`, then `get_portfolio_projects`.
 
 - Match names exactly. If there are several matches, list them by name and ask. Never pick one silently and never guess an ID.
 - If nothing matches, say so and offer to search again. Applications and projects are never created by this plugin.
@@ -130,7 +130,7 @@ Offer two answers: switch the link to *X / Y*, or keep the link on *A / B* and o
 
 ### 2.2 Pick the branch
 
-Use `get_branches` in the Polaris MCP with the `projectId` from B1. Branch names can contain a `+`, so the note in A2 applies: never put a full branch name that contains `+` in the filter. Filter on the project and, if the user named a branch, a partial name: `projectId=="<project id>" and name=ilike=("<partial name>")`.
+Use `get_branches` in the Black Duck MCP with the `projectId` from B1. Branch names can contain a `+`, so the note in A2 applies: never put a full branch name that contains `+` in the filter. Filter on the project and, if the user named a branch, a partial name: `projectId=="<project id>" and name=ilike=("<partial name>")`.
 
 - **The user named a branch:** pick the one whose name matches **exactly**. If there is no exact match, show the closest names and ask. Never guess an ID.
 - **The user did not name a branch:** list the branch names and ask which one. If the results show which branch is the project's default, list it first. Do not fall back to the default branch silently.
@@ -190,7 +190,7 @@ triage:status=in=('not-dismissed');occurrence:severity=in=('critical','high');oc
 `<branchId>` is the ID of the branch to compare against. It is not the `branchId` parameter of `list_issues`, which stays the branch whose issues you are listing: the scan results branch in workflow A, and in workflow B the branch picked in B2.
 
 - The user names the branch to compare with ("new compared to main"). If they did not, ask which one; do not assume the default branch.
-- Find its ID with `get_branches` in the Polaris MCP, using the `projectId` of the project you are fetching from (from status in workflow A, from B1 in workflow B). Match the name **exactly** in the results, with the same note on `+` as in A2. If there is no exact match, show the closest names and ask. Never guess an ID.
+- Find its ID with `get_branches` in the Black Duck MCP, using the `projectId` of the project you are fetching from (from status in workflow A, from B1 in workflow B). Match the name **exactly** in the results, with the same note on `+` as in A2. If there is no exact match, show the closest names and ask. Never guess an ID.
 - Say which branch you compared with, by name, when you present the results.
 
 ## Load more

@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: fetch-scan-results-branch-lookup
+description: When status has the scan results branch name but no ID, the branch is looked up with get_branches on a partial name (the name contains a +), matched exactly, and its issues are listed with the default filter.
+tags: [fetch]

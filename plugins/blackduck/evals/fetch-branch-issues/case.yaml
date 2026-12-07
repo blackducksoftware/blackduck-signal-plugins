@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: fetch-branch-issues
+description: Asking for the issues on a named branch looks the branch up with get_branches and lists its issues with the default filter.
+tags: [fetch]
