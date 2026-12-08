@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: scan-my-changes
+description: A plain scan request in a linked workspace runs a SAST scan of the changed files through the black-duck server and shows the SAST results.
+tags: [scan]
+context:
+  scaffold_script: scaffold.sh

@@ -20,6 +20,61 @@ main (continued development)
     └── v1.1.0 (final release tag → GitLab Release)
 ```
 
+## Testing
+
+### Unit tests
+
+```bash
+npm test
+```
+
+Runs the hook and script tests in `plugins/blackduck/scripts/test/`.
+
+### Skill evals
+
+```bash
+npm run eval
+```
+
+Runs the `claude plugin eval` suite in `plugins/blackduck/evals/`. Each case starts a headless Claude
+session with the plugin loaded, gives it a request the way a user would phrase it (for example "Run a
+security scan on the changes I have made in this repo"), and grades what happened:
+
+- **Tool calls:** the skills call the plugin's own `black-duck` MCP server tools, in the right order and
+  with the right arguments (for example, `list_issues` with the scan's branch ID and exactly the
+  expected filter, never with `applicationId`, and a branch lookup that never puts a `+` in its filter).
+- **Results:** an LLM judge checks the issue tables against `references/results-table.md`.
+
+The session loads only the plugin's servers, so an eval cannot show that no other Polaris MCP server is
+used. `npm test` checks that instead (`scripts/test/polaris-server.test.mts`): no skill or reference names
+another Polaris server or its tools, and `.mcp.json` configures only `black-duck`.
+
+The MCP server is not started. Its tools are answered by mocks in `evals/mocks/black-duck/`, built from
+the shapes of real Polaris responses with made-up data, so the suite needs no credentials, network or
+MCP build. A case can override a mock in its own `mocks/black-duck/` folder
+(`scan-links-workspace` does, to start from an unlinked workspace).
+
+What the script passes to `claude plugin eval`, and why:
+
+- `--model claude-sonnet-5-5 --judge-model claude-haiku-5-5`: pinned, so scores do not depend on the
+  operator's default model and can be compared between runs and between people. Pass `-- --model <id>`
+  to try another model.
+- `--scaffold`: the scan cases create a git repository with changed files (`scaffold.sh`).
+- `--allow-tools "Read(...)"`: lets the session read the plugin's own files (`references/`,
+  `skills/scan/changed-files.md`). Without it the skills cannot read their instructions.
+- `--allow-tools "Bash(git diff *)" "Bash(git ls-files *)"`: the read-only git commands the scan skill
+  uses to find changed files.
+- `--ablation none`: no second run without the plugin, which would only show that the skills are needed.
+
+Each run uses model credits on your account: the default 3 runs of each case cost a few dollars. Add
+options after `--`, for example `npm run eval -- --case scan-my-changes --runs 1` or
+`npm run eval -- --max-cost-usd 5`. Results and an HTML report are written to
+`plugins/blackduck/evals/results/` (ignored by git). The suite needs a machine with Claude Code's sandbox
+support (macOS, Linux with bubblewrap and socat, or WSL2 on Windows).
+
+The evals are not run by CI, and the publish job leaves `plugins/*/evals/` out of the marketplace zip, so
+the cases and mocks are not shipped to users.
+
 ## Complete Release Process
 
 ### 1. Prepare for Release

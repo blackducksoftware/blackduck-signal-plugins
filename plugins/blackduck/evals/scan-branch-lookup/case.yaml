@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: scan-branch-lookup
+description: When neither the scan result nor status has the scan results branch ID (Bridge did not report it), the scan looks the branch up with get_branches on a partial name (the name contains a +), matches it exactly, and lists its SAST issues.
+tags: [scan]
+context:
+  scaffold_script: scaffold.sh

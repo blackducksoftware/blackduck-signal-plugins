@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: scan-links-workspace
+description: In an unlinked workspace, the scan resolves the named application and project with the black-duck lookups, links the workspace, then scans.
+tags: [scan, link]
+context:
+  scaffold_script: scaffold.sh

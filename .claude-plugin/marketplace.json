@@ -7,7 +7,7 @@
     {
       "name": "blackduck",
       "source": "./plugins/blackduck",
-      "description": "Adds tools for performing Static Code Analysis using Black Duck Software."
+      "description": "Black Duck Claude plugin with SCA and SAST scanning."
     }
   ]
 }
