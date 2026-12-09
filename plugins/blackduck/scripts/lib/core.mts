@@ -587,7 +587,7 @@ function failureNote(scan: ScanFailure): string {
         'Black Duck Sigma is not available, so edited code was not scanned.',
         `Looked in: ${scan.missing.join(', ') || 'nothing'}.`,
         `Failed: ${scan.failures.join('; ') || 'unknown'}.`,
-        'To fix: run scan once in this workspace so the Black Duck server can link it and install its Bridge workflows, and keep POLARIS_SERVER_URL and POLARIS_ACCESS_TOKEN set; or install Sigma yourself and set BLACKDUCK_SIGMA_PATH to the binary.',
+        'To fix: run scan once in this workspace so the Black Duck server can link it and install its Bridge workflows, and keep the Polaris server URL and access token settings of the Black Duck plugin configured; or install Sigma yourself and set BLACKDUCK_SIGMA_PATH to the binary.',
       ].join('\n');
     default:
       return unreachable(scan);

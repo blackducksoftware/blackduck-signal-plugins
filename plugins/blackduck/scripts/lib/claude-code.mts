@@ -62,6 +62,25 @@ export const stateNotWritable = (dir: string, code: string) =>
 export const stopNotScanned = (dir: string, code: string) =>
   `Black Duck: changes in this turn were not scanned: the hook cannot write its state folder ${dir} (${code}).`;
 
+/** Claude Code passes each plugin `userConfig` value to hooks as `CLAUDE_PLUGIN_OPTION_<KEY>` (key uppercased). */
+export const PLUGIN_OPTIONS = {
+  POLARIS_SERVER_URL: 'CLAUDE_PLUGIN_OPTION_POLARIS_SERVER_URL',
+  POLARIS_ACCESS_TOKEN: 'CLAUDE_PLUGIN_OPTION_POLARIS_ACCESS_TOKEN',
+} as const;
+
+/**
+ * Renames the plugin settings onto the names the libraries read, in place. They are the only source: a shell value
+ * never survives. The option names are removed, so no child process sees the token under them.
+ */
+export function applyPluginOptions(env: Env): void {
+  for (const [name, option] of Object.entries(PLUGIN_OPTIONS)) {
+    const value = sanitize(env[option]);
+    delete env[name];
+    delete env[option];
+    if (value !== undefined) env[name] = value;
+  }
+}
+
 export const gitScanDisabled = (env: Env) =>
   ['1', 'true'].includes(String(env.BLACKDUCK_SAST_DISABLE_GIT_SCAN ?? '').toLowerCase());
 

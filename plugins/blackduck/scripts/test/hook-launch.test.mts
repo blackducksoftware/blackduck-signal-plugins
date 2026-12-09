@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, realpathSync, symlinkSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { runHook } from './helpers/hook-process.mts';
 
 const pluginRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -52,4 +53,75 @@ test('the hook starts through the hooks.json command with no stderr, and logs in
   const linkedRoot = join(linkDir, 'blackduck');
   symlinkSync(pluginRoot, linkedRoot);
   launch(linkedRoot);
+});
+
+const SERVER_OPTION = 'CLAUDE_PLUGIN_OPTION_POLARIS_SERVER_URL';
+const TOKEN_OPTION = 'CLAUDE_PLUGIN_OPTION_POLARIS_ACCESS_TOKEN';
+
+test('a hook process reads the server URL from the plugin option, not the shell', async () => {
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'bd-opt-cwd-')));
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'bd-opt-home-')));
+  await runHook(
+    { hook_event_name: 'SessionStart', source: 'startup', session_id: 'opt-test', cwd },
+    {
+      BLACKDUCK_HOME: home,
+      BLACKDUCK_SIGMA_PATH: process.execPath,
+      [SERVER_OPTION]: 'https://plugin.example',
+      POLARIS_SERVER_URL: 'https://shell.example',
+    },
+  );
+  const log = readFileSync(join(home, 'hook', 'logs', 'no-project', 'hook.log'), 'utf8');
+  assert.match(log, /session start .* server=https:\/\/plugin\.example$/m);
+  assert.ok(!log.includes('shell.example'));
+});
+
+test("the hook's git child sees no plugin option names and no shell token", async () => {
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'bd-opt-repo-')));
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'bd-opt-home-')));
+  const probeDir = realpathSync(mkdtempSync(join(tmpdir(), 'bd-opt-probe-')));
+  const record = join(probeDir, 'git-env.jsonl');
+  const realGit = execFileSync('which', ['git'], { encoding: 'utf8' }).trim();
+  const probe = join(probeDir, 'git');
+  writeFileSync(
+    probe,
+    `#!${process.execPath}
+const { appendFileSync } = require('node:fs');
+const { spawnSync } = require('node:child_process');
+appendFileSync(${JSON.stringify(record)}, JSON.stringify(process.env) + '\\n');
+const run = spawnSync(${JSON.stringify(realGit)}, process.argv.slice(2), { stdio: 'inherit' });
+process.exit(run.status ?? 1);
+`,
+  );
+  chmodSync(probe, 0o755);
+  for (const args of [
+    ['init', '-q'],
+    ['config', 'user.name', 'T'],
+    ['config', 'user.email', 't@example.com'],
+  ])
+    execFileSync(realGit, args, { cwd });
+  writeFileSync(join(cwd, 'app.js'), 'one\n');
+
+  await runHook(
+    { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_use_id: 'B1', session_id: 'opt-git', cwd },
+    {
+      BLACKDUCK_HOME: home,
+      BLACKDUCK_SIGMA_PATH: process.execPath,
+      [SERVER_OPTION]: 'https://plugin.example',
+      [TOKEN_OPTION]: 'plugin-token',
+      POLARIS_ACCESS_TOKEN: 'shell-secret',
+    },
+    `${probeDir}:${process.env.PATH}`,
+  );
+  const seen: Record<string, string>[] = readFileSync(record, 'utf8')
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line));
+  assert.ok(seen.length > 0, 'the probe git ran');
+  for (const env of seen) {
+    assert.deepEqual(
+      Object.keys(env).filter((name) => name.startsWith('CLAUDE_PLUGIN_OPTION_')),
+      [],
+    );
+    assert.ok(env.POLARIS_ACCESS_TOKEN === undefined || env.POLARIS_ACCESS_TOKEN === 'plugin-token');
+  }
 });
