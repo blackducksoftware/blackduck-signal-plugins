@@ -37,8 +37,8 @@ claude-code install-plugin git+https://github.com/yourorg/claude-code-plugin.git
 ## Prerequisites
 
 - Black Duck Polaris account and access
-- `POLARIS_SERVER_URL` and `POLARIS_ACCESS_TOKEN` environment variables configured
-- Claude Code CLI installed
+- Your Polaris server URL and access token, entered as plugin settings (see Configuration)
+- Claude Code 2.1.207 or later. Earlier versions may not pass the plugin settings to the security hook or the MCP server, and the plugin then has no Polaris server URL or access token.
 
 ## Quick Start
 
@@ -55,11 +55,19 @@ claude-code install-plugin git+https://github.com/yourorg/claude-code-plugin.git
 
 ## Configuration
 
-Set up your Polaris environment variables:
-```bash
-export POLARIS_SERVER_URL="https://your-polaris-instance.com"
-export POLARIS_ACCESS_TOKEN="your-access-token"
-```
+The plugin has two settings, **Polaris server URL** and **Polaris access token**. Both are required. They apply to every project and every session, and the MCP servers and the security hook use the same values.
+
+**Set or change them.** In Claude Code, run `/plugin`, open the **Installed** tab, select `blackduck`, then **Configure options**. Restart Claude Code afterwards. From a terminal, `claude plugin configure blackduck@<marketplace>` lists the settings, and piping a JSON object of the values to it with `--values-stdin` sets them. `/config` lists the server URL, so you can change it there too. It does not list the access token.
+
+The shell variables `POLARIS_SERVER_URL` and `POLARIS_ACCESS_TOKEN` are no longer read. A value set there is ignored.
+
+**Where they are stored.** Both paths are under `CLAUDE_CONFIG_DIR` when it is set.
+- The server URL is in `~/.claude/settings.json`, under `pluginConfigs`.
+- The access token is never written to `settings.json`. Claude Code stores it in the macOS Keychain. On Linux it is in `~/.claude/.credentials.json`, mode 0600. On Windows it is in `%USERPROFILE%\.claude\.credentials.json`, which only your user profile can read.
+
+On Linux and Windows the token is plain text in that file, protected only by file permissions. That is the same protection Claude Code gives its own login.
+
+The token reaches the Black Duck MCP server and the security hook only through their process environment. It is never written to plugin files, and the hook log redacts it.
 
 ## Hook logs
 

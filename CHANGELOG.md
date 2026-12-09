@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 ### Changed
 - The security hook keeps its working state and scan files under `<BLACKDUCK_HOME or ~/.blackduck>/hook/state/`, readable only by the user, instead of the system temp folder
+- The Polaris server URL and access token are plugin settings, set under `/plugin` (Installed, blackduck, Configure options). Claude Code keeps the token in its secure credential storage. The MCP servers and the security hook read only these settings.
 
 ### Added
 - The hook warns when it cannot write its state folder: at session start and at the end of each turn, and changes are not scanned until it can
@@ -19,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Removed
 - `BLACKDUCK_SAST_DEBUG` and the debug log it wrote to the OS temp folder; use `BLACKDUCK_HOOK_LOG_LEVEL=debug`. A `debug` log can hold the code that was scanned and any credentials in it. Review it before you share it.
 - `BLACKDUCK_AGENTIC_HOOK_LOG`; the outcome feed is now set with `BLACKDUCK_SAST_OUTCOMES_FILE`
+- The plugin no longer reads `POLARIS_SERVER_URL` and `POLARIS_ACCESS_TOKEN` from the shell. Set the plugin settings instead.
 
 ## [1.0.0] - 2026-10-07
 ### Added
