@@ -57,6 +57,8 @@ claude-code install-plugin git+https://github.com/yourorg/claude-code-plugin.git
 
 The plugin has two settings, **Polaris server URL** and **Polaris access token**. Both are required. They apply to every project and every session, and the MCP servers and the security hook use the same values.
 
+**At install.** Installing the plugin from `/plugin` opens a **Configure Black Duck** dialog for both settings, each marked required. If you close it without saving, the plugin stays installed but is listed under **Needs attention** with an error that an option isn't set, and it works only once you set both as described next.
+
 **Set or change them.** In Claude Code, run `/plugin`, open the **Installed** tab, select `blackduck`, then **Configure options**. Restart Claude Code afterwards. From a terminal, `claude plugin configure blackduck@<marketplace>` lists the settings, and piping a JSON object of the values to it with `--values-stdin` sets them. That needs Claude Code 2.1.285 or later. `/config` lists the server URL, so you can change it there too, from Claude Code 2.1.269. It does not list the access token. Prefer `/plugin` for the access token. When scripting, give `--values-stdin` its JSON from a file with mode 0600 or from a prompt that does not echo (for example `read -s`). Never put it on the command line as a literal, where it lands in shell history.
 
 The shell variables `POLARIS_SERVER_URL` and `POLARIS_ACCESS_TOKEN` are no longer read. A value set there is ignored.
