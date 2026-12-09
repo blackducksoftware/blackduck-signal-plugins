@@ -44,3 +44,11 @@ test('.mcp.json takes the Polaris URL and token only from user_config', () => {
     assert.equal(polaris.headers?.['Api-Token'], ref('polaris_access_token'));
   }
 });
+
+test("the eval script runs claude plugin eval without the shell's Polaris variables", () => {
+  const { scripts } = readJson('../../../../package.json');
+  assert.ok(
+    scripts.eval.startsWith('env -u POLARIS_SERVER_URL -u POLARIS_ACCESS_TOKEN claude plugin eval '),
+    'a shell Polaris value would reach the eval run',
+  );
+});

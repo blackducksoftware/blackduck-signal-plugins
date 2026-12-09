@@ -34,7 +34,7 @@ import type { Env } from '../lib/types.mts';
 import { INSTALL_FLAG, installMain, startInstall } from '../sast-hook.mts';
 import { fakeBridge, readCalls } from './fake-bridge.mts';
 import { captureLogger, type CaptureLogger } from './helpers/capture-logger.mts';
-import { hookScript, runNode } from './helpers/hook-process.mts';
+import { hookScript, runHook, runNode } from './helpers/hook-process.mts';
 import { logEnv } from './helpers/log-env.mts';
 
 const scratch = (prefix: string) => realpathSync(mkdtempSync(join(tmpdir(), prefix)));
@@ -839,7 +839,6 @@ test('the install run keeps the renamed settings and passes the token to Bridge 
   assert.ok(call, 'the install reached Bridge, so it kept the settings');
   assert.equal(call.token, TOKEN);
   assert.equal(call.polarisToken, null);
-  assert.deepEqual(call.optionKeys, []);
   const logs = join(fx.home, 'hook', 'logs');
   const files = (dir: string): string[] =>
     readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
@@ -850,4 +849,23 @@ test('the install run keeps the renamed settings and passes the token to Bridge 
     assert.ok(!text.includes(TOKEN), `${file} holds the token`);
     assert.ok(!text.includes('plugin setting is not configured'), `${file} reports missing settings`);
   }
+});
+
+test('a hook run from plugin options only gives the detached install the plugin token, as a secret and under no option name', async () => {
+  const fx = setup();
+  const env: Env = {
+    BLACKDUCK_HOME: fx.home,
+    CLAUDE_PLUGIN_OPTION_POLARIS_SERVER_URL: 'https://polaris.example',
+    CLAUDE_PLUGIN_OPTION_POLARIS_ACCESS_TOKEN: TOKEN,
+    POLARIS_ACCESS_TOKEN: 'shell-secret',
+  };
+  await runHook({ hook_event_name: 'SessionStart', source: 'startup', session_id: 'S1', cwd: fx.root }, env);
+
+  const deadline = Date.now() + 20_000;
+  while (readCalls(fx.bridge.calls).length === 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
+  const [call] = readCalls(fx.bridge.calls);
+  assert.ok(call, 'the detached install reached Bridge');
+  assert.equal(call.token, TOKEN);
+  assert.equal(call.polarisToken, null);
+  assert.deepEqual(call.optionKeys, []);
 });

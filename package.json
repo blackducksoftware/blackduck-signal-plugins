@@ -10,7 +10,7 @@
     "test": "node --disable-warning=ExperimentalWarning --test --test-timeout=60000 --test-reporter=spec plugins/blackduck/scripts/test/*.test.mts",
     "test:ci": "node --disable-warning=ExperimentalWarning --test --test-timeout=60000 --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=junit.xml plugins/blackduck/scripts/test/*.test.mts",
     "test:live": "node --disable-warning=ExperimentalWarning --test --test-timeout=60000 --test-reporter=spec plugins/blackduck/scripts/test/*.live.mts",
-    "eval": "claude plugin eval plugins/blackduck --model claude-sonnet-5-5 --judge-model claude-haiku-5-5 --scaffold --trust-plugin --ablation none --no-publish --allow-tools \"Read(/$PWD/plugins/blackduck/**)\" \"Bash(git diff *)\" \"Bash(git ls-files *)\"",
+    "eval": "env -u POLARIS_SERVER_URL -u POLARIS_ACCESS_TOKEN claude plugin eval plugins/blackduck --model claude-sonnet-5-5 --judge-model claude-haiku-5-5 --scaffold --trust-plugin --ablation none --no-publish --allow-tools \"Read(/$PWD/plugins/blackduck/**)\" \"Bash(git diff *)\" \"Bash(git ls-files *)\"",
     "format": "biome format --write .",
     "format:check": "biome format .",
     "lint": "biome lint --error-on-warnings ."
