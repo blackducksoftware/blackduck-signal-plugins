@@ -19,20 +19,22 @@ List and examine security issues, vulnerabilities, and findings from your scan r
 
 ## Installation
 
-### Latest Stable Version
-```bash
-claude-code install-plugin git+https://github.com/yourorg/claude-code-plugin.git@v1.0.0
+In Claude Code:
+
+```
+/plugin marketplace add blackducksoftware/blackduck-signal-plugins
+/plugin install blackduck@blackduck
 ```
 
-### Development Version (may be unstable)
+Or from a shell:
+
 ```bash
-claude-code install-plugin git+https://github.com/yourorg/claude-code-plugin.git@main
+claude plugin marketplace add blackducksoftware/blackduck-signal-plugins
+claude plugin install blackduck@blackduck
 ```
 
-### Specific Version
-```bash
-claude-code install-plugin git+https://github.com/yourorg/claude-code-plugin.git@v1.1.0
-```
+The marketplace tracks the `stable` branch, which holds released versions only. To pick up a new release, run
+`/plugin marketplace update`, or turn on auto-update for the `blackduck` marketplace under Marketplaces in `/plugin`.
 
 ## Prerequisites
 
