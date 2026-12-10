@@ -1,7 +1,8 @@
 {
   "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
   "name": "blackduck",
-  "description": "Black Duck plugin for Claude with SCA and SAST scanning",
+  "displayName": "Black Duck",
+  "description": "Black Duck Claude plugin with SCA and SAST scanning.",
   "version": "0.1.0",
   "author": {
     "name": "Black Duck Software, Inc.",
@@ -9,5 +10,15 @@
   },
   "license": "Apache-2.0",
   "keywords": ["black duck", "security", "vulnerability", "sca", "sast", "remediation"],
-  "privacyPolicyUrl":"https://www.blackduck.com/company/legal/privacy-policy.html"
+  "icon": "./icon.png",
+  "privacyPolicyUrl": "https://www.blackduck.com/company/legal/privacy-policy.html",
+  "supportUrl": "https://community.blackduck.com",
+  "network": {
+    "hosts": [
+      "repo.blackduck.com",
+      "registry.npmjs.org",
+      "polaris.blackduck.com",
+      "*.polaris.blackduck.com"
+    ]
+  }
 }

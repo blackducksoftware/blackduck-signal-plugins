@@ -1,7 +1,7 @@
 {
-  "name": "blackduck-local",
+  "name": "blackduck",
   "owner": {
-    "name": "Black Duck Software (Local)"
+    "name": "Black Duck Software"
   },
   "plugins": [
     {
