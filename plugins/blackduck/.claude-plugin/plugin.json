@@ -3,7 +3,7 @@
   "name": "blackduck",
   "displayName": "Black Duck",
   "description": "Black Duck Claude plugin with SCA and SAST scanning.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "author": {
     "name": "Black Duck Software, Inc.",
     "url": "https://www.blackduck.com"
