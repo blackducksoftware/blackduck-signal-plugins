@@ -147,7 +147,7 @@ Say what happened in plain language and what the user should do. Do not retry in
 
 | Situation | What to tell the user |
 | --- | --- |
-| Polaris URL or access token not configured, or rejected | These are set in the environment outside Claude Code (`POLARIS_SERVER_URL`, `POLARIS_ACCESS_TOKEN`). Ask the user to check them and restart. Never ask the user to paste a token into the chat, and never echo one. |
+| Polaris URL or access token not configured, or rejected | These are the Black Duck plugin's "Polaris server URL" and "Polaris access token" settings, set outside the chat. Ask the user to check them in `/plugin` (Installed, blackduck, Configure options) and restart Claude Code. The shell variables `POLARIS_SERVER_URL` and `POLARIS_ACCESS_TOKEN` are not read. Never ask the user to paste a token into the chat, and never echo one. |
 | Black Duck MCP tool unavailable | The Black Duck MCP server is not running. Ask the user to check the plugin's MCP configuration. |
 | Not entitled to the scan type | Say which scan types the account is entitled to (the tool's error names them). Do not run a different scan type instead. |
 | Scan failed in Bridge | Report the error text from the tool. Do not guess a cause. |

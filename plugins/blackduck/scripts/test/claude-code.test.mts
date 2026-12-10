@@ -8,6 +8,7 @@ import { handle } from '../sast-hook.mts';
 import {
   GIT_SCAN_OFF,
   SESSION_BANNER,
+  applyPluginOptions,
   hunksFromPatch,
   stateNotWritable,
   stopNotScanned,
@@ -15,6 +16,8 @@ import {
   type PatchHunk,
 } from '../lib/claude-code.mts';
 import { watchGit } from '../lib/git-snapshot.mts';
+import { redact } from '../lib/log.mts';
+import { optionVar, PLUGIN_OPTIONS } from '../lib/plugin-options.mts';
 import { logEnv } from './helpers/log-env.mts';
 import { bashDir, listEdits, listManifests, saveBashPre, scopeKey, storeDir, takeBashPre } from '../lib/state.mts';
 import type { Env, HookDeps, Issue, ScanResult } from '../lib/types.mts';
@@ -640,4 +643,73 @@ test('Stop reports an unwritable state folder and does not scan', async () => {
     .filter((m) => m.startsWith('turn 1 ended'));
   assert.equal(ended.length, 1);
   assert.match(ended[0]!, /scanned=0 /);
+});
+
+const optionFor = (envName: string) => optionVar(PLUGIN_OPTIONS.find((o) => o.env === envName)!.key);
+const SERVER_OPTION = optionFor('POLARIS_SERVER_URL');
+const TOKEN_OPTION = optionFor('POLARIS_ACCESS_TOKEN');
+
+test('applyPluginOptions: a plugin option sets its POLARIS_* name, replacing a shell value', () => {
+  const env: Env = {
+    POLARIS_SERVER_URL: 'https://shell.example',
+    POLARIS_ACCESS_TOKEN: 'shell-token',
+    [SERVER_OPTION]: ' https://plugin.example ',
+    [TOKEN_OPTION]: ' plugin-token ',
+  };
+  applyPluginOptions(env);
+  assert.equal(env.POLARIS_SERVER_URL, 'https://plugin.example');
+  assert.equal(env.POLARIS_ACCESS_TOKEN, 'plugin-token');
+});
+
+test('applyPluginOptions: an unset, blank or unfilled option leaves POLARIS_* unset even when the shell set it', () => {
+  for (const value of [undefined, '', '   ', `\${user_config.polaris_server_url}`]) {
+    const env: Env = { POLARIS_SERVER_URL: 'https://shell.example', POLARIS_ACCESS_TOKEN: 'shell-token' };
+    if (value !== undefined) {
+      env[SERVER_OPTION] = value;
+      env[TOKEN_OPTION] = value;
+    }
+    applyPluginOptions(env);
+    assert.ok(!('POLARIS_SERVER_URL' in env), `server with option ${JSON.stringify(value)}`);
+    assert.ok(!('POLARIS_ACCESS_TOKEN' in env), `token with option ${JSON.stringify(value)}`);
+  }
+});
+
+test('applyPluginOptions: the option names are removed whether or not they held a value', () => {
+  for (const value of ['filled', '  ']) {
+    const env: Env = { [SERVER_OPTION]: value, [TOKEN_OPTION]: value, PATH: '/bin', BLACKDUCK_HOME: '/home' };
+    applyPluginOptions(env);
+    assert.ok(!(SERVER_OPTION in env) && !(TOKEN_OPTION in env), `option names with ${JSON.stringify(value)}`);
+    assert.equal(env.PATH, '/bin');
+    assert.equal(env.BLACKDUCK_HOME, '/home');
+  }
+});
+
+test('applyPluginOptions renames every userConfig key declared in plugin.json', () => {
+  const { userConfig } = JSON.parse(
+    readFileSync(new URL('../../.claude-plugin/plugin.json', import.meta.url), 'utf8'),
+  ) as { userConfig: Record<string, unknown> };
+  for (const key of Object.keys(userConfig)) {
+    const option = optionVar(key);
+    const env: Env = { [option]: 'v' };
+    applyPluginOptions(env);
+    assert.ok(!(option in env), `${option} is still set`);
+    assert.deepEqual(Object.values(env), ['v'], `${option} was not renamed to another name`);
+  }
+});
+
+test('redact still removes a shell secret that applyPluginOptions dropped', () => {
+  const shell = 'SHELLTOK-7d1e9b';
+  const plugin = 'PLUGINTOK-42c8a0';
+  const env: Env = { POLARIS_ACCESS_TOKEN: shell };
+  assert.equal(redact(`x ${shell}`, env), 'x <redacted:POLARIS_ACCESS_TOKEN>');
+  applyPluginOptions(env);
+  assert.ok(!('POLARIS_ACCESS_TOKEN' in env));
+  assert.equal(redact(`x ${shell}`, env), 'x <redacted:POLARIS_ACCESS_TOKEN>');
+
+  const both: Env = { POLARIS_ACCESS_TOKEN: shell, [TOKEN_OPTION]: plugin };
+  applyPluginOptions(both);
+  assert.equal(
+    redact(`a ${shell} b ${plugin}`, both),
+    'a <redacted:POLARIS_ACCESS_TOKEN> b <redacted:POLARIS_ACCESS_TOKEN>',
+  );
 });

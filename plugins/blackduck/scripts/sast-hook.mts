@@ -5,6 +5,7 @@ import { spawn, type SpawnOptions } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
+  applyPluginOptions,
   dispatch,
   errorMessage,
   logSetFor,
@@ -59,6 +60,9 @@ const stderr = (err: unknown) =>
   process.stderr.write(`[blackduck-sast] ${err instanceof Error ? (err.stack ?? err) : err}\n`);
 
 async function main() {
+  // Only hook events reach main: the detached install (--install-sigma) is sent to installMain below and inherits
+  // this process's renamed env, so it must never rename again.
+  applyPluginOptions(process.env);
   let raw = '';
   let input: Partial<HookInput>;
   try {

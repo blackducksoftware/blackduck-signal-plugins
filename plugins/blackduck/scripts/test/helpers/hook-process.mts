@@ -7,17 +7,17 @@ import type { Env } from '../../lib/types.mts';
 export const hookScript = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'sast-hook.mts');
 
 /**
- * Runs `script` with `args`, `stdin` and `env` (plus PATH). Rejects on a non-zero exit, on stderr output, or after
+ * Runs `script` with `args`, `stdin` and `env` (plus PATH, the parent's unless `path` is given). Rejects on a non-zero exit, on stderr output, or after
  * 30 s, so an endless wait fails the test instead of hanging the suite.
  */
 export function runNode(
   script: string,
   args: string[],
-  { env = {}, stdin = '' }: { env?: Env; stdin?: string } = {},
+  { env = {}, stdin = '', path = process.env.PATH }: { env?: Env; stdin?: string; path?: string } = {},
 ): Promise<string> {
   return new Promise((done, fail) => {
     const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', script, ...args], {
-      env: { ...env, PATH: process.env.PATH },
+      env: { ...env, PATH: path },
     });
     const timer = setTimeout(() => child.kill('SIGKILL'), 30_000);
     let out = '';
@@ -34,4 +34,5 @@ export function runNode(
 }
 
 /** One hook event through `sast-hook.mts`, as Claude Code runs it; resolves the hook's stdout. */
-export const runHook = (input: object, env: Env) => runNode(hookScript, [], { env, stdin: JSON.stringify(input) });
+export const runHook = (input: object, env: Env, path?: string) =>
+  runNode(hookScript, [], { env, stdin: JSON.stringify(input), path });

@@ -4,8 +4,8 @@
       "command": "npx",
       "args": ["-y", "@black-duck/mcp-server@1.2.0", "--agentic"],
       "env": {
-        "POLARIS_SERVER_URL": "${POLARIS_SERVER_URL}",
-        "POLARIS_ACCESS_TOKEN": "${POLARIS_ACCESS_TOKEN}"
+        "POLARIS_SERVER_URL": "${user_config.polaris_server_url}",
+        "POLARIS_ACCESS_TOKEN": "${user_config.polaris_access_token}"
       }
     }
   }

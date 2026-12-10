@@ -148,8 +148,8 @@ async function prerequisites(env: Env, workspaceRoot: string): Promise<Prerequis
   const link = await readScanLink(env, workspaceRoot);
   const missing: string[] = [];
   const failures: string[] = [];
-  if (!serverUrl) failures.push('POLARIS_SERVER_URL is not set');
-  if (!token) failures.push('POLARIS_ACCESS_TOKEN is not set');
+  if (!serverUrl) failures.push('the Polaris server URL plugin setting is not configured');
+  if (!token) failures.push('the Polaris access token plugin setting is not configured');
   const bridge = await findBridge(env);
   if ('missing' in bridge) {
     missing.push(...bridge.missing);
@@ -160,6 +160,8 @@ async function prerequisites(env: Env, workspaceRoot: string): Promise<Prerequis
     missing.push(workflow.missing);
     failures.push(workflow.failure);
   }
+  if (!serverUrl || !token)
+    failures.push('if the settings are set, update Claude Code to the latest version and restart it');
   const stage = 'stage' in workflow ? workflow.stage : null;
   const key = serverUrl ? (link ? recordKey(serverUrl, link) : defaultKey(serverUrl)) : null;
   return { serverUrl, token, link, key, bridge, stage, missing, failures };

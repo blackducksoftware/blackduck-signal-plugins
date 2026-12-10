@@ -67,14 +67,29 @@ const PATTERNS: [RegExp, string][] = [
 ];
 
 type Secret = { name: string; value: string };
+const MIN_SECRET_LENGTH = 8;
+
+// Secrets that left the env but must stay redacted. Per process: the detached install is a new process and does not
+// inherit it.
+const extraSecrets: Secret[] = [];
+
+/** Keeps a value redacted under `name` for the rest of this process, after it has been removed from the env. */
+export function addRedactedSecret(name: string, raw: string | undefined): void {
+  const value = raw?.trim() ?? '';
+  if (value.length >= MIN_SECRET_LENGTH && !extraSecrets.some((s) => s.name === name && s.value === value)) {
+    extraSecrets.push({ name, value });
+  }
+}
+
 // Longest first, so a secret that contains another is replaced whole.
 const envSecrets = (env: Env): Secret[] =>
-  Object.entries(env)
-    .flatMap(([name, raw]) => {
+  [
+    ...Object.entries(env).flatMap(([name, raw]) => {
       const value = raw?.trim() ?? '';
-      return SECRET_NAME.test(name) && value.length >= 8 ? [{ name, value }] : [];
-    })
-    .sort((a, b) => b.value.length - a.value.length);
+      return SECRET_NAME.test(name) && value.length >= MIN_SECRET_LENGTH ? [{ name, value }] : [];
+    }),
+    ...extraSecrets,
+  ].sort((a, b) => b.value.length - a.value.length);
 
 function redactWith(text: string, secrets: Secret[], patterns: boolean): string {
   let out = text;

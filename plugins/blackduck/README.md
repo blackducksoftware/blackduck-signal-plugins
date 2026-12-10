@@ -17,24 +17,36 @@ Signal Agentic Fix finds and fixes your security vulnerabilities without leaving
 - Claude installed
 - Node 24+
 
+## Quick Start
+
+1. In Claude Code, add the marketplace and install the plugin:
+
+   ```
+   /plugin marketplace add blackducksoftware/blackduck-signal-plugins
+   /plugin install blackduck@blackduck
+   ```
+
+2. In the **Configure Black Duck** dialog, enter your **Polaris server URL** (for example `https://<your-polaris-host>`) and your **Polaris access token**, then save.
+
+3. Ask Claude to scan:
+
+   ```
+   Scan my code changes
+   Scan project for component vulnerabilities
+   ```
+
 ## Configuration
 
-Set up your Polaris environment variables:
-```bash
-POLARIS_SERVER_URL="https://your-polaris-instance.com"
-POLARIS_ACCESS_TOKEN="your-polaris-access-token"
-```
+The plugin has two required settings, **Polaris server URL** and **Polaris access token**. Claude Code asks for both when you install the plugin, and they apply to every project.
 
-## Quick Start
-```
-# set environment variables
+To change them later:
 
-/plugin marketplace add blackducksoftware/blackduck-signal-plugins
-/plugin install blackduck@blackduck
+1. Run `/plugin` and open the **Installed** tab.
+2. Select `blackduck`, then **Configure options**.
 
-Scan my code changes
-Scan project for component vulnerabilities
-```
+If you closed the install dialog without saving, the plugin is listed under **Needs attention** until both are set.
+
+Claude Code stores your access token the same way it stores your Claude Code login. It is never saved in the plugin's files.
 
 ## Typical Workflows
 

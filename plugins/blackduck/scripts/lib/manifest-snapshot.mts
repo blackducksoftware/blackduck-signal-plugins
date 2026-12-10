@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { noteGitSpawn } from './git-snapshot.mts';
+import { gitEnv, noteGitSpawn } from './git-snapshot.mts';
 import { isManifestFile } from './manifests.mts';
 
 const run = promisify(execFile);
@@ -28,11 +28,12 @@ const MAX_WALK_DEPTH = 6;
 async function gitFiles(cwd: string): Promise<string[]> {
   const topArgs = ['-C', cwd, 'rev-parse', '--show-toplevel'];
   noteGitSpawn(topArgs);
-  const { stdout: top } = await run('git', topArgs);
+  const { stdout: top } = await run('git', topArgs, { env: gitEnv() });
   const root = top.trim();
   const listArgs = ['-C', root, 'ls-files', '-co', '--exclude-standard', '-z'];
   noteGitSpawn(listArgs);
   const { stdout } = await run('git', listArgs, {
+    env: gitEnv(),
     maxBuffer: 64 * 1024 * 1024,
   });
   return stdout

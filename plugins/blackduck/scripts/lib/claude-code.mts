@@ -18,8 +18,17 @@ import {
   type RunningTask,
   type Workspace,
 } from './core.mts';
-import { createLogger, errorSummary, removeIdleSets, setName, type Logger, type LogSet } from './log.mts';
+import {
+  addRedactedSecret,
+  createLogger,
+  errorSummary,
+  removeIdleSets,
+  setName,
+  type Logger,
+  type LogSet,
+} from './log.mts';
 import { isManifestFile } from './manifests.mts';
+import { optionVar, PLUGIN_OPTIONS } from './plugin-options.mts';
 import { mergeRanges, rangesForEdit, rangesForWrite } from './ranges.mts';
 import { readScanLink, type ScanLink } from './sigma-install.mts';
 import { checkStateRoot, clearSession, pruneStale, recordManifest, STALE_STATE_MS } from './state.mts';
@@ -52,8 +61,7 @@ export type HookInput = {
 
 export type HookOutput = { decision?: 'block'; reason?: string; systemMessage?: string };
 
-export const SESSION_BANNER =
-  "Black Duck: this session's changes are scanned for security vulnerabilities.";
+export const SESSION_BANNER = "Black Duck: this session's changes are scanned for security vulnerabilities.";
 export const GIT_SCAN_OFF =
   'Git scanning is off (BLACKDUCK_SAST_DISABLE_GIT_SCAN): changes made by shell commands are not scanned; only Edit and Write changes are.';
 
@@ -61,6 +69,26 @@ export const stateNotWritable = (dir: string, code: string) =>
   `Black Duck: the hook cannot write its state folder ${dir} (${code}), so changes in this session are not scanned.`;
 export const stopNotScanned = (dir: string, code: string) =>
   `Black Duck: changes in this turn were not scanned: the hook cannot write its state folder ${dir} (${code}).`;
+
+/**
+ * Renames the plugin settings onto the names the libraries read, in place. They are the only source: a shell value
+ * never survives. The option names are removed, so no child process sees the token under them.
+ */
+export function applyPluginOptions(env: Env): void {
+  for (const { key, env: name, sensitive } of PLUGIN_OPTIONS) {
+    const option = optionVar(key);
+    const value = sanitize(env[option]);
+    // The dropped shell value and the option value stay redacted in this process. The detached install is a new
+    // process and does not inherit that list; its env no longer holds the dropped value either.
+    if (sensitive) {
+      addRedactedSecret(name, env[name]);
+      addRedactedSecret(name, env[option]);
+    }
+    delete env[name];
+    delete env[option];
+    if (value !== undefined) env[name] = value;
+  }
+}
 
 export const gitScanDisabled = (env: Env) =>
   ['1', 'true'].includes(String(env.BLACKDUCK_SAST_DISABLE_GIT_SCAN ?? '').toLowerCase());

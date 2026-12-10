@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFile, mkdir, rm, stat, writeFile } from 'node:fs/promises';
 import { delimiter, join, resolve } from 'node:path';
+import { optionVar, PLUGIN_OPTIONS } from './plugin-options.mts';
 import { mergeRanges, rangesForWrite } from './ranges.mts';
 import { makeScratch } from './scratch.mts';
 import type { FileChange, Hunk, Range } from './types.mts';
@@ -42,11 +43,21 @@ export function noteGitSpawn(args: string[]): void {
   spawnSpy?.(args);
 }
 
+/** `process.env` without the plugin settings: git, and any filter or hook it runs, never needs the token. */
+export function gitEnv(): NodeJS.ProcessEnv {
+  const env = { ...process.env };
+  for (const { key, env: name } of PLUGIN_OPTIONS) {
+    delete env[name];
+    delete env[optionVar(key)];
+  }
+  return env;
+}
+
 // Never throws and never writes to this process's stderr: every caller decides what a failure means.
 function git(args: string[], cwd: string, env?: NodeJS.ProcessEnv, maxBuffer = MAX_BUFFER): Promise<GitResult> {
   spawnSpy?.(args);
   return new Promise((done) => {
-    execFile('git', args, { cwd, env: env ?? process.env, encoding: 'utf8', maxBuffer }, (err, stdout, stderr) => {
+    execFile('git', args, { cwd, env: env ?? gitEnv(), encoding: 'utf8', maxBuffer }, (err, stdout, stderr) => {
       const code = err ? (typeof err.code === 'number' ? err.code : null) : 0;
       done({ ok: !err, code, stdout: String(stdout ?? ''), stderr: String(stderr ?? '') });
     });
@@ -66,7 +77,7 @@ async function realGitPaths(cwd: string): Promise<{ index: string; objects: stri
 function privateEnv(store: string, realObjects: string, index?: string): NodeJS.ProcessEnv {
   const alternates = process.env.GIT_ALTERNATE_OBJECT_DIRECTORIES;
   return {
-    ...process.env,
+    ...gitEnv(),
     ...(index ? { GIT_INDEX_FILE: index } : {}),
     GIT_OBJECT_DIRECTORY: store,
     GIT_ALTERNATE_OBJECT_DIRECTORIES: alternates ? `${realObjects}${delimiter}${alternates}` : realObjects,

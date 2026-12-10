@@ -21,12 +21,20 @@ stages:
 # Validate plugin structure using Claude Code CLI
 validate_plugin:
   stage: validate
-  image: node:18  # Node.js image for Claude Code CLI
+  image: node:24.0.0  # matches type_check and test_suite; the current CLI declares engines.node >=22
   script:
     - echo "🔍 Installing Claude Code CLI..."
-    - npm install -g @anthropic-ai/claude-code
+    - npm install -g @anthropic-ai/claude-code semver
+    - claude --version
+    - |
+      # Fail when the CLI is older than the manifest's engines floor; a no-op while plugin.json has no engines
+      RANGE=$(node -p "require('./plugins/blackduck/.claude-plugin/plugin.json').engines?.['claude-code'] ?? ''")
+      if [ -n "$RANGE" ]; then
+        VERSION=$(claude --version | cut -d' ' -f1)
+        semver -r "$RANGE" "$VERSION" > /dev/null || { echo "Claude Code $VERSION does not satisfy engines.claude-code $RANGE"; exit 1; }
+      fi
     - echo "📋 Validating plugin with Claude Code CLI..."
-    - claude plugin validate ./plugins/blackduck
+    - claude plugin validate --strict --profile directory ./plugins/blackduck
     - echo "🎉 Plugin validation successful!"
   rules:
     - if: $CI_MERGE_REQUEST_IID

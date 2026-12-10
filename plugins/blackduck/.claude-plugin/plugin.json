@@ -20,5 +20,23 @@
       "polaris.blackduck.com",
       "*.polaris.blackduck.com"
     ]
+  },
+  "engines": {
+    "claude-code": ">=2.1.207"
+  },
+  "userConfig": {
+    "polaris_server_url": {
+      "type": "string",
+      "title": "Polaris server URL",
+      "description": "Base URL of your Polaris server, with no trailing slash (for example https://example.polaris.blackduck.com).",
+      "required": true
+    },
+    "polaris_access_token": {
+      "type": "string",
+      "title": "Polaris access token",
+      "description": "Your Polaris access token. Claude Code keeps it in its secure credential storage, not in settings.json.",
+      "required": true,
+      "sensitive": true
+    }
   }
 }

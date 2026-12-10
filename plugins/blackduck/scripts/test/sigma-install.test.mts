@@ -31,9 +31,10 @@ import {
   scanLinkPath,
 } from '../lib/sigma-install.mts';
 import type { Env } from '../lib/types.mts';
-import { installMain, startInstall } from '../sast-hook.mts';
+import { INSTALL_FLAG, installMain, startInstall } from '../sast-hook.mts';
 import { fakeBridge, readCalls } from './fake-bridge.mts';
 import { captureLogger, type CaptureLogger } from './helpers/capture-logger.mts';
+import { hookScript, runHook, runNode } from './helpers/hook-process.mts';
 import { logEnv } from './helpers/log-env.mts';
 
 const scratch = (prefix: string) => realpathSync(mkdtempSync(join(tmpdir(), prefix)));
@@ -184,8 +185,8 @@ test("sigma-install: installSigma sends the link's application and project, with
 
 test('sigma-install: installSigma reports missing prerequisites without calling Bridge', async () => {
   const cases: Array<[string, (fx: Fixture) => void, RegExp]> = [
-    ['no URL', (fx) => delete fx.env.POLARIS_SERVER_URL, /POLARIS_SERVER_URL/],
-    ['no token', (fx) => (fx.env.POLARIS_ACCESS_TOKEN = '  '), /POLARIS_ACCESS_TOKEN/],
+    ['no URL', (fx) => delete fx.env.POLARIS_SERVER_URL, /server URL plugin setting/],
+    ['no token', (fx) => (fx.env.POLARIS_ACCESS_TOKEN = '  '), /access token plugin setting/],
     [
       'no Bridge',
       (fx) => writeFileSync(join(fx.home, 'mcp', 'bridge', '.bridge-version'), '9.9.9'),
@@ -417,7 +418,7 @@ test('sigma-install: resolveSigma reports each not-ready case without calling Br
   const noUrl = setup();
   delete noUrl.env.POLARIS_SERVER_URL;
   const missing = await timed(noUrl);
-  assert.ok('missing' in missing && /POLARIS_SERVER_URL/.test(missing.failures.join()));
+  assert.ok('missing' in missing && /server URL plugin setting/.test(missing.failures.join()));
 });
 
 test("sigma-install: only this workspace's live install marker counts as installing", async () => {
@@ -765,7 +766,9 @@ test('sigma-install: the outcome is INFO on success and ERROR on failure, and a 
   const bare = setup();
   delete bare.env.POLARIS_SERVER_URL;
   await installSigma(bare.env, bare.root, bare.logger);
-  assert.deepEqual(bare.logger.messages('WARN'), ['Sigma install skipped: POLARIS_SERVER_URL is not set']);
+  assert.deepEqual(bare.logger.messages('WARN'), [
+    'Sigma install skipped: the Polaris server URL plugin setting is not configured; if the settings are set, update Claude Code to the latest version and restart it',
+  ]);
 
   // A session that waits for another session's install names what it got, in its own log.
   const slow = setup({ sleepMs: 300 });
@@ -826,4 +829,43 @@ test('sigma-install: the background install writes its crash and a missing root 
       file,
     );
   }
+});
+
+test('the install run keeps the renamed settings and passes the token to Bridge only as a secret', async () => {
+  const fx = setup();
+  await runNode(hookScript, [INSTALL_FLAG, fx.root, 'S1'], { env: fx.env });
+
+  const [call] = readCalls(fx.bridge.calls);
+  assert.ok(call, 'the install reached Bridge, so it kept the settings');
+  assert.equal(call.token, TOKEN);
+  assert.equal(call.polarisToken, null);
+  const logs = join(fx.home, 'hook', 'logs');
+  const files = (dir: string): string[] =>
+    readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+      e.isDirectory() ? files(join(dir, e.name)) : [join(dir, e.name)],
+    );
+  for (const file of files(logs)) {
+    const text = readFileSync(file, 'utf8');
+    assert.ok(!text.includes(TOKEN), `${file} holds the token`);
+    assert.ok(!text.includes('plugin setting is not configured'), `${file} reports missing settings`);
+  }
+});
+
+test('a hook run from plugin options only gives the detached install the plugin token, as a secret and under no option name', async () => {
+  const fx = setup();
+  const env: Env = {
+    BLACKDUCK_HOME: fx.home,
+    CLAUDE_PLUGIN_OPTION_POLARIS_SERVER_URL: 'https://polaris.example',
+    CLAUDE_PLUGIN_OPTION_POLARIS_ACCESS_TOKEN: TOKEN,
+    POLARIS_ACCESS_TOKEN: 'shell-secret',
+  };
+  await runHook({ hook_event_name: 'SessionStart', source: 'startup', session_id: 'S1', cwd: fx.root }, env);
+
+  const deadline = Date.now() + 20_000;
+  while (readCalls(fx.bridge.calls).length === 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
+  const [call] = readCalls(fx.bridge.calls);
+  assert.ok(call, 'the detached install reached Bridge');
+  assert.equal(call.token, TOKEN);
+  assert.equal(call.polarisToken, null);
+  assert.deepEqual(call.optionKeys, []);
 });
