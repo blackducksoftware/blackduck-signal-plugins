@@ -1,57 +1,22 @@
 # Black Duck Claude Code Plugin
 
-A Claude Code plugin that integrates Black Duck Polaris security scanning capabilities directly into your development workflow.
+Signal Agentic Fix finds and fixes your security vulnerabilities without leaving Claude Code. This plugin connects to Black Duck Polaris to scan your code and dependencies, surface vulnerabilities, and fix them before they can be exploited.
 
 ## Features
 
-- **Security Scanning**: Run SAST and SCA scans on your code
-- **Vulnerability Management**: View and manage security findings
-- **Workspace Integration**: The first scan links your workspace to a Polaris application and project
-- **Real-time Analysis**: Get security insights as you develop
+- **Static analysis (SAST)**: Scan your uncommitted code changes for security flaws before you commit.
+- **Dependency analysis (SCA)**: Scan your project's open-source dependencies for known vulnerabilities and license risks.
+- **Background scans find and fix issues**: SAST scans run automatically as Claude edits, without interrupting your work.
+- **Burn down your backlog**: Fetch issues from your Polaris backlog and fix them without leaving Claude Code.
+- **Backed by your Polaris project**: Your local repository is linked to a Polaris project, so scans use your existing triage history and policies.
 
-## Available Skills
-
-### `/scan` - Run Security Scans  
-Execute SAST (Static Application Security Testing) and SCA (Software Composition Analysis) scans on your code and dependencies. The first scan in a workspace asks which Polaris application and project to save the results to, and remembers the choice. Ask to change the project at any time to switch.
-
-### `/fetch` - View Security Issues
-List and examine security issues, vulnerabilities, and findings from your scan results.
-
-## Installation
-
-### Latest Stable Version
-```bash
-claude-code install-plugin git+https://github.com/yourorg/claude-code-plugin.git@v1.0.0
-```
-
-### Development Version (may be unstable)
-```bash
-claude-code install-plugin git+https://github.com/yourorg/claude-code-plugin.git@main
-```
-
-### Specific Version
-```bash
-claude-code install-plugin git+https://github.com/yourorg/claude-code-plugin.git@v1.1.0
-```
 
 ## Prerequisites
 
 - Black Duck Polaris account and access
 - Your Polaris server URL and access token, entered as plugin settings (see Configuration)
 - Claude Code 2.1.207 or later. Earlier versions may not pass the plugin settings to the security hook or the MCP server, and the plugin then has no Polaris server URL or access token.
-
-## Quick Start
-
-1. Install the plugin (see Installation section above)
-2. Navigate to your project directory
-3. Run a security scan (the first time, you are asked which Polaris application and project to use):
-   ```bash
-   claude-code /scan
-   ```
-4. View the results:
-   ```bash
-   claude-code /fetch
-   ```
+- Node 24+
 
 ## Configuration
 
@@ -71,47 +36,29 @@ On Linux and Windows the token is plain text in that file, protected only by fil
 
 The token reaches the Black Duck MCP server and the security hook only through their process environment. It is never written to plugin files, and the hook log redacts it.
 
-## Hook logs
+## Quick Start
+```
+/plugin marketplace add blackducksoftware/blackduck-signal-plugins
+/plugin install blackduck@blackduck   # asks for the two plugin settings (see Configuration)
 
-The security hook keeps a log of what it did in each Claude Code session, so you can see what it scanned and why a Stop was or was not blocked.
+Scan my code changes
+Scan project for component vulnerabilities
+```
 
-**Where.** Logs are under `<BLACKDUCK_HOME or ~/.blackduck>/hook/logs/`. Each Polaris application and project that `/scan` has linked a workspace to has its own folder, `<application>--<project>--<hash>/`. Sessions in a workspace that is not linked share the `no-project/` folder.
+## Typical Workflows
 
-**Files.** Each folder holds:
-- `hook.log`, every entry at or above the log level;
-- `hook-error.log`, errors only;
-- up to five rotated copies of each, gzipped, made when a file reaches 20 MB.
+| Prompt | Expected Action |
+|---|---|
+| Scan my code changes | Runs a SAST scan on code changes. Code changes are detected via git. A short form of this scan is `/blackduck:scan sast`. Links your local project to an existing project in Polaris to ??? |
+| Scan for 3rd party vulnerabilities | Runs a SCA scan on the project. A short form of this scan is `/blackduck:scan sca`. Links your local project to an existing project in Polaris to ??? |
+| Show my last scan results | Displays issues from the last scan |
+| Show issues from the default Polaris branch | Displays issues from the Polaris default branch of the application and project linked to |
+| Show more details on issue X | Displays full details on any given issue already in context |
+| Show me only SAST issues | Filters issues based on criteria |
 
-A folder with no writes for a year is removed.
-
-**Level.** Set `BLACKDUCK_HOOK_LOG_LEVEL` to `error`, `warn`, `info` or `debug`. The default is `info`, which records the result of each hook event, each Stop and each turn, and the outcome of each Sigma install and scan, using only paths, counts and statuses. `debug` adds how each result was reached, including Sigma's full console output and result.
-
-A `debug` log can hold the code that was scanned and any credentials in it. Review it before you share it.
-
-**Outcome feed.** `BLACKDUCK_SAST_OUTCOMES_FILE`, set to an absolute path, names a file to which the hook appends one JSON line for each finding it showed Claude and how it ended. It is separate from the logs above.
-
-## Hook state
-
-The security hook keeps its working files in `<BLACKDUCK_HOME or ~/.blackduck>/hook/state/`: the changes it has recorded, a copy of each changed file's earlier version, and short-lived scan files.
-
-The folder is readable only by you on macOS and Linux, and folders unused for 7 days are removed.
-
-If the hook cannot write this folder, it says so when the session starts and at the end of each turn, and changes are not scanned.
-
-## Version History
-
-See [CHANGELOG.md](CHANGELOG.md) for detailed version history and changes.
 
 ## Support
 
-- Create an issue in this repository
-- Contact the Black Duck support team
-- Check the [Black Duck Polaris documentation](https://sig-product-docs.synopsys.com/bundle/polaris/page/user_guide/topics/c_polaris_user_guide.html)
-
-## Contributing
-
-This plugin is actively developed. Contributions and feedback are welcome!
-
-## License
-
-Copyright (c) 2026 Black Duck Software, Inc. All rights reserved worldwide.
+- [Black Duck](https://www.blackduck.com/)
+- [Community Portal](https://community.blackduck.com)
+- [Email](mailto:support@blackduck.com)
