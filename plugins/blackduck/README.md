@@ -40,8 +40,8 @@ Scan project for component vulnerabilities
 
 | Prompt | Expected Action |
 |---|---|
-| Scan my code changes | Runs a SAST scan on code changes. Code changes are detected via git. A short form of this scan is `/blackduck:scan sast`. Links your local project to an existing project in Polaris to ??? |
-| Scan for 3rd party vulnerabilities | Runs a SCA scan on the project. A short form of this scan is `/blackduck:scan sca`. Links your local project to an existing project in Polaris to ??? |
+| Scan my code changes | Runs a SAST scan on code changes. Code changes are detected via git. A short form of this scan is `/blackduck:scan sast`. Links your local project to an existing Polaris project to save results there and reuse its triage history and policies. The first scan asks which application and project to use, then remembers it. |
+| Scan for 3rd party vulnerabilities | Runs a SCA scan on the project. A short form of this scan is `/blackduck:scan sca`. Links your local project to an existing Polaris project to save results there and reuse its triage history and policies. The first scan asks which application and project to use, then remembers it. |
 | Show my last scan results | Displays issues from the last scan |
 | Show issues from the default Polaris branch | Displays issues from the Polaris default branch of the application and project linked to |
 | Show more details on issue X | Displays full details on any given issue already in context |
