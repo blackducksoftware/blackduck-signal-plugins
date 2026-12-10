@@ -1,9 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { gitEnv } from '../lib/git-snapshot.mts';
+import { optionVar, PLUGIN_OPTIONS } from '../lib/plugin-options.mts';
 
 type UserConfigOption = { type?: string; required?: boolean; sensitive?: boolean };
-type McpServer = { url?: string; headers?: Record<string, string>; env?: Record<string, string> };
+type McpServer = { env?: Record<string, string> };
 
 const readJson = (relative: string) => JSON.parse(readFileSync(new URL(relative, import.meta.url), 'utf8'));
 const userConfig: Record<string, UserConfigOption> = readJson('../../.claude-plugin/plugin.json').userConfig;
@@ -36,19 +38,27 @@ test('every user_config reference in .mcp.json names a declared option', () => {
 });
 
 test('.mcp.json takes the Polaris URL and token only from user_config', () => {
-  const { 'black-duck': blackDuck, polaris } = mcpConfig.mcpServers;
+  assert.deepEqual(Object.keys(mcpConfig.mcpServers), ['black-duck']);
+  const blackDuck = mcpConfig.mcpServers['black-duck'];
   assert.equal(blackDuck.env?.POLARIS_SERVER_URL, ref('polaris_server_url'));
   assert.equal(blackDuck.env?.POLARIS_ACCESS_TOKEN, ref('polaris_access_token'));
-  if (polaris) {
-    assert.ok(polaris.url?.startsWith(ref('polaris_server_url')));
-    assert.equal(polaris.headers?.['Api-Token'], ref('polaris_access_token'));
-  }
 });
 
-test("the eval script runs claude plugin eval without the shell's Polaris variables", () => {
-  const { scripts } = readJson('../../../../package.json');
-  assert.ok(
-    scripts.eval.startsWith('env -u POLARIS_SERVER_URL -u POLARIS_ACCESS_TOKEN claude plugin eval '),
-    'a shell Polaris value would reach the eval run',
-  );
+test('every userConfig option is in the option table and kept out of git env', () => {
+  assert.deepEqual(Object.keys(userConfig).sort(), PLUGIN_OPTIONS.map((o) => o.key).sort());
+  for (const { key, sensitive } of PLUGIN_OPTIONS) assert.equal(userConfig[key]?.sensitive === true, sensitive, key);
+
+  const names = PLUGIN_OPTIONS.flatMap(({ key, env }) => [env, optionVar(key)]);
+  const saved = Object.fromEntries(names.map((name) => [name, process.env[name]]));
+  try {
+    for (const name of names) process.env[name] = 'value-for-test';
+    const env = gitEnv();
+    for (const name of names) assert.equal(env[name], undefined, `${name} reached git`);
+    assert.equal(env.PATH, process.env.PATH);
+  } finally {
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
 });

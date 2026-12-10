@@ -21,6 +21,9 @@
       "*.polaris.blackduck.com"
     ]
   },
+  "engines": {
+    "claude-code": ">=2.1.207"
+  },
   "userConfig": {
     "polaris_server_url": {
       "type": "string",

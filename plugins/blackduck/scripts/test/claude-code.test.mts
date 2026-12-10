@@ -7,7 +7,6 @@ import { join } from 'node:path';
 import { handle } from '../sast-hook.mts';
 import {
   GIT_SCAN_OFF,
-  PLUGIN_OPTIONS,
   SESSION_BANNER,
   applyPluginOptions,
   hunksFromPatch,
@@ -17,6 +16,8 @@ import {
   type PatchHunk,
 } from '../lib/claude-code.mts';
 import { watchGit } from '../lib/git-snapshot.mts';
+import { redact } from '../lib/log.mts';
+import { optionVar, PLUGIN_OPTIONS } from '../lib/plugin-options.mts';
 import { logEnv } from './helpers/log-env.mts';
 import { bashDir, listEdits, listManifests, saveBashPre, scopeKey, storeDir, takeBashPre } from '../lib/state.mts';
 import type { Env, HookDeps, Issue, ScanResult } from '../lib/types.mts';
@@ -644,8 +645,9 @@ test('Stop reports an unwritable state folder and does not scan', async () => {
   assert.match(ended[0]!, /scanned=0 /);
 });
 
-const SERVER_OPTION = PLUGIN_OPTIONS.POLARIS_SERVER_URL;
-const TOKEN_OPTION = PLUGIN_OPTIONS.POLARIS_ACCESS_TOKEN;
+const optionFor = (envName: string) => optionVar(PLUGIN_OPTIONS.find((o) => o.env === envName)!.key);
+const SERVER_OPTION = optionFor('POLARIS_SERVER_URL');
+const TOKEN_OPTION = optionFor('POLARIS_ACCESS_TOKEN');
 
 test('applyPluginOptions: a plugin option sets its POLARIS_* name, replacing a shell value', () => {
   const env: Env = {
@@ -687,10 +689,27 @@ test('applyPluginOptions renames every userConfig key declared in plugin.json', 
     readFileSync(new URL('../../.claude-plugin/plugin.json', import.meta.url), 'utf8'),
   ) as { userConfig: Record<string, unknown> };
   for (const key of Object.keys(userConfig)) {
-    const option = `CLAUDE_PLUGIN_OPTION_${key.toUpperCase()}`;
+    const option = optionVar(key);
     const env: Env = { [option]: 'v' };
     applyPluginOptions(env);
     assert.ok(!(option in env), `${option} is still set`);
     assert.deepEqual(Object.values(env), ['v'], `${option} was not renamed to another name`);
   }
+});
+
+test('redact still removes a shell secret that applyPluginOptions dropped', () => {
+  const shell = 'SHELLTOK-7d1e9b';
+  const plugin = 'PLUGINTOK-42c8a0';
+  const env: Env = { POLARIS_ACCESS_TOKEN: shell };
+  assert.equal(redact(`x ${shell}`, env), 'x <redacted:POLARIS_ACCESS_TOKEN>');
+  applyPluginOptions(env);
+  assert.ok(!('POLARIS_ACCESS_TOKEN' in env));
+  assert.equal(redact(`x ${shell}`, env), 'x <redacted:POLARIS_ACCESS_TOKEN>');
+
+  const both: Env = { POLARIS_ACCESS_TOKEN: shell, [TOKEN_OPTION]: plugin };
+  applyPluginOptions(both);
+  assert.equal(
+    redact(`a ${shell} b ${plugin}`, both),
+    'a <redacted:POLARIS_ACCESS_TOKEN> b <redacted:POLARIS_ACCESS_TOKEN>',
+  );
 });

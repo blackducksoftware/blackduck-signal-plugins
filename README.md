@@ -55,7 +55,7 @@ claude-code install-plugin git+https://github.com/yourorg/claude-code-plugin.git
 
 ## Configuration
 
-The plugin has two settings, **Polaris server URL** and **Polaris access token**. Both are required. They apply to every project and every session, and the MCP servers and the security hook use the same values.
+The plugin has two settings, **Polaris server URL** and **Polaris access token**. Both are required. They apply to every project and every session, and the MCP server and the security hook use the same values.
 
 **At install.** Installing the plugin from `/plugin` opens a **Configure Black Duck** dialog for both settings, each marked required. If you close it without saving, the plugin stays installed but is listed under **Needs attention** with an error that an option isn't set, and it works only once you set both as described next.
 

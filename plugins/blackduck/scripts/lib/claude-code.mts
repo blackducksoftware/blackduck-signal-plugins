@@ -18,8 +18,17 @@ import {
   type RunningTask,
   type Workspace,
 } from './core.mts';
-import { createLogger, errorSummary, removeIdleSets, setName, type Logger, type LogSet } from './log.mts';
+import {
+  addRedactedSecret,
+  createLogger,
+  errorSummary,
+  removeIdleSets,
+  setName,
+  type Logger,
+  type LogSet,
+} from './log.mts';
 import { isManifestFile } from './manifests.mts';
+import { optionVar, PLUGIN_OPTIONS } from './plugin-options.mts';
 import { mergeRanges, rangesForEdit, rangesForWrite } from './ranges.mts';
 import { readScanLink, type ScanLink } from './sigma-install.mts';
 import { checkStateRoot, clearSession, pruneStale, recordManifest, STALE_STATE_MS } from './state.mts';
@@ -61,19 +70,20 @@ export const stateNotWritable = (dir: string, code: string) =>
 export const stopNotScanned = (dir: string, code: string) =>
   `Black Duck: changes in this turn were not scanned: the hook cannot write its state folder ${dir} (${code}).`;
 
-/** Claude Code passes each plugin `userConfig` value to hooks as `CLAUDE_PLUGIN_OPTION_<KEY>` (key uppercased). */
-export const PLUGIN_OPTIONS = {
-  POLARIS_SERVER_URL: 'CLAUDE_PLUGIN_OPTION_POLARIS_SERVER_URL',
-  POLARIS_ACCESS_TOKEN: 'CLAUDE_PLUGIN_OPTION_POLARIS_ACCESS_TOKEN',
-} as const;
-
 /**
  * Renames the plugin settings onto the names the libraries read, in place. They are the only source: a shell value
  * never survives. The option names are removed, so no child process sees the token under them.
  */
 export function applyPluginOptions(env: Env): void {
-  for (const [name, option] of Object.entries(PLUGIN_OPTIONS)) {
+  for (const { key, env: name, sensitive } of PLUGIN_OPTIONS) {
+    const option = optionVar(key);
     const value = sanitize(env[option]);
+    // The dropped shell value and the option value stay redacted in this process. The detached install is a new
+    // process and does not inherit that list; its env no longer holds the dropped value either.
+    if (sensitive) {
+      addRedactedSecret(name, env[name]);
+      addRedactedSecret(name, env[option]);
+    }
     delete env[name];
     delete env[option];
     if (value !== undefined) env[name] = value;

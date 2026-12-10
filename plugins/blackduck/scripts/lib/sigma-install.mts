@@ -160,6 +160,8 @@ async function prerequisites(env: Env, workspaceRoot: string): Promise<Prerequis
     missing.push(workflow.missing);
     failures.push(workflow.failure);
   }
+  if (!serverUrl || !token)
+    failures.push('if the settings are set, update Claude Code to the latest version and restart it');
   const stage = 'stage' in workflow ? workflow.stage : null;
   const key = serverUrl ? (link ? recordKey(serverUrl, link) : defaultKey(serverUrl)) : null;
   return { serverUrl, token, link, key, bridge, stage, missing, failures };

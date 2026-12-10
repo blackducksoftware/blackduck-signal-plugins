@@ -767,7 +767,7 @@ test('sigma-install: the outcome is INFO on success and ERROR on failure, and a 
   delete bare.env.POLARIS_SERVER_URL;
   await installSigma(bare.env, bare.root, bare.logger);
   assert.deepEqual(bare.logger.messages('WARN'), [
-    'Sigma install skipped: the Polaris server URL plugin setting is not configured',
+    'Sigma install skipped: the Polaris server URL plugin setting is not configured; if the settings are set, update Claude Code to the latest version and restart it',
   ]);
 
   // A session that waits for another session's install names what it got, in its own log.

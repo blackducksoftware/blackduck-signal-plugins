@@ -1,10 +1,21 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { optionVar, PLUGIN_OPTIONS } from '../lib/plugin-options.mts';
+import { scanFixture } from './fake-bridge.mts';
 import { runHook } from './helpers/hook-process.mts';
 
 const pluginRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -55,8 +66,9 @@ test('the hook starts through the hooks.json command with no stderr, and logs in
   launch(linkedRoot);
 });
 
-const SERVER_OPTION = 'CLAUDE_PLUGIN_OPTION_POLARIS_SERVER_URL';
-const TOKEN_OPTION = 'CLAUDE_PLUGIN_OPTION_POLARIS_ACCESS_TOKEN';
+const optionFor = (envName: string) => optionVar(PLUGIN_OPTIONS.find((o) => o.env === envName)!.key);
+const SERVER_OPTION = optionFor('POLARIS_SERVER_URL');
+const TOKEN_OPTION = optionFor('POLARIS_ACCESS_TOKEN');
 
 test('a hook process reads the server URL from the plugin option, not the shell', async () => {
   const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'bd-opt-cwd-')));
@@ -75,7 +87,7 @@ test('a hook process reads the server URL from the plugin option, not the shell'
   assert.ok(!log.includes('shell.example'));
 });
 
-test("the hook's git child sees no plugin option names and no shell token", async () => {
+test("the hook's git children see no Polaris name and no plugin option name", async () => {
   const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'bd-opt-repo-')));
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'bd-opt-home-')));
   const probeDir = realpathSync(mkdtempSync(join(tmpdir(), 'bd-opt-probe-')));
@@ -118,10 +130,44 @@ process.exit(run.status ?? 1);
     .map((line) => JSON.parse(line));
   assert.ok(seen.length > 0, 'the probe git ran');
   for (const env of seen) {
+    for (const { key, env: name } of PLUGIN_OPTIONS) {
+      assert.equal(env[name], undefined, `${name} reached git`);
+      assert.equal(env[optionVar(key)], undefined, `${optionVar(key)} reached git`);
+    }
     assert.deepEqual(
-      Object.keys(env).filter((name) => name.startsWith('CLAUDE_PLUGIN_OPTION_')),
+      Object.keys(env).filter((name) => name.startsWith('CLAUDE_PLUGIN_OPTION_') || name.startsWith('POLARIS_')),
       [],
     );
-    assert.ok(env.POLARIS_ACCESS_TOKEN === undefined || env.POLARIS_ACCESS_TOKEN === 'plugin-token');
   }
+});
+
+test('a hook process redacts a shell token it dropped, in a raw DEBUG line', async () => {
+  const shellToken = 'SHELLTOK-7d1e9b';
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'bd-redact-ws-')));
+  const fx = scanFixture({ console: `Sigma saw ${shellToken}\n` });
+  const env = {
+    ...fx.env,
+    BLACKDUCK_HOOK_LOG_LEVEL: 'debug',
+    [SERVER_OPTION]: 'https://plugin.example',
+    POLARIS_ACCESS_TOKEN: shellToken,
+  };
+  const file = join(cwd, 'app.js');
+  writeFileSync(file, 'line1\nline2\n');
+  const base = { cwd, session_id: 'opt-redact', prompt_id: 'p1' };
+  await runHook(
+    {
+      ...base,
+      hook_event_name: 'PostToolUse',
+      tool_name: 'Write',
+      tool_input: { file_path: file, content: 'line1\nline2\n' },
+    },
+    env,
+  );
+  await runHook({ ...base, hook_event_name: 'Stop' }, env);
+  const logs = join(fx.home, 'hook', 'logs');
+  const files = readdirSync(logs, { recursive: true, withFileTypes: true }).filter((e) => e.isFile());
+  const text = files.map((e) => readFileSync(join(e.parentPath, e.name), 'utf8')).join('\n');
+  assert.ok(text.includes('Sigma console stdout'), 'the raw DEBUG line was written');
+  assert.ok(text.includes('<redacted:POLARIS_ACCESS_TOKEN>'));
+  assert.ok(!text.includes(shellToken), 'the shell value is in a log');
 });
