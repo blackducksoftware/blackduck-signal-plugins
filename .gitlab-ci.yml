@@ -15,6 +15,8 @@ variables:
   BUILD_TOOL: none
   BD_SCA_PROJECT_NAME: Claude Plugin
   BD_SCA_PRODUCT_GROUP: AI Plugins Projects Group
+  ARTIFACTORY_REPO: integrations-sbom
+  SBOM_ART_TOKEN_VAULT_PATH: sbom/integrations/adapter
   PIPELINE_NAME: '$CI_COMMIT_TITLE'
 
 
