@@ -1,7 +1,22 @@
 # Copyright (c) 2026 Black Duck Software, Inc. All rights reserved worldwide.
 
+include:
+  - project: altair/altair-build-common
+    ref: 2.0.359
+    file: gitlab/ci/altair_common.yml
+  - project: altair/altair-build-common
+    ref: 2.0.359
+    file: gitlab/ci/altair_versioning.yml
+  - project: altair/altair-build-common
+    ref: master
+    file: gitlab/ci/altair_pop_analysis.yml
+
 variables:
+  BUILD_TOOL: none
+  BD_SCA_PROJECT_NAME: Claude Plugin
+  BD_SCA_PRODUCT_GROUP: AI Plugins Projects Group
   PIPELINE_NAME: '$CI_COMMIT_TITLE'
+
 
 workflow:
   rules:
@@ -14,9 +29,14 @@ workflow:
 
 stages:
   - validate
+  - source_analysis
+  - versioning
+  - analysis
+  - run_sbom_generation
   - publish
   - build-rc
   - release
+  - notification
 
 # Validate plugin structure using Claude Code CLI
 validate_plugin:
@@ -42,6 +62,7 @@ validate_plugin:
     - if: $CI_COMMIT_BRANCH =~ /^release\//
     - if: $CI_COMMIT_TAG
 
+
 # Type-check the repository's TypeScript (tsconfig.json)
 type_check:
   stage: validate
@@ -54,6 +75,14 @@ type_check:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
     - if: $CI_COMMIT_BRANCH =~ /^release\//
     - if: $CI_COMMIT_TAG
+
+
+####  POST MERGE REQUEST JOBS #####
+version:
+  extends:
+    - .version
+  stage: versioning
+
 
 # Run the test suite and publish its JUnit report to the merge request
 test_suite:
