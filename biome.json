@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
-  "files": { "includes": ["plugins/blackduck/scripts/**/*.mts"] },
+  "files": { "includes": ["plugins/blackduck/scripts/**/*.mts", "test/**/*.mts", "tools/**/*.mts"] },
   "formatter": { "enabled": true, "indentStyle": "space", "indentWidth": 2, "lineWidth": 120 },
   "javascript": { "formatter": { "quoteStyle": "single" } },
   "linter": {
