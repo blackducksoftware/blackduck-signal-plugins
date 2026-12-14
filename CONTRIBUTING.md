@@ -163,8 +163,8 @@ If the branch started from the wrong place, delete it and create it again. A bra
 In GitLab, open the newest pipeline of `release/X.Y.Z` (CI/CD, Pipelines) and run the manual **`finish_release`**
 job. It is enabled once `validate_plugin`, `type_check`, `test_suite`, `smoke_install` and `publish_to_artifactory`
 have passed, and only the deployers of the protected `stable` environment can run it. Like the MCP's
-`publish_to_npm`, one click does the rest: when it succeeds, `smoke_install_release` and `promote_to_stable` follow in the
-same pipeline (step 4).
+`publish_to_npm`, one click does the rest: when it succeeds, `smoke_install_release`, `promote_to_stable` and
+`changelog_to_main` follow in the same pipeline (steps 4 and 5).
 
 If the button is disabled ("older than the latest deployment"), another release deployed to `stable` after this
 pipeline started: GitLab's "Prevent outdated deployment jobs" setting blocks older pipelines' deployment jobs. Run a
@@ -221,15 +221,22 @@ After the mirror syncs, GitHub users get the release on `/plugin marketplace upd
 
 ### 5. After a release
 
-`release:finish` changes only the release branch, so `main`'s changelog still lists the released entries under
-`[Unreleased]`. Open a merge request to `main` that:
+Finishing changes only the release branch, so `main`'s changelog still lists the released entries under
+`[Unreleased]`. After `promote_to_stable`, the `changelog_to_main` job (`changelog_tag_to_main` after a local
+`release:finish`) opens a merge request to `main` from the branch `changelog/X.Y.Z`, as the release bot. It:
 
-1. inserts the release's `## [X.Y.Z] - <date>` section, copied from the release branch's `CHANGELOG.md`, directly
-   below `## [Unreleased]`;
-2. removes those same entries from `main`'s `[Unreleased]`;
-3. does **not** bring the `version` line of `plugin.json` (`main` has none).
+1. inserts the release's `## [X.Y.Z] - <date>` section, from the release commit's `CHANGELOG.md`, below
+   `## [Unreleased]` (in version order, so a patch of an older release goes below newer releases);
+2. removes from `main`'s `[Unreleased]` the entries that section lists, word for word;
+3. changes nothing but `CHANGELOG.md`, so the `version` line of `plugin.json` never reaches `main`.
 
-Never merge the release branch itself, or `stable`, into `main`.
+**Review and merge it.** An entry reworded on the release branch does not match, so it stays under `[Unreleased]`:
+remove it in the merge request. Entries merged to `main` after the release branch was cut stay, as they should.
+Running the job again replaces the branch from the newest `main` and keeps the open merge request; it does nothing
+once `main` has the section.
+
+The job may fail without failing the release (the release is out by then). Then make the same change by hand, in a
+merge request to `main`. Never merge the release branch itself, or `stable`, into `main`.
 
 ### Manual fallback
 
@@ -358,10 +365,10 @@ Our `.gitlab-ci.yml` handles these cases:
 - **`release/X.Y.Z` branches, until released:** the manual `finish_release` job (environment `stable`) finishes the
   release and tags it, `smoke_install_release` installs the tag, then `promote_to_stable` moves `stable`
   (fast-forward or merge commit, never a force-push)
-  and checks that `stable` matches the tag; it skips older patch releases. The release commit's own pipeline has
-  none of these jobs.
+  and checks that `stable` matches the tag; it skips older patch releases. Then `changelog_to_main` opens the
+  changelog merge request to `main`. The release commit's own pipeline has none of these jobs.
 - **Final tags (`vX.Y.Z`):** only after a local `release:finish` (the `finish_release` job's tag starts no pipeline):
-  `smoke_install` and `promote_tag_to_stable`, the same jobs.
+  `smoke_install`, `promote_tag_to_stable` and `changelog_tag_to_main`, the same jobs.
 
 ## Changelog Maintenance
 

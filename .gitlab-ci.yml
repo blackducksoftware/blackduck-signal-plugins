@@ -205,7 +205,7 @@ publish_to_artifactory:
     - if: $CI_COMMIT_BRANCH =~ /^release\//
 
 # Releasing. A release is finished by the manual finish_release job in the release/X.Y.Z pipeline (the "Release"
-# button), which cascades through smoke_install_release and promote_to_stable in that same
+# button), which cascades through smoke_install_release, promote_to_stable and changelog_to_main in that same
 # pipeline, like the MCP's publish_to_npm. release:finish run locally is the fallback: its tag starts a tag pipeline
 # that smoke-tests and promotes the same way. The finish_release job pushes its tag with ci.skip, so a release is
 # never promoted twice. Only Maintainers can push release branches (the release/* protection), so whoever started a
@@ -305,6 +305,42 @@ promote_to_stable:
 promote_tag_to_stable:
   extends: .promote_to_stable
   needs: [validate_plugin, type_check, test_suite, smoke_install]
+  variables:
+    RELEASE_TAG: $CI_COMMIT_TAG
+  rules:
+    - *final_tag
+
+# Opens a merge request to main bringing the release's CHANGELOG.md section over (tools/release/changelog-to-main.mts):
+# finishing changes only the release branch. Someone still reviews and merges it. The release is out by then, so a
+# failure here is not a failed release: allow_failure, and CONTRIBUTING.md has the manual steps. `action: access`
+# gives the job the stable environment's RELEASE_GITLAB_TOKEN without recording a deployment.
+.changelog_to_main:
+  stage: release
+  image: node:24-alpine
+  environment:
+    name: stable
+    action: access
+  allow_failure: true
+  variables:
+    GIT_DEPTH: 0
+    GIT_STRATEGY: clone
+  script:
+    - 'test -n "$RELEASE_TAG" || { echo "No release tag"; exit 1; }'
+    - apk add --no-cache git
+    - !reference [.release_credentials, script]
+    - node tools/release/changelog-to-main.mts "$RELEASE_TAG"
+
+# After the release button. Needs finish_release too, for RELEASE_TAG.
+changelog_to_main:
+  extends: .changelog_to_main
+  needs: [finish_release, promote_to_stable]
+  rules:
+    - *release_branch_unreleased
+
+# After a local release:finish
+changelog_tag_to_main:
+  extends: .changelog_to_main
+  needs: [promote_tag_to_stable]
   variables:
     RELEASE_TAG: $CI_COMMIT_TAG
   rules:
