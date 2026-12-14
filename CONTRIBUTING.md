@@ -163,7 +163,8 @@ If the branch started from the wrong place, delete it and create it again. A bra
 
 In GitLab, open the newest pipeline of `release/X.Y.Z` (CI/CD, Pipelines) and run the manual **`finish_release`**
 job. It is enabled once `validate_plugin`, `type_check`, `test_suite`, `smoke_install` and `publish_to_artifactory`
-have passed, and only the deployers of the protected `stable` environment can run it. Like the MCP's
+have passed, and only the deployers of the protected `stable` environment can run it. GitLab asks you to confirm
+before it starts. Like the MCP's
 `publish_to_npm`, one click does the rest: when it succeeds, `smoke_install_release`, `promote_to_stable` and
 `changelog_to_main` follow in the same pipeline (steps 4 and 5).
 

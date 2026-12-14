@@ -262,6 +262,12 @@ finish_release:
   artifacts:
     reports:
       dotenv: release.env
+  # GitLab asks before starting the job: the click publishes a release to stable and GitHub
+  manual_confirmation: >-
+    Release this branch? This commits the release, tags it, moves stable and publishes it to GitHub, where users
+    get it as an update. It cannot be undone, and each version can be released only once: Claude Code updates an
+    installed plugin only when its version changes, so a fix after this needs a new version (a patch release).
+    Retrying a run that failed is safe: it continues where it stopped.
   rules:
     - <<: *release_branch_unreleased
       when: manual
