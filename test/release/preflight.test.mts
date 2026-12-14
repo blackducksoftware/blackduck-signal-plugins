@@ -32,7 +32,7 @@ const glabOk = {
 const userApi = `glab api --hostname ${H} user`;
 const memberApi = `glab api --hostname ${H} projects/${encodeURIComponent(PROJECT)}/members/all/7`;
 const me = { [userApi]: { stdout: '{"id":7,"username":"me"}' } };
-const NOT_MAINTAINER = `Releasing needs Maintainer access to ${PROJECT} on ${H} (locking the branch and creating the protected tag).`;
+const NOT_MAINTAINER = `Releasing needs Maintainer access to ${PROJECT} on ${H} (pushing the release commit and creating the protected tag, for which you must also be allowed to create tags: see "Creating a tag by hand" in CONTRIBUTING.md).`;
 
 test('glab missing', async () => {
   const run = fakeRun({ 'glab --version': { code: 127 } });
