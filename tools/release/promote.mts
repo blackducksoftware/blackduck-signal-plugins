@@ -50,7 +50,7 @@ export async function promote(opts: PromoteOptions): Promise<PromoteResult> {
   const version = parseFinalTag(tag);
   if (!version) throw new PromoteError(`${tag} is not a final tag (expected vX.Y.Z)`);
 
-  const releaseBranch = `release/${version}`;
+  const releaseBranch = `release-${version}`;
   try {
     await git(
       cwd,

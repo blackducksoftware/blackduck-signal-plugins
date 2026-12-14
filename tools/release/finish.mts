@@ -1,4 +1,4 @@
-// Finishes the release on the current release/X.Y.Z branch: commit, push, tag vX.Y.Z.
+// Finishes the release on the current release-X.Y.Z branch: commit, push, tag vX.Y.Z.
 // Each step is skipped when already done, so a failed run can simply be run again.
 // Usage: npm run release:finish, or the release branch pipeline's manual finish_release job (GITLAB_CI=true).
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -119,7 +119,7 @@ async function checkBase(cwd: string, branch: string, version: string, releasing
   if (highest && compareSemver(version, highest.version) <= 0) {
     throw new ReleaseError(
       `${version} must be above the highest release, ${highest.tag}. To patch an earlier release, create ` +
-        `release/X.Y.Z with Z above 0 from its tag.`,
+        `release-X.Y.Z with Z above 0 from its tag.`,
     );
   }
   for (const { tag, commit } of tags) {
@@ -133,11 +133,21 @@ async function checkBase(cwd: string, branch: string, version: string, releasing
 }
 
 /**
- * The jobs whose success a release needs: the checks, the install smoke test, and the Artifactory build testers used.
- * finish_release itself, and anything after it, is not among them, so a failed finish_release job does not stop the
- * local fallback.
+ * The jobs whose success a release needs: the checks, the install smoke test, the Artifactory build testers used, and
+ * the shared templates' full scans (Polaris SAST and SCA, Black Duck SCA), so every release is scanned. A scan succeeds
+ * when it ran, whatever it found. finish_release itself, and anything after it, is not among them, so a failed
+ * finish_release job does not stop the local fallback.
  */
-export const REQUIRED_JOBS = ['validate_plugin', 'type_check', 'test_suite', 'smoke_install', 'publish_to_artifactory'];
+export const REQUIRED_JOBS = [
+  'validate_plugin',
+  'type_check',
+  'test_suite',
+  'smoke_install',
+  'publish_to_artifactory',
+  'polaris_sast_full_scan',
+  'polaris_sca_full_scan',
+  'blackduck_sca_service_scan',
+];
 
 /**
  * Refuses unless the required jobs passed in the latest pipeline for sha on the release branch. sha is the commit being
@@ -188,7 +198,7 @@ export async function finish(opts: FinishOptions): Promise<{ version: string; st
 
   const branch = pipeline?.branch ?? (await git(cwd, 'rev-parse', '--abbrev-ref', 'HEAD'));
   const version = parseReleaseBranch(branch);
-  if (!version) throw new ReleaseError(`Not on a release branch (release/X.Y.Z): you are on ${branch}`);
+  if (!version) throw new ReleaseError(`Not on a release branch (release-X.Y.Z): you are on ${branch}`);
   if ((await git(cwd, 'status', '--porcelain', '--untracked-files=no')) !== '') {
     throw new ReleaseError('The working tree has uncommitted changes; commit or stash them first');
   }

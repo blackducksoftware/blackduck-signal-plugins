@@ -11,7 +11,7 @@ Day-to-day work happens on `main`, the GitLab default branch. Releases live on `
 | Branch | Purpose |
 |---|---|
 | `main` | Day-to-day work. GitLab default branch; merge requests land here. `plugin.json` has no `version`. |
-| `release/X.Y.Z` | One per release, cut from `main` (a hotfix is cut from the previous tag). Only Maintainers can push to it (the `release/*` protection). |
+| `release-X.Y.Z` | One per release, cut from `main` (a hotfix is cut from the previous tag). Only Maintainers can push to it (the `release-*` protection). |
 | `stable` | The latest release. Only CI pushes to it, and it only moves forward (never force-pushed). |
 | other branches | Feature and work-in-progress branches; merge into `main`. |
 
@@ -19,12 +19,12 @@ Day-to-day work happens on `main`, the GitLab default branch. Releases live on `
 
 ```
 main (day-to-day work, GitLab default)
- └── release/1.2.0 (cut from main; test with Artifactory 1.2.0-build.N)
+ └── release-1.2.0 (cut from main; test with Artifactory 1.2.0-build.N)
       └── finish_release button: "Release 1.2.0" commit (version + changelog) → tag v1.2.0
                                                                               │ same pipeline: promote_to_stable
 stable (releases only) ◄───────────────────────────────────────────────────────┘ → mirrored to GitHub
 
-Hotfix: release/1.2.1 is cut from tag v1.2.0, not from main.
+Hotfix: release-1.2.1 is cut from tag v1.2.0, not from main.
 ```
 
 ## Testing
@@ -104,7 +104,7 @@ The evals are not run by CI, and nothing under `evals/` is part of the plugin, t
 
 ## Complete Release Process
 
-Every release, including a hotfix, is a new `release/X.Y.Z` branch and a new `vX.Y.Z` tag, and **must bump
+Every release, including a hotfix, is a new `release-X.Y.Z` branch and a new `vX.Y.Z` tag, and **must bump
 `version`**: Claude Code only delivers an update when the `version` in `plugin.json` changes. Release
 candidate tags are not used.
 
@@ -128,10 +128,10 @@ Create the branch in GitLab (Code, Branches, New branch), or with `git push`:
 
 | Release | Branch | Create from |
 |---|---|---|
-| Minor or major, `X.Y.0` | `release/X.Y.0` | `main` |
-| Patch (hotfix), `X.Y.Z` with Z above 0 | `release/X.Y.Z` | the tag of the release it patches, `vX.Y.(Z-1)`, or its branch `release/X.Y.(Z-1)` (the same commit) |
+| Minor or major, `X.Y.0` | `release-X.Y.0` | `main` |
+| Patch (hotfix), `X.Y.Z` with Z above 0 | `release-X.Y.Z` | the tag of the release it patches, `vX.Y.(Z-1)`, or its branch `release-X.Y.(Z-1)` (the same commit). Only 0.3.0 and later are patched |
 
-Only Maintainers can create or push release branches (the `release/*` protection; see
+Only Maintainers can create or push release branches (the `release-*` protection; see
 [Release infrastructure](#release-infrastructure)), so fixes reach a release branch through a Maintainer.
 
 Nothing checks where the branch starts when it is created; finishing does, before it changes anything. It reads the
@@ -145,32 +145,39 @@ release tags from `origin`, not your clone, and refuses:
   `main`.
 
 If the branch started from the wrong place, delete it and create it again. A branch named anything other than
-`release/X.Y.Z` gets no `finish_release` button. A hotfix of a release from before the release tooling (`v0.1.0`,
-`v0.1.1`) needs the tooling brought in first; see
-[Hotfixes of releases from before the release tooling](#hotfixes-of-releases-from-before-the-release-tooling).
+`release-X.Y.Z` gets no `finish_release` button. The hyphen matters: the shared CI templates run their scans,
+versioning, SBOM and release dashboard jobs only on branches matching `release-…` (releases before 0.3.0 used
+`release/X.Y.Z`, which they skip).
+
+Releases before 0.3.0 (`v0.1.0`, `v0.1.1`, `v0.2.0`) are not patched: a fix goes into a new release from `main`.
 
 ### 2. Stabilize and test
 
 - Commit only fixes and final polish on the release branch. No new features.
 - Fix on `main` first, then cherry-pick to the release branch (for a hotfix, cherry-pick the fix onto the
   branch cut from the tag).
-- CI runs `validate_plugin`, `type_check`, `test_suite` and `smoke_install` on the branch and publishes Artifactory
-  builds `X.Y.Z-build.N`. Test with those. **These jobs must pass before you finish the release.**
+- CI runs `validate_plugin`, `type_check`, `test_suite` and `smoke_install` and the shared full scans
+  (`polaris_sast_full_scan`, `polaris_sca_full_scan`, `blackduck_sca_service_scan`) on the branch, and publishes
+  Artifactory builds `X.Y.Z-build.N`. Test with those. **These jobs must pass before you finish the release** (the
+  full list is in step 3).
 - Write `CHANGELOG.md` entries under `## [Unreleased]` on `main` as you go. For a hotfix, write the entry on the
   hotfix release branch, under `## [Unreleased]`, before `release:finish`.
 
 ### 3. Finish the release
 
-In GitLab, open the newest pipeline of `release/X.Y.Z` (CI/CD, Pipelines) and run the manual **`finish_release`**
-job. It is enabled once `validate_plugin`, `type_check`, `test_suite`, `smoke_install` and `publish_to_artifactory`
-have passed, and only the deployers of the protected `stable` environment can run it. GitLab asks you to confirm
+In GitLab, open the newest pipeline of `release-X.Y.Z` (CI/CD, Pipelines) and run the manual **`finish_release`**
+job. It is enabled once `validate_plugin`, `type_check`, `test_suite`, `smoke_install`, `publish_to_artifactory` and
+the shared full scans `polaris_sast_full_scan`, `polaris_sca_full_scan` and `blackduck_sca_service_scan` have passed
+(`release:finish` checks the same list). A scan passes when it ran, whatever it found: the shared templates do not
+fail a scan on findings. The scans take several minutes, and if Polaris or Black Duck is down the button stays locked
+until a retried scan passes. Only the deployers of the protected `stable` environment can run it. GitLab asks you to confirm
 before it starts. Like the MCP's
 `publish_to_npm`, one click does the rest: when it succeeds, `smoke_install_release`, `promote_to_stable` and
 `changelog_to_main` follow in the same pipeline (steps 4 and 5).
 
 If the button is disabled ("older than the latest deployment"), another release deployed to `stable` after this
 pipeline started: GitLab's "Prevent outdated deployment jobs" setting blocks older pipelines' deployment jobs. Run a
-new pipeline for the branch (Build, Pipelines, Run pipeline, `release/X.Y.Z`) and use its button.
+new pipeline for the branch (Build, Pipelines, Run pipeline, `release-X.Y.Z`) and use its button.
 
 The job runs `tools/release/finish.mts`, the script behind `npm run release:finish`, as the release bot, the `release` project access token (see
 [Release infrastructure](#release-infrastructure)). Running `npm run release:finish` locally on the release branch
@@ -247,31 +254,11 @@ merge request to `main`. Never merge the release branch itself, or `stable`, int
 If neither `finish_release` nor `release:finish` can be used, do the same steps by hand (Maintainer access
 required, and permission to create tags: see [Creating a tag by hand](#creating-a-tag-by-hand)):
 
-1. `git fetch origin && git checkout -b release/X.Y.Z origin/main && git push -u origin release/X.Y.Z`
+1. `git fetch origin && git checkout -b release-X.Y.Z origin/main && git push -u origin release-X.Y.Z`
    (hotfix: branch from the previous tag `vX.Y.(Z-1)` instead). Wait for the branch pipeline to pass.
 2. Set `"version": "X.Y.Z"` in `plugins/blackduck/.claude-plugin/plugin.json`, move `[Unreleased]` into
    `[X.Y.Z] - <today>` in `CHANGELOG.md`, commit `Release X.Y.Z` and push.
 3. `git tag -a vX.Y.Z -m "Release X.Y.Z" && git push origin vX.Y.Z`.
-
-### Hotfixes of releases from before the release tooling
-
-`v0.1.0` and `v0.1.1` predate `tools/release/`, the `release:finish` script and the release jobs, so a branch cut
-from them has none of it: it gets no `finish_release` button, and `release:finish` cannot run there. For a `0.1.x`
-hotfix, once:
-
-1. Cut `release/0.1.Z` from `v0.1.(Z-1)` by hand (step 1 of the manual fallback).
-2. Bring the release tooling onto it in one commit: `git checkout origin/main -- tools/release test/release
-   .gitlab-ci.yml`, then `git rm test/release/plugin-folder.test.mts` (0.1.x still ships its tests and a large
-   icon in the plugin folder, which that test rejects, and the failing pipeline would block `release:finish`);
-   in `package.json` add the `release:finish` and `smoke:install` scripts from
-   `main` and add `test/release/*.test.mts` to `test` and `test:ci` (keep the branch's own test paths); in
-   `tsconfig.json` add the `tools/release` and `test/release` entries from `main`. Commit, then cherry-pick the
-   fix.
-3. Push, wait for the pipeline to pass, then run `finish_release` as usual.
-
-Or skip step 2 and do the whole release by hand (the manual fallback above), then promote by hand as described at
-the end of [If `promote_to_stable` fails](#if-promote_to_stable-fails). Hotfixes of releases made with the tooling
-need none of this.
 
 ## Release infrastructure
 
@@ -282,12 +269,12 @@ One-time GitLab and GitHub configuration the release process relies on. Changing
 |---|---|---|---|
 | Default branch | GitLab, Settings, Repository, Branch defaults | `main` | MRs and the default-branch CI jobs |
 | `stable` protection | GitLab, Settings, Repository, Protected branches | push: the `release` token's bot user only (no role, no deploy key); merge: No one; force push: off | Only CI moves `stable` |
-| `release/*` protection | same | Allowed to merge and Allowed to push and merge: **Maintainers**; force push: off | Developers cannot push to or create release branches, so a release contains only what Maintainers put there; and whoever started a release pipeline is a `stable` deployer, so its later jobs run. GitLab applies the most permissive matching rule, so the old per-release "No one" rules (`release/0.1.0`, `release/0.1.1`) are now Maintainers-only too; nothing needs them to be stricter, as a release is its protected tag |
-| `ARTIFACTORY_AUTH_TOKEN` | GitLab, Settings, CI/CD, Variables | environment scope `*`; Protected or not both work, since `main` and `release/*` are protected branches | `publish_to_artifactory` uploads `X.Y.Z-build.N` and `-dev.N` builds with it |
+| `release-*` protection | same | Allowed to merge and Allowed to push and merge: **Maintainers**; force push: off | Developers cannot push to or create release branches, so a release contains only what Maintainers put there; and whoever started a release pipeline is a `stable` deployer, so its later jobs run. Releases before 0.3.0 used `release/X.Y.Z` branches and a `release/*` rule; those branches and rules can be deleted, as a release is its protected tag and `stable` |
+| `ARTIFACTORY_AUTH_TOKEN` | GitLab, Settings, CI/CD, Variables | environment scope `*`; Protected or not both work, since `main` and `release-*` are protected branches | `publish_to_artifactory` uploads `X.Y.Z-build.N` and `-dev.N` builds with it |
 | Tag protection | GitLab, Settings, Repository, Protected tags | `v*` and `*`, allowed to create: the `release` token's bot user only (No one else) | Every tag reaches GitHub (see below), and a final tag moves `stable`, so no tag is created by accident. See [Creating a tag by hand](#creating-a-tag-by-hand) |
-| Protected environment `stable` | GitLab, Operate, Environments, Protected environments | deploy: the release owners (Maintainers); tier production | `finish_release` and the promotion jobs run in it. Only its deployers can start them, and only jobs in it get its variables. This and the `release/*` protection guard the release |
+| Protected environment `stable` | GitLab, Operate, Environments, Protected environments | deploy: the release owners (Maintainers); tier production | `finish_release` and the promotion jobs run in it. Only its deployers can start them, and only jobs in it get its variables. This and the `release-*` protection guard the release |
 | Project access token `release` | GitLab, Settings, Access tokens | role Maintainer, scopes `api` and `write_repository`, expires 2027-12-10 | Its bot user (`project_11192_bot_...`) is the identity the release jobs commit, push, create the protected tag and move `stable` with. Its pushes start pipelines, unlike the job token's. It reaches this project only |
-| `RELEASE_GITLAB_TOKEN` | GitLab, Settings, CI/CD, Variables | the token above; Masked and hidden, Protected, environment scope `stable` | Read by the release jobs and no other job: only jobs on protected refs (`release/*`, `main`, release tags) in the `stable` environment get it |
+| `RELEASE_GITLAB_TOKEN` | GitLab, Settings, CI/CD, Variables | the token above; Masked and hidden, Protected, environment scope `stable` | Read by the release jobs and no other job: only jobs on protected refs (`release-*`, `main`, release tags) in the `stable` environment get it |
 | `GITLAB_TOKEN` (group) | `sig-desktop` group, Settings, CI/CD, Variables; owned by CloudOps | the `svc-cloudops-dev` Service Account (Developer here) | `changelog_to_main` pushes `changelog/X.Y.Z` and opens the merge request with it. The release bot cannot read the private CI templates this project includes (`altair/altair-build-common`, `clops/gitlab-ci-pop-analysis`, `releng/common-gitlab-ci`), so pipelines it starts fail; `svc-cloudops-dev` can. The bot's own pushes (the release commit, `stable`) carry `ci.skip` for that reason. Without `GITLAB_TOKEN`, the job falls back to the release bot, and the merge request's pipeline then needs **Run pipeline** by hand |
 | Push mirror | GitLab, Settings, Repository, Mirroring repositories | GitHub `blackducksoftware/blackduck-signal-plugins`, branch regex `^stable$` | Only releases reach GitHub |
 | GitHub default branch | GitHub, Settings, General | `stable` | `/plugin marketplace add` without a ref gets releases |
@@ -326,12 +313,12 @@ the job; re-running after a success is a no-op.
 
 | Log message | Cause | Fix |
 |---|---|---|
-| `RELEASE_GITLAB_TOKEN unavailable: needs the protected stable environment` | The job did not get the variable | The variable must have environment scope `stable`, the job must have `environment: stable`, and it must run on a protected ref (a `release/*` branch or a release tag) |
+| `RELEASE_GITLAB_TOKEN unavailable: needs the protected stable environment` | The job did not get the variable | The variable must have environment scope `stable`, the job must have `environment: stable`, and it must run on a protected ref (a `release-*` branch or a release tag) |
 | `Authentication failed` or `HTTP Basic: Access denied` | The token expired or was revoked | Rotate it (see above) |
 | push rejected, `not allowed to push` | The `release` bot user is not in `stable`'s Allowed to push and merge | Add it (see the table above) |
 | push rejected, `non-fast-forward` | `stable` moved during the job | Retry the job |
-| `is not the head of release/X.Y.Z` | A commit landed on the release branch after the tag | Release the extra commit as the next patch release; the tagged release is unchanged |
-| `Cannot fetch release/X.Y.Z` | The tag has no matching `release/X.Y.Z` branch | Tag only release branches named for their version |
+| `is not the head of release-X.Y.Z` | A commit landed on the release branch after the tag | Release the extra commit as the next patch release; the tagged release is unchanged |
+| `Cannot fetch release-X.Y.Z` | The tag has no matching `release-X.Y.Z` branch | Tag only release branches named for their version |
 | `plugin.json at vX.Y.Z has version ..., expected X.Y.Z` | The release commit didn't set the version | Cut a new patch release with the version set; never move a published tag |
 | `promote: skipped` | The tag is not newer than `stable` (older line, or already promoted) | Nothing to do |
 
@@ -368,16 +355,25 @@ Not used. Test release branches with their Artifactory `X.Y.Z-build.N` builds.
 
 Our `.gitlab-ci.yml` handles these cases:
 
-- **Pipelines run only** for merge requests, the default branch (`main`), `release/*` branches and tags.
+- **Pipelines run only** for merge requests, the default branch (`main`), `release-*` branches and tags.
   `validate_plugin` (Claude Code CLI), `type_check` and `test_suite` run on all of them. On a final tag
   `validate_plugin` also checks that the `version` in `plugin.json` matches the tag.
-- **`release/X.Y.Z` branches:** `publish_to_artifactory` publishes `X.Y.Z-build.N` for testing.
+- **`release-X.Y.Z` branches:** `publish_to_artifactory` publishes `X.Y.Z-build.N` for testing. The shared templates
+  also run their full scans (Polaris SAST and SCA, Black Duck SCA, the signal and AI code scan triggers), the
+  `version` job, `sbom_generation` and the release dashboard update. `version` gives `X.Y.Z`
+  (`node tools/release/build-version.mts --scan`), which the scans and the SBOM record as the release's version.
+- **Black Duck and SBOM versions:** the `version` job writes `version.txt` and passes the same value as
+  `BD_SCA_VERSION_NAME`, which Black Duck uses as the version name as is (no project prefix). On `main` it is
+  `main-<count>-<short hash>`, with no release number, because `sbom_generation` takes every Black Duck version whose
+  name contains the release number. SBOMs are generated only on release branches (our `.gitlab-ci.yml` overrides
+  `sbom_generation`'s rules).
 - **Default branch (`main`):** `publish_to_artifactory` publishes `<next minor>-dev.N`, for example `1.3.0-dev.N` after
-  v1.2.0 (or `0.1.0-dev.N` before the first release), so it sorts above the last release.
+  v1.2.0 (or `0.1.0-dev.N` before the first release), so it sorts above the last release. The shared full scans run
+  too, with version `main-<count>-<short hash>`, but no SBOM.
 - **Merge requests, `main`, release branches and tags:** `smoke_install` installs the plugin from the checkout into a
   throwaway Claude Code config and checks it is installed and enabled, and on a release commit or tag that it
   reports its version (`npm run smoke:install -- ./ [X.Y.Z]`; no Claude login needed).
-- **`release/X.Y.Z` branches, until released:** the manual `finish_release` job (environment `stable`) finishes the
+- **`release-X.Y.Z` branches, until released:** the manual `finish_release` job (environment `stable`) finishes the
   release and tags it, `smoke_install_release` installs the tag, then `promote_to_stable` moves `stable`
   (fast-forward or merge commit, never a force-push)
   and checks that `stable` matches the tag; it skips older patch releases. Then `changelog_to_main` opens the
@@ -443,9 +439,9 @@ If Claude Code CLI validation fails, the entire pipeline fails - ensuring only w
 - Fixes for a release go here first, then are cherry-picked to the release branch
 
 ### **Release Branches**
-- One `release/X.Y.Z` per release, cut from `main` (hotfix: from the previous tag)
+- One `release-X.Y.Z` per release, cut from `main` (hotfix: from the previous tag)
 - Only bug fixes and final polish; no new features
-- Only Maintainers push to release branches (`release/*` protection); a released branch is never reused
+- Only Maintainers push to release branches (`release-*` protection); a released branch is never reused
 - Never merge a release branch or `stable` into `main`
 
 ### **`stable`**
@@ -472,7 +468,7 @@ npm run format
 npm run format:check
 npm run lint
 
-# Release: create release/1.2.0 from main (a hotfix release/1.2.1 from tag v1.2.0) in GitLab,
+# Release: create release-1.2.0 from main (a hotfix release-1.2.1 from tag v1.2.0) in GitLab,
 # then run finish_release in its pipeline. Local fallback (Maintainers, glab logged in), on the release branch:
 npm run release:finish
 ```

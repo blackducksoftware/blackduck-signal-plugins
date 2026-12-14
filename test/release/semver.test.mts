@@ -7,9 +7,18 @@ test('parseFinalTag accepts only vX.Y.Z', () => {
   for (const t of ['1.2.3', 'v1.2', 'v1.2.3-rc1', 'v1.2.3.4', 'vx.y.z']) assert.equal(parseFinalTag(t), null, t);
 });
 
-test('parseReleaseBranch accepts only release/X.Y.Z', () => {
-  assert.equal(parseReleaseBranch('release/1.0.0'), '1.0.0');
-  for (const b of ['release/1.2', 'release/1.2.0-hotfix', 'main', 'releases/1.0.0']) {
+test('parseReleaseBranch accepts only release-X.Y.Z', () => {
+  assert.equal(parseReleaseBranch('release-1.2.3'), '1.2.3');
+  for (const b of [
+    'release/1.2.3',
+    'release-1.2',
+    'release-1.2.3.4',
+    'release-foo',
+    'Release-1.2.3',
+    'release-1.2.3-rc1',
+    'main',
+    'releases-1.0.0',
+  ]) {
     assert.equal(parseReleaseBranch(b), null, b);
   }
 });
