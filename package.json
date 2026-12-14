@@ -7,10 +7,12 @@
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
-    "test": "node --disable-warning=ExperimentalWarning --test --test-timeout=60000 --test-reporter=spec plugins/blackduck/scripts/test/*.test.mts",
-    "test:ci": "node --disable-warning=ExperimentalWarning --test --test-timeout=60000 --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=junit.xml plugins/blackduck/scripts/test/*.test.mts",
-    "test:live": "node --disable-warning=ExperimentalWarning --test --test-timeout=60000 --test-reporter=spec plugins/blackduck/scripts/test/*.live.mts",
-    "eval": "claude plugin eval plugins/blackduck --model claude-sonnet-5-5 --judge-model claude-haiku-5-5 --scaffold --trust-plugin --ablation none --no-publish --allow-tools \"Read(/$PWD/plugins/blackduck/**)\" \"Bash(git diff *)\" \"Bash(git ls-files *)\"",
+    "test": "node --disable-warning=ExperimentalWarning --test --test-timeout=60000 --test-reporter=spec test/blackduck/*.test.mts test/release/*.test.mts test/eval/*.test.mts",
+    "test:ci": "node --disable-warning=ExperimentalWarning --test --test-timeout=60000 --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=junit.xml test/blackduck/*.test.mts test/release/*.test.mts test/eval/*.test.mts",
+    "release:finish": "node --disable-warning=ExperimentalWarning tools/release/finish.mts",
+    "smoke:install": "node --disable-warning=ExperimentalWarning tools/release/smoke-install.mts",
+    "test:live": "node --disable-warning=ExperimentalWarning --test --test-timeout=60000 --test-reporter=spec test/blackduck/*.live.mts",
+    "eval": "node --disable-warning=ExperimentalWarning tools/eval/run.mts",
     "format": "biome format --write .",
     "format:check": "biome format .",
     "lint": "biome lint --error-on-warnings ."

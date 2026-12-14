@@ -13,6 +13,12 @@
   "include": [
     "plugins/blackduck/scripts/*.mts",
     "plugins/blackduck/scripts/lib/*.mts",
-    "plugins/blackduck/scripts/test/*.mts"
+    "test/blackduck/*.mts",
+    "test/blackduck/helpers/*.mts",
+    "tools/release/*.mts",
+    "tools/eval/*.mts",
+    "test/eval/*.mts",
+    "test/release/*.mts",
+    "test/release/helpers/*.mts"
   ]
 }

@@ -4,20 +4,27 @@ This document describes our development workflow for contributing to the Black D
 
 ## Development Workflow Overview
 
-We use a **Release Branch + Release Candidate (RC)** workflow that allows:
-- Continuous development on `main` 
-- Stable release preparation on `release/` branches
-- Thorough testing with release candidates
-- Professional releases via GitLab automation
+Day-to-day work happens on `main`, the GitLab default branch. Releases live on `stable`. Users install from
+`stable`, which is the only branch mirrored to GitHub (GitLab also mirrors every tag; see
+[Release infrastructure](#release-infrastructure)).
+
+| Branch | Purpose |
+|---|---|
+| `main` | Day-to-day work. GitLab default branch; merge requests land here. `plugin.json` has no `version`. |
+| `release/X.Y.Z` | One per release, cut from `main` (a hotfix is cut from the previous tag). Only Maintainers can push to it (the `release/*` protection). |
+| `stable` | The latest release. Only CI pushes to it, and it only moves forward (never force-pushed). |
+| other branches | Feature and work-in-progress branches; merge into `main`. |
 
 ## Workflow Diagram
 
 ```
-main (continued development)
-├── release/v1.1 (stabilization branch)
-    ├── v1.1.0-rc1 (testing tag)
-    ├── v1.1.0-rc2 (testing tag, if needed)
-    └── v1.1.0 (final release tag → GitLab Release)
+main (day-to-day work, GitLab default)
+ └── release/1.2.0 (cut from main; test with Artifactory 1.2.0-build.N)
+      └── finish_release button: "Release 1.2.0" commit (version + changelog) → tag v1.2.0
+                                                                              │ same pipeline: promote_to_stable
+stable (releases only) ◄───────────────────────────────────────────────────────┘ → mirrored to GitHub
+
+Hotfix: release/1.2.1 is cut from tag v1.2.0, not from main.
 ```
 
 ## Testing
@@ -28,7 +35,25 @@ main (continued development)
 npm test
 ```
 
-Runs the hook and script tests in `plugins/blackduck/scripts/test/`.
+Runs the hook and script tests in `test/blackduck/` and the release tool tests in `test/release/`.
+
+### Install smoke test
+
+```bash
+npm run smoke:install -- ./                                                   # this checkout
+npm run smoke:install -- 'git@gitlab.tools.duckutil.net:sig-desktop/claude-code-plugin.git#stable' 1.2.0   # stable, expecting 1.2.0
+```
+
+Installs the plugin the way a user does (`claude plugin marketplace add <source>`, then
+`claude plugin install blackduck@blackduck`) into a throwaway Claude Code config (`CLAUDE_CONFIG_DIR` in a temp
+folder, removed afterwards), and checks with `claude plugin list --json` that `blackduck@blackduck` is installed,
+enabled and, when a version is given, at that version. `main` has no `version`, so give none for a checkout of
+`main`. It needs the `claude` CLI but no Claude login; your own Claude Code config is not touched. The source is
+anything `claude plugin marketplace add` takes: a folder, `owner/repo` on GitHub, or a git URL with `#ref`. Like
+`release:finish`, it runs on macOS and Linux (on Windows, use WSL): it starts `claude` directly, which on Windows
+finds only a native `claude.exe`, not the `claude.cmd` that an npm install adds.
+The CI job `smoke_install` runs it on this checkout for merge requests, `main`, release branches and tags; on a
+release commit or tag it also checks the version.
 
 ### Skill evals
 
@@ -36,7 +61,10 @@ Runs the hook and script tests in `plugins/blackduck/scripts/test/`.
 npm run eval
 ```
 
-Runs the `claude plugin eval` suite in `plugins/blackduck/evals/`. Each case starts a headless Claude
+Runs the `claude plugin eval` suite in `evals/blackduck/`. The suite lives outside the plugin folder so that users
+never install it, but `claude plugin eval` reads cases only from inside the plugin root. So `tools/eval/run.mts`
+copies `plugins/blackduck/` to a temporary folder with the suite as its `evals/`, runs the evals there, copies the
+results back and removes the copy. Each case starts a headless Claude
 session with the plugin loaded, gives it a request the way a user would phrase it (for example "Run a
 security scan on the changes I have made in this repo"), and grades what happened:
 
@@ -46,10 +74,10 @@ security scan on the changes I have made in this repo"), and grades what happene
 - **Results:** an LLM judge checks the issue tables against `references/results-table.md`.
 
 The session loads only the plugin's servers, so an eval cannot show that no other Polaris MCP server is
-used. `npm test` checks that instead (`scripts/test/polaris-server.test.mts`): no skill or reference names
+used. `npm test` checks that instead (`test/blackduck/polaris-server.test.mts`): no skill or reference names
 another Polaris server or its tools, and `.mcp.json` configures only `black-duck`.
 
-The MCP server is not started. Its tools are answered by mocks in `evals/mocks/black-duck/`, built from
+The MCP server is not started. Its tools are answered by mocks in `evals/blackduck/mocks/black-duck/`, built from
 the shapes of real Polaris responses with made-up data, so the suite needs no credentials, network or
 MCP build. A case can override a mock in its own `mocks/black-duck/` folder
 (`scan-links-workspace` does, to start from an unlinked workspace).
@@ -61,144 +89,233 @@ What the script passes to `claude plugin eval`, and why:
   to try another model.
 - `--scaffold`: the scan cases create a git repository with changed files (`scaffold.sh`).
 - `--allow-tools "Read(...)"`: lets the session read the plugin's own files (`references/`,
-  `skills/scan/changed-files.md`). Without it the skills cannot read their instructions.
+  `skills/scan/changed-files.md`) in the temporary copy. Without it the skills cannot read their instructions.
 - `--allow-tools "Bash(git diff *)" "Bash(git ls-files *)"`: the read-only git commands the scan skill
   uses to find changed files.
 - `--ablation none`: no second run without the plugin, which would only show that the skills are needed.
 
 Each run uses model credits on your account: the default 3 runs of each case cost a few dollars. Add
 options after `--`, for example `npm run eval -- --case scan-my-changes --runs 1` or
-`npm run eval -- --max-cost-usd 5`. Results and an HTML report are written to
-`plugins/blackduck/evals/results/` (ignored by git). The suite needs a machine with Claude Code's sandbox
+`npm run eval -- --max-cost-usd 5`. Results and an HTML report are copied to `evals/blackduck/results/` (ignored by
+git), one folder per run. The suite needs a machine with Claude Code's sandbox
 support (macOS, Linux with bubblewrap and socat, or WSL2 on Windows).
 
-The evals are not run by CI, and the publish job leaves `plugins/*/evals/` out of the marketplace zip, so
-the cases and mocks are not shipped to users.
+The evals are not run by CI, and nothing under `evals/` is part of the plugin, the Artifactory zip or a release.
 
 ## Complete Release Process
 
-### 1. Prepare for Release
+Every release, including a hotfix, is a new `release/X.Y.Z` branch and a new `vX.Y.Z` tag, and **must bump
+`version`**: Claude Code only delivers an update when the `version` in `plugin.json` changes. Release
+candidate tags are not used.
 
-When ready to create a new release:
+### Prerequisites
 
-```bash
-# Ensure main is up to date
-git checkout main
-git pull origin main
-
-# Create release branch from main
-git checkout -b release/v1.1
-git push origin release/v1.1
-```
-
-### 2. Create Release Candidate
+Creating the branch and running `finish_release` need nothing installed: the release jobs run on the GitLab
+runner. Only the local fallback, `npm run release:finish`, runs on your machine. It is supported on macOS and Linux
+(on Windows, use WSL) and needs Maintainer access and the GitLab CLI, logged in to our server:
 
 ```bash
-# From the release branch, create first RC
-git checkout release/v1.1
-git tag -a v1.1.0-rc1 -m "Release Candidate 1 for v1.1.0
-
-- Enhanced scan skill with timeout parameter
-- Improved error messages in fetch skill  
-- Updated documentation"
-
-git push origin v1.1.0-rc1
+brew install glab                                # macOS; Linux: your package manager
+glab auth login --hostname gitlab.tools.duckutil.net
 ```
 
-**What happens:**
-- GitLab CI runs `validate_plugin` job using Claude Code CLI
-- GitLab CI runs `build_release_candidate` job  
-- Shows installation command for testers
-- No official GitLab release is created (RCs are for testing only)
+Other systems: see https://gitlab.com/gitlab-org/cli#installation. It refuses to run without `glab`.
 
-### 3. Testing Phase
+### 1. Start the release
 
-**Communicate to testers:**
-```markdown
-🧪 **v1.1.0-rc1 is ready for testing!**
+Create the branch in GitLab (Code, Branches, New branch), or with `git push`:
 
-**Install:** 
-```bash
-claude-code install-plugin git+https://gitlab.com/yourorg/claude-code-plugin.git@v1.1.0-rc1
-```
+| Release | Branch | Create from |
+|---|---|---|
+| Minor or major, `X.Y.0` | `release/X.Y.0` | `main` |
+| Patch (hotfix), `X.Y.Z` with Z above 0 | `release/X.Y.Z` | the tag of the release it patches, `vX.Y.(Z-1)`, or its branch `release/X.Y.(Z-1)` (the same commit) |
 
-**What to test:**
-- New timeout parameter in `/scan` skill
-- Enhanced error messages
-- Cross-platform compatibility
+Only Maintainers can create or push release branches (the `release/*` protection; see
+[Release infrastructure](#release-infrastructure)), so fixes reach a release branch through a Maintainer.
 
-**Report issues:** [Create an issue](../../issues/new) with `RC Testing` label
-```
+Nothing checks where the branch starts when it is created; finishing does, before it changes anything. It reads the
+release tags from `origin`, not your clone, and refuses:
 
-### 4. Fix Issues (if needed)
+- a patch release that does not contain `vX.Y.(Z-1)` (one cut from `main` would ship unreleased work), whose
+  `vX.Y.(Z-1)` does not exist, or that contains a later release (one cut from `stable` after a newer release would
+  ship that release under the older number);
+- a minor or major release that is not above the highest release, or that contains any release (cut from a
+  release tag or branch instead of `main`). Release commits exist only on release branches and `stable`, never on
+  `main`.
 
-If testing reveals bugs:
+If the branch started from the wrong place, delete it and create it again. A branch named anything other than
+`release/X.Y.Z` gets no `finish_release` button. A hotfix of a release from before the release tooling (`v0.1.0`,
+`v0.1.1`) needs the tooling brought in first; see
+[Hotfixes of releases from before the release tooling](#hotfixes-of-releases-from-before-the-release-tooling).
 
-```bash
-# Fix issues in release branch
-git checkout release/v1.1
-git commit -m "fix: resolve scan timeout validation issue"
+### 2. Stabilize and test
 
-# Create new RC
-git tag -a v1.1.0-rc2 -m "Release Candidate 2 for v1.1.0
+- Commit only fixes and final polish on the release branch. No new features.
+- Fix on `main` first, then cherry-pick to the release branch (for a hotfix, cherry-pick the fix onto the
+  branch cut from the tag).
+- CI runs `validate_plugin`, `type_check`, `test_suite` and `smoke_install` on the branch and publishes Artifactory
+  builds `X.Y.Z-build.N`. Test with those. **These jobs must pass before you finish the release.**
+- Write `CHANGELOG.md` entries under `## [Unreleased]` on `main` as you go. For a hotfix, write the entry on the
+  hotfix release branch, under `## [Unreleased]`, before `release:finish`.
 
-Fixed:
-- Scan timeout validation issue
-- Windows compatibility problem"
+### 3. Finish the release
 
-git push origin v1.1.0-rc2
-```
+In GitLab, open the newest pipeline of `release/X.Y.Z` (CI/CD, Pipelines) and run the manual **`finish_release`**
+job. It is enabled once `validate_plugin`, `type_check`, `test_suite`, `smoke_install` and `publish_to_artifactory`
+have passed, and only the deployers of the protected `stable` environment can run it. Like the MCP's
+`publish_to_npm`, one click does the rest: when it succeeds, `smoke_install_release` and `promote_to_stable` follow in the
+same pipeline (step 4).
 
-### 5. Create Final Release
+If the button is disabled ("older than the latest deployment"), another release deployed to `stable` after this
+pipeline started: GitLab's "Prevent outdated deployment jobs" setting blocks older pipelines' deployment jobs. Run a
+new pipeline for the branch (Build, Pipelines, Run pipeline, `release/X.Y.Z`) and use its button.
 
-When RC testing passes:
+The job runs `tools/release/finish.mts`, the script behind `npm run release:finish`, as the release bot, the `release` project access token (see
+[Release infrastructure](#release-infrastructure)). Running `npm run release:finish` locally on the release branch
+does the same and stays available as the fallback; its tag starts a tag pipeline that promotes it instead.
 
-```bash
-# Create final release tag
-git checkout release/v1.1
-git tag -a v1.1.0 -m "Stable Release v1.1.0
+Either way, finishing:
+1. sets `version` in `plugins/blackduck/.claude-plugin/plugin.json`;
+2. moves `[Unreleased]` in `CHANGELOG.md` into `[X.Y.Z] - <today>`;
+3. commits `Release X.Y.Z` and pushes;
+4. creates and pushes the annotated tag `vX.Y.Z`.
 
-New Features:
-- Enhanced scan skill with timeout parameter
-- Improved error messages in fetch skill
-- Better cross-platform support
+Its pushes never carry other tags, whatever `push.followTags` says: every tag reaches GitHub. It also refuses an
+`origin` that fetches from or pushes to anywhere other than the GitLab project (a `url.<base>.insteadOf`,
+`pushInsteadOf` or `pushurl` rule), so it cannot check one place and push to another.
 
-Bug Fixes:
-- Fixed scan timeout validation
-- Resolved Windows compatibility issues"
+`release:finish` takes no arguments (`--help` and anything else print the usage and stop). Re-running it after a
+partial failure continues where it stopped; in GitLab, retry the failed `finish_release` job. Before it writes anything it refuses to run if you are not on a release
+branch, tracked files have uncommitted changes, the branch differs from `origin` (run `git pull --rebase`, or push
+your commits), a local tag differs from `origin`'s, or the tag already exists elsewhere. It also refuses unless the
+latest pipeline for the commit being released (the branch head before the `Release X.Y.Z` commit; on a resumed
+run, the release commit's parent) **passed the required jobs**: `validate_plugin`, `type_check`, `test_suite`,
+`smoke_install` and `publish_to_artifactory`, each `success`. The jobs are judged, not the pipeline's status, so a
+pipeline waiting on its `finish_release` button, or one whose `finish_release` job failed, does not stop it. The
+release commit's own pipeline starts when it is pushed and is not waited for; it only validates, and has no
+`finish_release` button.
 
-git push origin v1.1.0
-```
+In GitLab the job does not ask about pipelines: it `needs` the checks, which have passed by then. Instead it refuses
+unless the commit it releases is the one its pipeline ran for. If the branch has moved on since, run
+`finish_release` in the branch's newest pipeline. It pushes the tag with `ci.skip`, so the tag starts no pipeline of
+its own; that pipeline would promote the release a second time.
 
-**What happens:**
-- GitLab CI runs `validate_plugin` job using Claude Code CLI
-- GitLab CI runs `create_official_release` job
-- Creates professional GitLab Release page with download assets  
-- Includes installation instructions and changelog link
+If the commit fails (a hook or commit signing), `plugin.json` and `CHANGELOG.md` are restored and
+nothing is pushed. If a run stopped after pushing the release commit and commits were then pushed on top of it,
+finishing refuses: those commits are not part of the release. Remove them from the branch (they belong in the next
+patch release) and run it again.
 
-### 6. Continue Development
+### 4. Automatic promotion
 
-**Parallel development on main:**
-```bash
-# Switch back to main for new features
-git checkout main
+After `finish_release`, `smoke_install_release` installs the tagged release commit the way a user does and checks
+it reports `X.Y.Z`. Then `promote_to_stable` runs in the same pipeline (after a local `release:finish`, the tag's
+pipeline runs `smoke_install` and `promote_tag_to_stable`, the same jobs). It moves `stable` to the release without
+force-pushing:
+a fast-forward when `stable` is an ancestor of the tag (for example, a hotfix cut from the tag `stable` already
+sits on), otherwise a merge commit with the release's exact contents. After a normal release `stable` is a merge
+commit, so the next hotfix usually gets a merge commit too. A patch to an older release (for example `1.1.5` while
+`stable` is `1.2.0`) leaves `stable` alone.
+After the mirror syncs, GitHub users get the release on `/plugin marketplace update blackduck`.
 
-# Optional: merge release fixes back to main
-git merge release/v1.1
+`main` has no `version`, so the version on `stable` says which release it is.
 
-# Continue with new features
-git commit -m "feat: start implementing new validation skill"
-git push origin main
-```
+### 5. After a release
 
-### 7. Cleanup (Optional)
+`release:finish` changes only the release branch, so `main`'s changelog still lists the released entries under
+`[Unreleased]`. Open a merge request to `main` that:
 
-After release is stable:
-```bash
-# Delete release branch locally and remotely
-git branch -d release/v1.1
-git push origin --delete release/v1.1
-```
+1. inserts the release's `## [X.Y.Z] - <date>` section, copied from the release branch's `CHANGELOG.md`, directly
+   below `## [Unreleased]`;
+2. removes those same entries from `main`'s `[Unreleased]`;
+3. does **not** bring the `version` line of `plugin.json` (`main` has none).
+
+Never merge the release branch itself, or `stable`, into `main`.
+
+### Manual fallback
+
+If neither `finish_release` nor `release:finish` can be used, do the same steps by hand (Maintainer access
+required):
+
+1. `git fetch origin && git checkout -b release/X.Y.Z origin/main && git push -u origin release/X.Y.Z`
+   (hotfix: branch from the previous tag `vX.Y.(Z-1)` instead). Wait for the branch pipeline to pass.
+2. Set `"version": "X.Y.Z"` in `plugins/blackduck/.claude-plugin/plugin.json`, move `[Unreleased]` into
+   `[X.Y.Z] - <today>` in `CHANGELOG.md`, commit `Release X.Y.Z` and push.
+3. `git tag -a vX.Y.Z -m "Release X.Y.Z" && git push origin vX.Y.Z` (all tags are Maintainer-only).
+
+### Hotfixes of releases from before the release tooling
+
+`v0.1.0` and `v0.1.1` predate `tools/release/`, the `release:finish` script and the release jobs, so a branch cut
+from them has none of it: it gets no `finish_release` button, and `release:finish` cannot run there. For a `0.1.x`
+hotfix, once:
+
+1. Cut `release/0.1.Z` from `v0.1.(Z-1)` by hand (step 1 of the manual fallback).
+2. Bring the release tooling onto it in one commit: `git checkout origin/main -- tools/release test/release
+   .gitlab-ci.yml`, then `git rm test/release/plugin-folder.test.mts` (0.1.x still ships its tests and a large
+   icon in the plugin folder, which that test rejects, and the failing pipeline would block `release:finish`);
+   in `package.json` add the `release:finish` and `smoke:install` scripts from
+   `main` and add `test/release/*.test.mts` to `test` and `test:ci` (keep the branch's own test paths); in
+   `tsconfig.json` add the `tools/release` and `test/release` entries from `main`. Commit, then cherry-pick the
+   fix.
+3. Push, wait for the pipeline to pass, then run `finish_release` as usual.
+
+Or skip step 2 and do the whole release by hand (the manual fallback above), then promote by hand as described at
+the end of [If `promote_to_stable` fails](#if-promote_to_stable-fails). Hotfixes of releases made with the tooling
+need none of this.
+
+## Release infrastructure
+
+One-time GitLab and GitHub configuration the release process relies on. Changing any of it needs Maintainer
+(GitLab) or admin (GitHub) access.
+
+| Setting | Where | Value | Why |
+|---|---|---|---|
+| Default branch | GitLab, Settings, Repository, Branch defaults | `main` | MRs and the default-branch CI jobs |
+| `stable` protection | GitLab, Settings, Repository, Protected branches | push: the `release` token's bot user only (no role, no deploy key); merge: No one; force push: off | Only CI moves `stable` |
+| `release/*` protection | same | Allowed to merge and Allowed to push and merge: **Maintainers**; force push: off | Developers cannot push to or create release branches, so a release contains only what Maintainers put there; and whoever started a release pipeline is a `stable` deployer, so its later jobs run. GitLab applies the most permissive matching rule, so the old per-release "No one" rules (`release/0.1.0`, `release/0.1.1`) are now Maintainers-only too; nothing needs them to be stricter, as a release is its protected tag |
+| `ARTIFACTORY_AUTH_TOKEN` | GitLab, Settings, CI/CD, Variables | environment scope `*`; Protected or not both work, since `main` and `release/*` are protected branches | `publish_to_artifactory` uploads `X.Y.Z-build.N` and `-dev.N` builds with it |
+| Tag protection | GitLab, Settings, Repository, Protected tags | `v*` and `*`, create: Maintainers | Every tag reaches GitHub (see below), and a final tag moves `stable` |
+| Protected environment `stable` | GitLab, Operate, Environments, Protected environments | deploy: the release owners (Maintainers); tier production | `finish_release` and the promotion jobs run in it. Only its deployers can start them, and only jobs in it get its variables. This and the `release/*` protection guard the release |
+| Project access token `release` | GitLab, Settings, Access tokens | role Maintainer, scopes `api` and `write_repository`, expires 2027-12-10 | Its bot user (`project_11192_bot_...`) is the identity the release jobs commit, push, create the protected tag and move `stable` with. Its pushes start pipelines, unlike the job token's. It reaches this project only |
+| `RELEASE_GITLAB_TOKEN` | GitLab, Settings, CI/CD, Variables | the token above; Masked and hidden, Protected, environment scope `stable` | Read by the release jobs and no other job: only jobs on protected refs (`release/*`, `main`, release tags) in the `stable` environment get it |
+| Push mirror | GitLab, Settings, Repository, Mirroring repositories | GitHub `blackducksoftware/blackduck-signal-plugins`, branch regex `^stable$` | Only releases reach GitHub |
+| GitHub default branch | GitHub, Settings, General | `stable` | `/plugin marketplace add` without a ref gets releases |
+
+GitHub gets `stable` and **every tag**: the branch regex filters branches only, and a GitLab push mirror always
+mirrors all tags. All tags are protected (`*`, Maintainers), so only Maintainers can publish refs to GitHub. Never
+push a tag that is not a release tag (`vX.Y.Z`); a tag pushed by mistake is public on GitHub too.
+
+### Rotating the release token
+
+Before it expires (2027-12-10), or if it may have leaked:
+
+1. In Settings, Access tokens, rotate the `release` token (or create a new one with the same role, scopes and
+   name). Rotating keeps the same bot user, so `stable`'s push list stays valid; a new token gets a new bot user,
+   which must replace the old one there.
+2. Replace the value of `RELEASE_GITLAB_TOKEN` with it.
+3. Revoke the old token if it was not rotated.
+
+A release run while the token is expired or revoked fails at its first push or API call and changes nothing on
+`stable`; rotate the token and retry the job.
+
+### If `promote_to_stable` fails
+
+The job checks everything before it pushes, so a failure leaves `stable` where it was. Fix the cause, then retry
+the job; re-running after a success is a no-op.
+
+| Log message | Cause | Fix |
+|---|---|---|
+| `RELEASE_GITLAB_TOKEN unavailable: needs the protected stable environment` | The job did not get the variable | The variable must have environment scope `stable`, the job must have `environment: stable`, and it must run on a protected ref (a `release/*` branch or a release tag) |
+| `Authentication failed` or `HTTP Basic: Access denied` | The token expired or was revoked | Rotate it (see above) |
+| push rejected, `not allowed to push` | The `release` bot user is not in `stable`'s Allowed to push and merge | Add it (see the table above) |
+| push rejected, `non-fast-forward` | `stable` moved during the job | Retry the job |
+| `is not the head of release/X.Y.Z` | A commit landed on the release branch after the tag | Release the extra commit as the next patch release; the tagged release is unchanged |
+| `Cannot fetch release/X.Y.Z` | The tag has no matching `release/X.Y.Z` branch | Tag only release branches named for their version |
+| `plugin.json at vX.Y.Z has version ..., expected X.Y.Z` | The release commit didn't set the version | Cut a new patch release with the version set; never move a published tag |
+| `promote: skipped` | The tag is not newer than `stable` (older line, or already promoted) | Nothing to do |
+
+If CI can't be used, a Maintainer can run the same promotion locally after temporarily allowing themselves to
+push to `stable`: `node tools/release/promote.mts vX.Y.Z` from a checkout of `main`. Restore the protection
+afterwards.
 
 ## Version Numbering
 
@@ -223,29 +340,28 @@ We follow [Semantic Versioning](https://semver.org/):
 - Changes to required parameters
 
 ### **Release Candidates**
-- Format: `v1.1.0-rc1`, `v1.1.0-rc2`, etc.
-- Used for testing before final release
-- Increment RC number for each testing iteration
+Not used. Test release branches with their Artifactory `X.Y.Z-build.N` builds.
 
 ## GitLab CI Behavior
 
-Our `.gitlab-ci.yml` automatically handles different scenarios:
+Our `.gitlab-ci.yml` handles these cases:
 
-### **Release Candidate Tags** (e.g., `v1.1.0-rc1`)
-- ✅ Runs `validate_plugin` using Claude Code CLI
-- ✅ Runs `build_release_candidate` 
-- ❌ Does **not** create GitLab Release
-- 📢 Shows installation command for testers
-
-### **Final Release Tags** (e.g., `v1.1.0`)
-- ✅ Runs `validate_plugin` using Claude Code CLI
-- ✅ Runs `create_official_release` 
-- ✅ Creates professional GitLab Release page with download assets
-- 📦 Includes installation instructions and links to documentation
-
-### **Regular Commits** (main, release branches, MRs)
-- ✅ Runs `validate_plugin` using Claude Code CLI only
-- ❌ No releases or announcements
+- **Pipelines run only** for merge requests, the default branch (`main`), `release/*` branches and tags.
+  `validate_plugin` (Claude Code CLI), `type_check` and `test_suite` run on all of them. On a final tag
+  `validate_plugin` also checks that the `version` in `plugin.json` matches the tag.
+- **`release/X.Y.Z` branches:** `publish_to_artifactory` publishes `X.Y.Z-build.N` for testing.
+- **Default branch (`main`):** `publish_to_artifactory` publishes `<next minor>-dev.N`, for example `1.3.0-dev.N` after
+  v1.2.0 (or `0.1.0-dev.N` before the first release), so it sorts above the last release.
+- **Merge requests, `main`, release branches and tags:** `smoke_install` installs the plugin from the checkout into a
+  throwaway Claude Code config and checks it is installed and enabled, and on a release commit or tag that it
+  reports its version (`npm run smoke:install -- ./ [X.Y.Z]`; no Claude login needed).
+- **`release/X.Y.Z` branches, until released:** the manual `finish_release` job (environment `stable`) finishes the
+  release and tags it, `smoke_install_release` installs the tag, then `promote_to_stable` moves `stable`
+  (fast-forward or merge commit, never a force-push)
+  and checks that `stable` matches the tag; it skips older patch releases. The release commit's own pipeline has
+  none of these jobs.
+- **Final tags (`vX.Y.Z`):** only after a local `release:finish` (the `finish_release` job's tag starts no pipeline):
+  `smoke_install` and `promote_tag_to_stable`, the same jobs.
 
 ## Changelog Maintenance
 
@@ -275,30 +391,14 @@ Always update `CHANGELOG.md` before tagging:
 
 ## Communication Guidelines
 
-### **For Release Candidates**
+When announcing a release, say what changed and how to get it:
+
 ```markdown
-🧪 **v1.1.0-rc1 Ready for Testing**
+**v1.1.0 is available.**
 
-**New Features:**
-- Enhanced scan skill with timeout
-- Better error messages
+**What's new:** [Brief summary; link to CHANGELOG.md]
 
-**Install:** `claude-code install-plugin git+https://repo@v1.1.0-rc1`
-
-**Please test and report issues!** Target stable release: [Date]
-```
-
-### **For Stable Releases**
-```markdown
-🎉 **v1.1.0 Now Available!**
-
-**What's New:** [Brief summary]
-
-**Install:** `claude-code install-plugin git+https://repo@v1.1.0`
-
-**Thanks** to everyone who tested the release candidates!
-
-**Release Page:** [GitLab release URL]
+**Update:** run `/plugin marketplace update blackduck` in Claude Code.
 ```
 
 ## Plugin Validation
@@ -314,30 +414,31 @@ If Claude Code CLI validation fails, the entire pipeline fails - ensuring only w
 
 ## Development Rules
 
-### **Main Branch**
-- ✅ Always ready for new development
-- ✅ Can receive new features anytime
-- ✅ Should remain stable (no broken commits)
-- ✅ Must pass Claude Code CLI validation
-- ❌ Never directly release from main
+### **`main`**
+- Day-to-day work; MRs land here (GitLab default branch)
+- Must pass Claude Code CLI validation
+- Has no `version` in `plugin.json`; only the release commit adds it
+- Fixes for a release go here first, then are cherry-picked to the release branch
 
 ### **Release Branches**
-- ✅ Only bug fixes and final polish
-- ✅ No new features
-- ✅ Can receive multiple RC tags
-- ✅ Must pass Claude Code CLI validation
-- ❌ Don't merge back to main unless critical fixes
+- One `release/X.Y.Z` per release, cut from `main` (hotfix: from the previous tag)
+- Only bug fixes and final polish; no new features
+- Only Maintainers push to release branches (`release/*` protection); a released branch is never reused
+- Never merge a release branch or `stable` into `main`
+
+### **`stable`**
+- Releases only; only CI pushes, never merge requests or force-pushes
+- Never commit to it directly
 
 ### **Tagging Rules**
-- ✅ Always use annotated tags (`git tag -a`)
-- ✅ Include meaningful commit messages
-- ✅ Follow semantic versioning strictly
-- ✅ Ensure plugin passes Claude CLI validation before tagging
-- ❌ Don't delete tags once pushed (create new ones instead)
+- Final tags only: `vX.Y.Z`, annotated; the `finish_release` job creates them (or `npm run release:finish`)
+- Never push any other tag: every tag is mirrored to GitHub
+- Every release bumps `version`
+- Don't delete tags once pushed (create a new release instead)
 
 ## Formatting and Linting
 
-Run `npm run format` to format the hook's TypeScript (`plugins/blackduck/scripts/**/*.mts`) with Biome. Run `npm run format:check` to list files needing formatting without changing them, and `npm run lint` to check for lint findings, including warnings. Run both checks before committing; the pipeline does not run them.
+Run `npm run format` to format the TypeScript in `plugins/blackduck/scripts`, `test/` and `tools/` with Biome. Run `npm run format:check` to list files needing formatting without changing them, and `npm run lint` to check for lint findings, including warnings. Run both checks before committing; the pipeline does not run them.
 
 Settings are in `biome.json`. `noNonNullAssertion` is disabled because tests use assertions for expected values and production uses follow earlier checks or indexing.
 
@@ -349,22 +450,14 @@ npm run format
 npm run format:check
 npm run lint
 
-# Create release branch
-git checkout main && git checkout -b release/v1.1 && git push origin release/v1.1
-
-# Create RC
-git tag -a v1.1.0-rc1 -m "RC1: [description]" && git push origin v1.1.0-rc1
-
-# Create final release  
-git tag -a v1.1.0 -m "Release v1.1.0: [description]" && git push origin v1.1.0
-
-# Continue development
-git checkout main && git commit -m "feat: new feature"
+# Release: create release/1.2.0 from main (a hotfix release/1.2.1 from tag v1.2.0) in GitLab,
+# then run finish_release in its pipeline. Local fallback (Maintainers, glab logged in), on the release branch:
+npm run release:finish
 ```
 
 ## Support and Questions
 
-- **Issues:** [GitLab Issues](../../issues)
+- **Issues:** [Issues](../../issues)
 - **Discussions:** [GitLab Discussions](../../discussions) 
 - **Documentation:** [README.md](./README.md)
 - **Workflow Questions:** Tag maintainers in issues with `workflow` label

@@ -1,4 +1,6 @@
 .DS_Store
 node_modules/
 junit.xml
-plugins/blackduck/evals/results/
+evals/blackduck/results/
+# Where the eval suite and its results lived before it moved to evals/blackduck/; old local runs may remain there
+plugins/blackduck/evals/

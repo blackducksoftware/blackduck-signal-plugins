@@ -27,7 +27,7 @@ workflow:
   rules:
     - if: $CI_MERGE_REQUEST_IID                    # Run on merge requests
     - if: $CI_COMMIT_TAG                           # Run when tags are pushed
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH  # Run on main branch
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH  # Run on the default branch (main)
     - if: $CI_COMMIT_BRANCH =~ /^release\//        # Run on release branches
     - when: never
   name: '$PIPELINE_NAME'
@@ -59,8 +59,26 @@ validate_plugin:
         semver -r "$RANGE" "$VERSION" > /dev/null || { echo "Claude Code $VERSION does not satisfy engines.claude-code $RANGE"; exit 1; }
       fi
     - echo "📋 Validating plugin with Claude Code CLI..."
-    - claude plugin validate --strict --profile directory ./plugins/blackduck
+    - |
+      # plugin.json has a version only on release commits (release:finish adds it), and --strict fails on its absence
+      # alone, so validate a copy with a placeholder version then; release commits are validated as committed
+      PLUGIN_DIR=./plugins/blackduck
+      if [ -z "$(node -p "require('./plugins/blackduck/.claude-plugin/plugin.json').version ?? ''")" ]; then
+        PLUGIN_DIR="$(mktemp -d)/blackduck"
+        cp -R ./plugins/blackduck "$PLUGIN_DIR"
+        node -e "const fs = require('fs'); const f = process.argv[1]; const j = JSON.parse(fs.readFileSync(f, 'utf8')); j.version = '0.0.0-ci'; fs.writeFileSync(f, JSON.stringify(j, null, 2) + '\n')" "$PLUGIN_DIR/.claude-plugin/plugin.json"
+      fi
+      claude plugin validate --strict --profile directory "$PLUGIN_DIR"
     - echo "🎉 Plugin validation successful!"
+    # Final tags: the release commit's plugin.json version must match the tag
+    - |
+      if echo "$CI_COMMIT_TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+        PLUGIN_VERSION="$(node -p "require('./plugins/blackduck/.claude-plugin/plugin.json').version")"
+        if [ "v$PLUGIN_VERSION" != "$CI_COMMIT_TAG" ]; then
+          echo "❌ plugin.json has version $PLUGIN_VERSION, but the tag is $CI_COMMIT_TAG: tag only release commits made by release:finish"
+          exit 1
+        fi
+      fi
   rules:
     - if: $CI_MERGE_REQUEST_IID
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
@@ -106,10 +124,31 @@ test_suite:
     - if: $CI_COMMIT_BRANCH =~ /^release\//
     - if: $CI_COMMIT_TAG
 
-# Package the marketplace and plugin into a zip and upload it to Artifactory (main only)
+# Install the plugin from this checkout the way a user does, in a throwaway Claude Code config (needs no login).
+# On release branches too: a Claude Code CLI change then shows before the release, not after it. A release commit (or
+# its tag) must also report its own version.
+.smoke_install:
+  stage: validate
+  image: node:24.0.0
+  before_script:
+    - git config --global --add safe.directory "$CI_PROJECT_DIR"
+    - npm install -g @anthropic-ai/claude-code
+
+smoke_install:
+  extends: .smoke_install
+  script:
+    - VERSION=$(node -p "require('./plugins/blackduck/.claude-plugin/plugin.json').version ?? ''")
+    - npm run smoke:install -- ./ $VERSION
+  rules:
+    - if: $CI_MERGE_REQUEST_IID
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_COMMIT_BRANCH =~ /^release\//
+    - if: $CI_COMMIT_TAG
+
+# Package the marketplace and plugin into a zip and upload it to Artifactory (main and release/* branches)
 publish_to_artifactory:
   stage: publish
-  image: alpine:latest
+  image: node:24-alpine
   needs: [validate_plugin]
   variables:
     ARTIFACTORY_URL: https://artifactory.tools.duckutil.net/artifactory/bds-integrations-agentic/claude-code-plugin
@@ -117,17 +156,17 @@ publish_to_artifactory:
   script:
     - apk add --no-cache zip curl jq git
     - git config --global --add safe.directory "$CI_PROJECT_DIR"
-    - BASE_VERSION=$(jq -r .version plugins/blackduck/.claude-plugin/plugin.json)
-    - COMMIT_COUNT=$(git rev-list --count --first-parent HEAD)
-    - VERSION="${BASE_VERSION}-build.${COMMIT_COUNT}"
+    # Release tags sit on release commits outside main's history, which the clone does not fetch on its own
+    - git fetch --tags --force origin
+    - VERSION=$(node tools/release/build-version.mts)
     - echo "🔢 Version $VERSION"
-    # Stamp the incremented version into the packaged manifest only (not committed back)
+    # Stamp the computed version into the packaged manifest only (not committed back)
     - jq --arg v "$VERSION" '.version=$v' plugins/blackduck/.claude-plugin/plugin.json > plugin.json.tmp
     - mv plugin.json.tmp plugins/blackduck/.claude-plugin/plugin.json
     - echo "$CI_COMMIT_SHORT_SHA" > lastpush
     - ZIP="blackduck-marketplace-${VERSION}.zip"
     - echo "📦 Packaging $ZIP"
-    - zip -r "$ZIP" .claude-plugin plugins lastpush -x 'plugins/*/evals/*'
+    - zip -r "$ZIP" .claude-plugin plugins lastpush
     - unzip -l "$ZIP"
     - |
       upload() {
@@ -148,6 +187,113 @@ publish_to_artifactory:
     expire_in: 1 week
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_COMMIT_BRANCH =~ /^release\//
+
+# Releasing. A release is finished by the manual finish_release job in the release/X.Y.Z pipeline (the "Release"
+# button), which cascades through smoke_install_release and promote_to_stable in that same
+# pipeline, like the MCP's publish_to_npm. release:finish run locally is the fallback: its tag starts a tag pipeline
+# that smoke-tests and promotes the same way. The finish_release job pushes its tag with ci.skip, so a release is
+# never promoted twice. Only Maintainers can push release branches (the release/* protection), so whoever started a
+# release pipeline is a Maintainer, and so a deployer of the stable environment its later jobs run in.
+
+# Rules. A release branch pipeline of a commit that is not yet released; a release commit's own pipeline only
+# validates. And a final-tag pipeline, which exists only when release:finish was run locally.
+.release_rules:
+  unreleased: &release_branch_unreleased
+    if: $CI_COMMIT_BRANCH =~ /^release\/\d+\.\d+\.\d+$/ && $CI_COMMIT_TITLE !~ /^Release \d+\.\d+\.\d+$/
+  final_tag: &final_tag
+    if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/
+
+# The release jobs run in the protected stable environment: only its deployers can start them, and only they get its
+# variable RELEASE_GITLAB_TOKEN
+.stable_environment:
+  environment:
+    name: stable
+    deployment_tier: production
+
+# Git and glab as the release bot: RELEASE_GITLAB_TOKEN is the `release` project access token (Maintainer). Its pushes
+# start pipelines, unlike the job token's; it may create protected tags and push to stable. The token
+# stays out of the remote URL and the job log.
+.release_credentials:
+  script:
+    - 'test -n "$RELEASE_GITLAB_TOKEN" || { echo "RELEASE_GITLAB_TOKEN unavailable: needs the protected stable environment"; exit 1; }'
+    - git config --global --add safe.directory "$CI_PROJECT_DIR"
+    - git config --global user.name "Black Duck Release"
+    - git config --global user.email "noreply@blackduck.com"
+    - git remote set-url origin "${CI_SERVER_URL}/${CI_PROJECT_PATH}.git"
+    - git config --global credential.helper '!f() { echo username=release; echo "password=${RELEASE_GITLAB_TOKEN}"; }; f'
+
+# The release button: commit, push and tag vX.Y.Z (tools/release/finish.mts, as release:finish)
+finish_release:
+  stage: release
+  image: node:24-alpine
+  extends: .stable_environment
+  # The same jobs release:finish requires when run locally (REQUIRED_JOBS in tools/release/finish.mts)
+  needs: [validate_plugin, type_check, test_suite, smoke_install, publish_to_artifactory]
+  variables:
+    GIT_DEPTH: 0
+    GIT_STRATEGY: clone
+  script:
+    - apk add --no-cache git glab
+    - !reference [.release_credentials, script]
+    # glab as the release bot. `glab auth status` (release:finish's first check) reads only glab's own login, not a
+    # token in the environment, so log in. The sig-desktop group sets GITLAB_TOKEN for every job, and glab would send
+    # that instead of the stored login: clear it first.
+    - unset GITLAB_TOKEN GITLAB_ACCESS_TOKEN OAUTH_TOKEN
+    - export GLAB_CHECK_UPDATE=false GLAB_SEND_TELEMETRY=false
+    - printf '%s' "$RELEASE_GITLAB_TOKEN" | glab auth login --hostname "$CI_SERVER_HOST" --stdin
+    - node tools/release/finish.mts
+    - echo "RELEASE_TAG=v${CI_COMMIT_BRANCH#release/}" > release.env
+  artifacts:
+    reports:
+      dotenv: release.env
+  rules:
+    - <<: *release_branch_unreleased
+      when: manual
+
+# Moves stable to the release (tools/release/promote.mts): fast-forward or merge, pushed as the release account, never
+# forced. GitLab's push mirror then sends stable to GitHub.
+.promote_to_stable:
+  stage: release
+  image: node:24.0.0
+  extends: .stable_environment
+  variables:
+    GIT_DEPTH: 0
+    GIT_STRATEGY: clone
+  script:
+    - 'test -n "$RELEASE_TAG" || { echo "No release tag to promote"; exit 1; }'
+    - !reference [.release_credentials, script]
+    - node tools/release/promote.mts "$RELEASE_TAG"
+
+# Installs the release commit (by its tag) the way a user does and checks it reports its version, before stable moves
+smoke_install_release:
+  extends: .smoke_install
+  stage: release
+  needs: [finish_release]
+  variables:
+    GIT_DEPTH: 0
+  script:
+    - git fetch --force origin "refs/tags/${RELEASE_TAG}:refs/tags/${RELEASE_TAG}"
+    - git checkout -q "refs/tags/${RELEASE_TAG}"
+    - npm run smoke:install -- ./ "${RELEASE_TAG#v}"
+  rules:
+    - *release_branch_unreleased
+
+# After the release button. RELEASE_TAG comes from finish_release's dotenv report.
+promote_to_stable:
+  extends: .promote_to_stable
+  needs: [finish_release, smoke_install_release]
+  rules:
+    - *release_branch_unreleased
+
+# After a local release:finish
+promote_tag_to_stable:
+  extends: .promote_to_stable
+  needs: [validate_plugin, type_check, test_suite, smoke_install]
+  variables:
+    RELEASE_TAG: $CI_COMMIT_TAG
+  rules:
+    - *final_tag
 
 # Build and announce release candidates
 build_release_candidate:
@@ -157,8 +303,9 @@ build_release_candidate:
     - echo "🧪 Building Release Candidate - $CI_COMMIT_TAG"
     - echo "📦 RC is ready for testing!"
     - echo ""
-    - echo "Installation command for testers:"
-    - echo "claude-code install-plugin git+https://gitlab.com/$CI_PROJECT_PATH.git@$CI_COMMIT_TAG"
+    - echo "To install it, testers run in Claude Code:"
+    - echo "  /plugin marketplace add $CI_SERVER_URL/$CI_PROJECT_PATH.git#$CI_COMMIT_TAG"
+    - echo "  /plugin install blackduck@blackduck"
     - echo ""
     - echo "Please test this RC and report any issues."
     - |
@@ -173,41 +320,3 @@ build_release_candidate:
     expire_in: 1 week
   rules:
     - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+-rc\d+$/  # Matches v1.1.0-rc1, v1.2.0-rc2, etc.
-
-# Create official GitLab release for final versions
-create_official_release:
-  stage: release
-  image: registry.gitlab.com/gitlab-org/release-cli:latest
-  script:
-    - echo "🎉 Creating official release for $CI_COMMIT_TAG"
-    - echo "This will create a GitLab release page with download assets"
-  release:
-    tag_name: '$CI_COMMIT_TAG'
-    name: 'Release $CI_COMMIT_TAG'
-    description: |
-      ## Black Duck Claude Code Plugin $CI_COMMIT_TAG
-
-      ### Installation
-      ```bash
-      claude-code install-plugin git+https://gitlab.com/$CI_PROJECT_PATH.git@$CI_COMMIT_TAG
-      ```
-
-      ### What's New
-      See [CHANGELOG.md](./CHANGELOG.md) for detailed changes in this version.
-
-      ### Skills Available
-      - `/scan` - Run SAST and SCA security scans (links your workspace to a Polaris project on first use)
-      - `/fetch` - View security issues and findings
-
-      ### Support
-      - [Report Issues](https://gitlab.com/$CI_PROJECT_PATH/-/issues)
-      - [Documentation](./README.md)
-
-      ---
-      *This is a stable release ready for production use.*
-    assets:
-      links:
-        - name: 'Changelog'
-          url: 'https://gitlab.com/$CI_PROJECT_PATH/-/blob/$CI_COMMIT_TAG/CHANGELOG.md'
-  rules:
-    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/ && $CI_COMMIT_TAG !~ /-rc\d+$/  # Final releases only (v1.1.0 but not v1.1.0-rc1)

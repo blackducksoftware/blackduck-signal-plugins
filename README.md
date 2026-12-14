@@ -48,12 +48,44 @@ If you closed the install dialog without saving, the plugin is listed under **Ne
 
 Claude Code stores your access token the same way it stores your Claude Code login. It is never saved in the plugin's files.
 
+## Installing and updating
+
+From a shell instead of Claude Code:
+
+```bash
+claude plugin marketplace add blackducksoftware/blackduck-signal-plugins
+claude plugin install blackduck@blackduck
+```
+
+The marketplace tracks the `stable` branch, which holds released versions only, so you install once and keep
+receiving releases. To pick up a new release, run `/plugin marketplace update blackduck`, or turn on auto-update for the
+`blackduck` marketplace under Marketplaces in `/plugin`.
+
+Install from this marketplace **or** the claude.ai plugin directory, not both. With both installed, only one
+copy's hooks load.
+
+To enable the plugin for everyone on a project, commit this to `.claude/settings.json`:
+
+```json
+{
+  "extraKnownMarketplaces": {
+    "blackduck": {
+      "source": { "source": "github", "repo": "blackducksoftware/blackduck-signal-plugins", "ref": "stable" }
+    }
+  },
+  "enabledPlugins": { "blackduck@blackduck": true }
+}
+```
+
+While the GitHub repository is private you need read access and working git credentials: run
+`gh auth login` and then `gh auth setup-git` (or use an SSH key loaded in ssh-agent).
+
 ## Typical Workflows
 
 | Prompt | Expected Action |
 |---|---|
-| Scan my code changes | Runs a SAST scan on code changes. Code changes are detected via git. A short form of this scan is `/blackduck:scan sast`. Links your local project to an existing project in Polaris to ??? |
-| Scan for 3rd party vulnerabilities | Runs a SCA scan on the project. A short form of this scan is `/blackduck:scan sca`. Links your local project to an existing project in Polaris to ??? |
+| Scan my code changes | Runs a SAST scan on code changes. Code changes are detected via git. A short form of this scan is `/blackduck:scan sast`. Links your local project to an existing Polaris project to save results there and reuse its triage history and policies. The first scan asks which application and project to use, then remembers it. |
+| Scan for 3rd party vulnerabilities | Runs a SCA scan on the project. A short form of this scan is `/blackduck:scan sca`. Links your local project to an existing Polaris project to save results there and reuse its triage history and policies. The first scan asks which application and project to use, then remembers it. |
 | Show my last scan results | Displays issues from the last scan |
 | Show issues from the default Polaris branch | Displays issues from the Polaris default branch of the application and project linked to |
 | Show more details on issue X | Displays full details on any given issue already in context |
