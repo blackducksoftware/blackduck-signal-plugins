@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-14
+### Changed
+- No changes to the plugin itself. Each release is now security-scanned before it is published (Polaris SAST and SCA, Black Duck SCA) and gets its own Black Duck version and SBOM.
+
 ## [0.2.0] - 2026-12-14
 ### Changed
 - Tests are no longer shipped in the plugin folder
