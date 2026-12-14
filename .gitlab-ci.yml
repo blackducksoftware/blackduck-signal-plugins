@@ -105,6 +105,21 @@ version:
   extends:
     - .version
   stage: versioning
+  # Writes version.txt for the POP jobs: the same version as this commit's Artifactory build, the next minor after the
+  # latest release (tools/release/build-version.mts, for example 0.2.0-dev.33 after v0.1.1). It replaces the template's
+  # git-semver, which tagged the commit: tags are protected (Maintainers only), and the GitHub push mirror copies every
+  # tag, with the commits it points at.
+  image: node:24-alpine
+  variables:
+    GIT_DEPTH: 0  # Full history so the commit count is accurate
+  before_script:
+    - apk add --no-cache git
+    - git config --global --add safe.directory "$CI_PROJECT_DIR"
+    # Release tags sit on release commits outside main's history, which the clone does not fetch on its own
+    - git fetch --tags --force origin
+  script:
+    - node tools/release/build-version.mts > version.txt
+    - echo "Version $(cat version.txt)"
 
 
 # Run the test suite and publish its JUnit report to the merge request
