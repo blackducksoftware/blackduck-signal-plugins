@@ -107,7 +107,7 @@ export async function checkMaintainer(run: Run, host: string, project: string): 
   const level = notMember ? 0 : (JSON.parse(member.stdout).access_level ?? 0);
   if (level < MAINTAINER) {
     throw new ReleaseError(
-      `Releasing needs Maintainer access to ${project} on ${host} (locking the branch and creating the protected tag).`,
+      `Releasing needs Maintainer access to ${project} on ${host} (pushing the release commit and creating the protected tag, for which you must also be allowed to create tags: see "Creating a tag by hand" in CONTRIBUTING.md).`,
     );
   }
 }

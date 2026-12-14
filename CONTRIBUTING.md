@@ -112,7 +112,8 @@ candidate tags are not used.
 
 Creating the branch and running `finish_release` need nothing installed: the release jobs run on the GitLab
 runner. Only the local fallback, `npm run release:finish`, runs on your machine. It is supported on macOS and Linux
-(on Windows, use WSL) and needs Maintainer access and the GitLab CLI, logged in to our server:
+(on Windows, use WSL) and needs Maintainer access, permission to create tags (see
+[Creating a tag by hand](#creating-a-tag-by-hand)) and the GitLab CLI, logged in to our server:
 
 ```bash
 brew install glab                                # macOS; Linux: your package manager
@@ -234,13 +235,13 @@ Never merge the release branch itself, or `stable`, into `main`.
 ### Manual fallback
 
 If neither `finish_release` nor `release:finish` can be used, do the same steps by hand (Maintainer access
-required):
+required, and permission to create tags: see [Creating a tag by hand](#creating-a-tag-by-hand)):
 
 1. `git fetch origin && git checkout -b release/X.Y.Z origin/main && git push -u origin release/X.Y.Z`
    (hotfix: branch from the previous tag `vX.Y.(Z-1)` instead). Wait for the branch pipeline to pass.
 2. Set `"version": "X.Y.Z"` in `plugins/blackduck/.claude-plugin/plugin.json`, move `[Unreleased]` into
    `[X.Y.Z] - <today>` in `CHANGELOG.md`, commit `Release X.Y.Z` and push.
-3. `git tag -a vX.Y.Z -m "Release X.Y.Z" && git push origin vX.Y.Z` (all tags are Maintainer-only).
+3. `git tag -a vX.Y.Z -m "Release X.Y.Z" && git push origin vX.Y.Z`.
 
 ### Hotfixes of releases from before the release tooling
 
@@ -273,7 +274,7 @@ One-time GitLab and GitHub configuration the release process relies on. Changing
 | `stable` protection | GitLab, Settings, Repository, Protected branches | push: the `release` token's bot user only (no role, no deploy key); merge: No one; force push: off | Only CI moves `stable` |
 | `release/*` protection | same | Allowed to merge and Allowed to push and merge: **Maintainers**; force push: off | Developers cannot push to or create release branches, so a release contains only what Maintainers put there; and whoever started a release pipeline is a `stable` deployer, so its later jobs run. GitLab applies the most permissive matching rule, so the old per-release "No one" rules (`release/0.1.0`, `release/0.1.1`) are now Maintainers-only too; nothing needs them to be stricter, as a release is its protected tag |
 | `ARTIFACTORY_AUTH_TOKEN` | GitLab, Settings, CI/CD, Variables | environment scope `*`; Protected or not both work, since `main` and `release/*` are protected branches | `publish_to_artifactory` uploads `X.Y.Z-build.N` and `-dev.N` builds with it |
-| Tag protection | GitLab, Settings, Repository, Protected tags | `v*` and `*`, create: Maintainers | Every tag reaches GitHub (see below), and a final tag moves `stable` |
+| Tag protection | GitLab, Settings, Repository, Protected tags | `v*` and `*`, allowed to create: the `release` token's bot user only (No one else) | Every tag reaches GitHub (see below), and a final tag moves `stable`, so no tag is created by accident. See [Creating a tag by hand](#creating-a-tag-by-hand) |
 | Protected environment `stable` | GitLab, Operate, Environments, Protected environments | deploy: the release owners (Maintainers); tier production | `finish_release` and the promotion jobs run in it. Only its deployers can start them, and only jobs in it get its variables. This and the `release/*` protection guard the release |
 | Project access token `release` | GitLab, Settings, Access tokens | role Maintainer, scopes `api` and `write_repository`, expires 2027-12-10 | Its bot user (`project_11192_bot_...`) is the identity the release jobs commit, push, create the protected tag and move `stable` with. Its pushes start pipelines, unlike the job token's. It reaches this project only |
 | `RELEASE_GITLAB_TOKEN` | GitLab, Settings, CI/CD, Variables | the token above; Masked and hidden, Protected, environment scope `stable` | Read by the release jobs and no other job: only jobs on protected refs (`release/*`, `main`, release tags) in the `stable` environment get it |
@@ -281,8 +282,18 @@ One-time GitLab and GitHub configuration the release process relies on. Changing
 | GitHub default branch | GitHub, Settings, General | `stable` | `/plugin marketplace add` without a ref gets releases |
 
 GitHub gets `stable` and **every tag**: the branch regex filters branches only, and a GitLab push mirror always
-mirrors all tags. All tags are protected (`*`, Maintainers), so only Maintainers can publish refs to GitHub. Never
-push a tag that is not a release tag (`vX.Y.Z`); a tag pushed by mistake is public on GitHub too.
+mirrors all tags. All tags are protected (`v*` and `*`) so that only the release bot can create them: a tag pushed
+by mistake would be public on GitHub too, with the commits it points at.
+
+### Creating a tag by hand
+
+Only the release bot creates tags, through `finish_release`. If a release has to be finished another way (`npm run
+release:finish` locally, or the [manual fallback](#manual-fallback)), a Maintainer adds themselves first:
+
+1. In GitLab, Settings, Repository, Protected tags, edit `v*` and `*` and add yourself under "Allowed to create",
+   next to `release`.
+2. Finish the release. Push only the release tag `vX.Y.Z`.
+3. Remove yourself again from both, so `release` is the only one left.
 
 ### Rotating the release token
 
