@@ -149,12 +149,16 @@ export async function changelogToMain(opts: {
   return { action: 'opened', branch, url };
 }
 
-/** Merge requests through the GitLab API, as the release bot (CI_API_V4_URL, CI_PROJECT_ID, RELEASE_GITLAB_TOKEN). */
+/**
+ * Merge requests through the GitLab API (CI_API_V4_URL, CI_PROJECT_ID), as CHANGELOG_GITLAB_TOKEN's account: the
+ * job sets it to the group's GITLAB_TOKEN (svc-cloudops-dev), whose merge request pipelines can read the CI templates
+ * the project includes, or else the release bot's token.
+ */
 export function gitlabMergeRequests(env: NodeJS.ProcessEnv): MergeRequests {
-  const { CI_API_V4_URL: api, CI_PROJECT_ID: project, RELEASE_GITLAB_TOKEN: token } = env;
+  const { CI_API_V4_URL: api, CI_PROJECT_ID: project, CHANGELOG_GITLAB_TOKEN: token } = env;
   if (!api || !project || !token) {
     throw new ReleaseError(
-      'CI_API_V4_URL, CI_PROJECT_ID and RELEASE_GITLAB_TOKEN must be set (run in the release job)',
+      'CI_API_V4_URL, CI_PROJECT_ID and CHANGELOG_GITLAB_TOKEN must be set (run in the release job)',
     );
   }
   const call = async (method: string, path: string, body?: object) => {

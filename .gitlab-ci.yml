@@ -319,7 +319,7 @@ promote_tag_to_stable:
 # Opens a merge request to main bringing the release's CHANGELOG.md section over (tools/release/changelog-to-main.mts):
 # finishing changes only the release branch. Someone still reviews and merges it. The release is out by then, so a
 # failure here is not a failed release: allow_failure, and CONTRIBUTING.md has the manual steps. `action: access`
-# gives the job the stable environment's RELEASE_GITLAB_TOKEN without recording a deployment.
+# gives the job the stable environment's RELEASE_GITLAB_TOKEN (the fallback) without recording a deployment.
 .changelog_to_main:
   stage: release
   image: node:24-alpine
@@ -334,6 +334,11 @@ promote_tag_to_stable:
     - 'test -n "$RELEASE_TAG" || { echo "No release tag"; exit 1; }'
     - apk add --no-cache git
     - !reference [.release_credentials, script]
+    # The branch and merge request are made as the group's GITLAB_TOKEN account (svc-cloudops-dev, a Developer here):
+    # pipelines the release bot starts fail, as it cannot read the CI templates this file includes, and that account
+    # can. The release bot's token is the fallback.
+    - export CHANGELOG_GITLAB_TOKEN="${GITLAB_TOKEN:-$RELEASE_GITLAB_TOKEN}"
+    - git config --global credential.helper '!f() { echo username=changelog; echo "password=${CHANGELOG_GITLAB_TOKEN}"; }; f'
     - node tools/release/changelog-to-main.mts "$RELEASE_TAG"
 
 # After the release button. Needs finish_release too, for RELEASE_TAG.

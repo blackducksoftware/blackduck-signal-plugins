@@ -289,10 +289,13 @@ export async function finish(opts: FinishOptions): Promise<{ version: string; st
     log(`commit: Release ${version}`);
   }
 
+  // In the pipeline, pushes carry ci.skip: this pipeline promotes the tag next, and pipelines the release bot starts
+  // fail anyway (it cannot read the CI templates the project includes). Locally, the tag's pipeline promotes it.
+  const skipPipeline = pipeline ? ['-o', 'ci.skip'] : [];
   const head = await git(cwd, 'rev-parse', 'HEAD');
   if ((await git(cwd, 'rev-parse', remoteRef)) !== head) {
     // --no-follow-tags: with push.followTags set, git would also publish local tags, and every tag reaches GitHub.
-    await git(cwd, 'push', '-q', '--no-follow-tags', 'origin', `HEAD:refs/heads/${branch}`);
+    await git(cwd, 'push', '-q', '--no-follow-tags', ...skipPipeline, 'origin', `HEAD:refs/heads/${branch}`);
     steps.push('push');
     log(`push: ${branch}`);
   }
@@ -300,7 +303,6 @@ export async function finish(opts: FinishOptions): Promise<{ version: string; st
   // Checked above: any tag that exists already points at head.
   if (onOrigin === undefined) {
     if (local === undefined) await git(cwd, 'tag', '-a', tag, '-m', `Release ${version}`);
-    const skipPipeline = pipeline ? ['-o', 'ci.skip'] : [];
     await git(cwd, 'push', '-q', '--no-follow-tags', ...skipPipeline, 'origin', `refs/tags/${tag}`);
     steps.push('tag');
     log(`tag: ${tag}`);

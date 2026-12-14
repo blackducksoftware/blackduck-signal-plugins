@@ -532,7 +532,7 @@ test('finish in the pipeline skips the pipelines API, releases the pipeline comm
   assert.equal(await git(r.remote, 'rev-parse', `${head}^`), sha);
   assert.equal(await git(r.remote, 'rev-parse', 'v1.1.0^{commit}'), head);
   // The release commit's push starts its own pipeline (validation); the tag's would promote a second time.
-  assert.deepEqual(pushOptions().trim().split('\n'), ['refs/heads/release/1.1.0 none', 'refs/tags/v1.1.0 ci.skip']);
+  assert.deepEqual(pushOptions().trim().split('\n'), ['refs/heads/release/1.1.0 ci.skip', 'refs/tags/v1.1.0 ci.skip']);
   assert.ok(lines.includes('Tagged v1.1.0. This pipeline promotes it to stable next.'), lines.join('\n'));
 });
 

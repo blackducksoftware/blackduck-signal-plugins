@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, test } from 'node:test';
 import { git } from '../../tools/release/git.mts';
 import { PLUGIN_JSON, PromoteError, promote } from '../../tools/release/promote.mts';
@@ -177,4 +179,22 @@ test('tags named like the remote-tracking refs do not change the result', async 
   const result = await promote({ cwd: await cloneOf(r.remote), tag: 'v1.0.0' });
   assert.deepEqual(result, { action: 'fast-forward', version: '1.0.0' });
   assert.equal(await remoteStable(r.remote), tagged);
+});
+
+test('sends the given push options with the push to stable', async () => {
+  const r = await setup();
+  await git(r.remote, 'config', 'receive.advertisePushOptions', 'true');
+  const log = join(r.remote, '..', 'push-options.log');
+  writeFileSync(log, '');
+  const hook = join(r.remote, 'hooks', 'pre-receive');
+  writeFileSync(
+    hook,
+    `#!/bin/sh\nwhile read old new ref; do echo "$ref \${GIT_PUSH_OPTION_0:-none}" >> '${log}'; done\n`,
+  );
+  chmodSync(hook, 0o755);
+  const base = await r.commit(release(), 'main');
+  await cutRelease(r, base, '1.0.0');
+  writeFileSync(log, '');
+  await promote({ cwd: await cloneOf(r.remote), tag: 'v1.0.0', pushOptions: ['ci.skip'] });
+  assert.equal(readFileSync(log, 'utf8').trim(), 'refs/heads/stable ci.skip');
 });
