@@ -13,6 +13,8 @@ export interface PromoteOptions {
   tag: string;
   remote?: string;
   target?: string;
+  /** Push options for the push to target; the CLI sends ci.skip (a pipeline the release bot starts would fail). */
+  pushOptions?: string[];
   /** Test hook: runs right after the fetch, before stable is compared or pushed. */
   onFetched?: () => Promise<void>;
 }
@@ -78,7 +80,8 @@ export async function promote(opts: PromoteOptions): Promise<PromoteResult> {
   }
 
   // --no-follow-tags: with push.followTags set, git would also publish local tags, and every tag reaches GitHub.
-  const push = (sha: string) => git(cwd, 'push', '--no-follow-tags', remote, `${sha}:refs/heads/${target}`);
+  const options = (opts.pushOptions ?? []).flatMap((option) => ['-o', option]);
+  const push = (sha: string) => git(cwd, 'push', '--no-follow-tags', ...options, remote, `${sha}:refs/heads/${target}`);
   const targetRef = `refs/remotes/${remote}/${target}`;
 
   if (!hasTarget) {
@@ -129,7 +132,7 @@ if (isMain(import.meta.url)) {
     process.exit(1);
   }
   try {
-    const { action, version } = await promote({ cwd: process.cwd(), tag });
+    const { action, version } = await promote({ cwd: process.cwd(), tag, pushOptions: ['ci.skip'] });
     console.log(`promote: ${action} ${version}`);
   } catch (error) {
     if (!(error instanceof PromoteError)) throw error;

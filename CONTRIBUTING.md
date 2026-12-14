@@ -224,7 +224,9 @@ After the mirror syncs, GitHub users get the release on `/plugin marketplace upd
 
 Finishing changes only the release branch, so `main`'s changelog still lists the released entries under
 `[Unreleased]`. After `promote_to_stable`, the `changelog_to_main` job (`changelog_tag_to_main` after a local
-`release:finish`) opens a merge request to `main` from the branch `changelog/X.Y.Z`, as the release bot. It:
+`release:finish`) opens a merge request to `main` from the branch `changelog/X.Y.Z`, as `svc-cloudops-dev`, the
+account of the `sig-desktop` group's `GITLAB_TOKEN` (see [Release infrastructure](#release-infrastructure)), so its
+pipeline runs as that account and can read the CI templates `.gitlab-ci.yml` includes. It:
 
 1. inserts the release's `## [X.Y.Z] - <date>` section, from the release commit's `CHANGELOG.md`, below
    `## [Unreleased]` (in version order, so a patch of an older release goes below newer releases);
@@ -285,6 +287,7 @@ One-time GitLab and GitHub configuration the release process relies on. Changing
 | Protected environment `stable` | GitLab, Operate, Environments, Protected environments | deploy: the release owners (Maintainers); tier production | `finish_release` and the promotion jobs run in it. Only its deployers can start them, and only jobs in it get its variables. This and the `release/*` protection guard the release |
 | Project access token `release` | GitLab, Settings, Access tokens | role Maintainer, scopes `api` and `write_repository`, expires 2027-12-10 | Its bot user (`project_11192_bot_...`) is the identity the release jobs commit, push, create the protected tag and move `stable` with. Its pushes start pipelines, unlike the job token's. It reaches this project only |
 | `RELEASE_GITLAB_TOKEN` | GitLab, Settings, CI/CD, Variables | the token above; Masked and hidden, Protected, environment scope `stable` | Read by the release jobs and no other job: only jobs on protected refs (`release/*`, `main`, release tags) in the `stable` environment get it |
+| `GITLAB_TOKEN` (group) | `sig-desktop` group, Settings, CI/CD, Variables; owned by CloudOps | the `svc-cloudops-dev` Service Account (Developer here) | `changelog_to_main` pushes `changelog/X.Y.Z` and opens the merge request with it. The release bot cannot read the private CI templates this project includes (`altair/altair-build-common`, `clops/gitlab-ci-pop-analysis`, `releng/common-gitlab-ci`), so pipelines it starts fail; `svc-cloudops-dev` can. The bot's own pushes (the release commit, `stable`) carry `ci.skip` for that reason. Without `GITLAB_TOKEN`, the job falls back to the release bot, and the merge request's pipeline then needs **Run pipeline** by hand |
 | Push mirror | GitLab, Settings, Repository, Mirroring repositories | GitHub `blackducksoftware/blackduck-signal-plugins`, branch regex `^stable$` | Only releases reach GitHub |
 | GitHub default branch | GitHub, Settings, General | `stable` | `/plugin marketplace add` without a ref gets releases |
 
