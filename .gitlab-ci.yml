@@ -216,7 +216,7 @@ publish_to_artifactory:
     - if: $CI_COMMIT_BRANCH =~ /^release-\d+\.\d+\.\d+$/
 
 # Releasing. A release is finished by the manual finish_release job in the release-X.Y.Z pipeline (the "Release"
-# button), which cascades through smoke_install_release, promote_to_stable and changelog_to_main in that same
+# button), which cascades through smoke_install_release, promote_to_stable, mirror_to_github and changelog_to_main in that same
 # pipeline, like the MCP's publish_to_npm. release:finish run locally is the fallback: its tag starts a tag pipeline
 # that smoke-tests and promotes the same way. The finish_release job pushes its tag with ci.skip, so a release is
 # never promoted twice. Only Maintainers can push release branches (the release-* protection), so whoever started a
@@ -342,6 +342,39 @@ promote_tag_to_stable:
   needs: [validate_plugin, type_check, test_suite, smoke_install]
   variables:
     RELEASE_TAG: $CI_COMMIT_TAG
+  rules:
+    - *final_tag
+
+# Sends stable to GitHub (tools/release/mirror-sync.mts). GitLab runs the push mirror on a push, but ignores pushes
+# within a few minutes of its last run, and the release's earlier pushes (release commit, tag) start that run, so
+# stable's push is ignored. This asks GitLab to run the mirror until it does, then waits for the run (up to 10
+# minutes). `action: access` gives the job the stable environment's RELEASE_GITLAB_TOKEN without recording a
+# deployment. It runs after a skipped promotion too (an older patch release): the tag still needs sending.
+.mirror_to_github:
+  stage: release
+  image: node:24-alpine
+  environment:
+    name: stable
+    action: access
+  timeout: 20m
+  script:
+    - node tools/release/mirror-sync.mts
+
+# After the release button
+mirror_to_github:
+  extends: .mirror_to_github
+  needs:
+    - job: promote_to_stable
+      artifacts: false
+  rules:
+    - *release_branch_unreleased
+
+# After a local release:finish
+mirror_tag_to_github:
+  extends: .mirror_to_github
+  needs:
+    - job: promote_tag_to_stable
+      artifacts: false
   rules:
     - *final_tag
 

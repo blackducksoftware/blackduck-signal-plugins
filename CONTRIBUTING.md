@@ -172,8 +172,8 @@ the shared full scans `polaris_sast_full_scan`, `polaris_sca_full_scan` and `bla
 fail a scan on findings. The scans take several minutes, and if Polaris or Black Duck is down the button stays locked
 until a retried scan passes. Only the deployers of the protected `stable` environment can run it. GitLab asks you to confirm
 before it starts. Like the MCP's
-`publish_to_npm`, one click does the rest: when it succeeds, `smoke_install_release`, `promote_to_stable` and
-`changelog_to_main` follow in the same pipeline (steps 4 and 5).
+`publish_to_npm`, one click does the rest: when it succeeds, `smoke_install_release`, `promote_to_stable`,
+`mirror_to_github` and `changelog_to_main` follow in the same pipeline (steps 4 and 5).
 
 If the button is disabled ("older than the latest deployment"), another release deployed to `stable` after this
 pipeline started: GitLab's "Prevent outdated deployment jobs" setting blocks older pipelines' deployment jobs. Run a
@@ -224,7 +224,12 @@ a fast-forward when `stable` is an ancestor of the tag (for example, a hotfix cu
 sits on), otherwise a merge commit with the release's exact contents. After a normal release `stable` is a merge
 commit, so the next hotfix usually gets a merge commit too. A patch to an older release (for example `1.1.5` while
 `stable` is `1.2.0`) leaves `stable` alone.
-After the mirror syncs, GitHub users get the release on `/plugin marketplace update blackduck`.
+Then `mirror_to_github` sends `stable` to GitHub. GitLab runs the push mirror on a push but ignores pushes within
+a few minutes of its last run, and the release commit's and tag's pushes start that run, so `stable`'s own push would
+not reach GitHub until something else was pushed. The job asks GitLab to run the mirror until it does and waits for the
+run, which can take about five minutes; it fails if the mirror reports an error or nothing ran within 10 minutes (then
+use Update now under Settings, Repository, Mirroring repositories, or retry the job). Once it passes, GitHub users get
+the release on `/plugin marketplace update blackduck`.
 
 `main` has no `version`, so the version on `stable` says which release it is.
 
@@ -376,10 +381,10 @@ Our `.gitlab-ci.yml` handles these cases:
 - **`release-X.Y.Z` branches, until released:** the manual `finish_release` job (environment `stable`) finishes the
   release and tags it, `smoke_install_release` installs the tag, then `promote_to_stable` moves `stable`
   (fast-forward or merge commit, never a force-push)
-  and checks that `stable` matches the tag; it skips older patch releases. Then `changelog_to_main` opens the
-  changelog merge request to `main`. The release commit's own pipeline has none of these jobs.
+  and checks that `stable` matches the tag; it skips older patch releases. Then `mirror_to_github` makes sure the
+  GitHub mirror sends it, and `changelog_to_main` opens the changelog merge request to `main`. The release commit's own pipeline has none of these jobs.
 - **Final tags (`vX.Y.Z`):** only after a local `release:finish` (the `finish_release` job's tag starts no pipeline):
-  `smoke_install`, `promote_tag_to_stable` and `changelog_tag_to_main`, the same jobs.
+  `smoke_install`, `promote_tag_to_stable`, `mirror_tag_to_github` and `changelog_tag_to_main`, the same jobs.
 
 ## Changelog Maintenance
 
