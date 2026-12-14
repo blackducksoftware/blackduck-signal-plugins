@@ -187,10 +187,10 @@ async function released(): Promise<{ r: Remote; clone: string }> {
   cleanups.push(r.cleanup);
   const base = await r.commit({ 'CHANGELOG.md': MAIN }, 'main');
   await git(r.work, 'push', '-q', 'origin', 'main');
-  await git(r.work, 'checkout', '-q', '-b', 'release/0.2.0', base);
+  await git(r.work, 'checkout', '-q', '-b', 'release-0.2.0', base);
   await r.commit({ 'CHANGELOG.md': RELEASED }, 'Release 0.2.0');
   await git(r.work, 'tag', 'v0.2.0');
-  await git(r.work, 'push', '-q', 'origin', 'release/0.2.0', 'v0.2.0');
+  await git(r.work, 'push', '-q', 'origin', 'release-0.2.0', 'v0.2.0');
   return { r, clone: await cloneOf(r.remote) };
 }
 

@@ -56,7 +56,7 @@ const pipelinesOf = (branch: string) =>
 const pipelines =
   (exists = true) =>
   (sha: string) =>
-    ok(JSON.stringify(exists ? [{ id: 1, sha, ref: 'release/1.1.0', web_url: `https://ci/${sha}` }] : []));
+    ok(JSON.stringify(exists ? [{ id: 1, sha, ref: 'release-1.1.0', web_url: `https://ci/${sha}` }] : []));
 /** The jobs API answer: every required job passed, except those given another status. */
 const jobs = (overrides: Record<string, string> = {}) =>
   ok(
@@ -80,7 +80,7 @@ function fakeGlab(
     branch?: string;
   } = {},
 ) {
-  const branch = answers.branch ?? 'release/1.1.0';
+  const branch = answers.branch ?? 'release-1.1.0';
   const pipelinesQuery = pipelinesOf(branch);
   const calls: string[][] = [];
   const run: Run = async (cmd, args) => {
@@ -135,9 +135,9 @@ async function tagOnRemote(r: Remote, tag: string) {
   await git(r.work, 'push', '-q', 'origin', tag);
 }
 
-/** Creates release/<version> on origin at `from` (as GitLab's New branch does) and checks it out in clone. */
+/** Creates release-<version> on origin at `from` (as GitLab's New branch does) and checks it out in clone. */
 async function cutBranch(clone: string, version: string, from = 'refs/remotes/origin/main'): Promise<void> {
-  const branch = `release/${version}`;
+  const branch = `release-${version}`;
   await git(clone, 'fetch', '-q', '--tags', 'origin');
   await git(clone, 'push', '-q', 'origin', `${from}^{commit}:refs/heads/${branch}`);
   await git(clone, 'fetch', '-q', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`);
@@ -158,15 +158,15 @@ test('finish refuses off a release branch, with a dirty tree, or behind origin',
   await git(clone, 'checkout', '-q', 'main');
   await assert.rejects(finish({ cwd: clone, run: glab.run, today: TODAY }), /not on a release branch/i);
 
-  await git(clone, 'checkout', '-q', 'release/1.1.0');
+  await git(clone, 'checkout', '-q', 'release-1.1.0');
   writeFileSync(join(clone, 'CHANGELOG.md'), `${CHANGELOG}- local edit\n`);
   await assert.rejects(finish({ cwd: clone, run: glab.run, today: TODAY }), /uncommitted changes/);
   await git(clone, 'checkout', '--', 'CHANGELOG.md');
 
   await git(r.work, 'fetch', '-q', 'origin');
-  await git(r.work, 'checkout', '-q', '-b', 'release/1.1.0', 'origin/release/1.1.0');
+  await git(r.work, 'checkout', '-q', '-b', 'release-1.1.0', 'origin/release-1.1.0');
   await r.commit({ fix: 'x' }, 'fix on the release branch');
-  await git(r.work, 'push', '-q', 'origin', 'release/1.1.0');
+  await git(r.work, 'push', '-q', 'origin', 'release-1.1.0');
   const afterFix = await remoteRefs(r);
   assert.notEqual(afterFix, before);
   await assert.rejects(finish({ cwd: clone, run: glab.run, today: TODAY }), /differs from origin.*git pull --rebase/);
@@ -186,10 +186,10 @@ test('finish commits, pushes and tags', async () => {
   });
   assert.deepEqual(result, { version: '1.1.0', steps: ['commit', 'push', 'tag'] });
 
-  const head = await remoteRef(r, 'release/1.1.0');
-  assert.equal(await git(r.remote, 'log', '-1', '--format=%s', 'release/1.1.0'), 'Release 1.1.0');
-  assert.equal(JSON.parse(await git(r.remote, 'show', `release/1.1.0:${PLUGIN_JSON}`)).version, '1.1.0');
-  assert.match(await git(r.remote, 'show', 'release/1.1.0:CHANGELOG.md'), /\n## \[1\.1\.0\] - 2026-12-10\n/);
+  const head = await remoteRef(r, 'release-1.1.0');
+  assert.equal(await git(r.remote, 'log', '-1', '--format=%s', 'release-1.1.0'), 'Release 1.1.0');
+  assert.equal(JSON.parse(await git(r.remote, 'show', `release-1.1.0:${PLUGIN_JSON}`)).version, '1.1.0');
+  assert.match(await git(r.remote, 'show', 'release-1.1.0:CHANGELOG.md'), /\n## \[1\.1\.0\] - 2026-12-10\n/);
   assert.ok(lines.includes('commit: Release 1.1.0'), lines.join('\n'));
   assert.equal(await git(r.remote, 'cat-file', '-t', 'v1.1.0'), 'tag');
   assert.equal(await git(r.remote, 'rev-parse', 'v1.1.0^{commit}'), head);
@@ -226,27 +226,27 @@ test('finish resumes after a partial run', async () => {
   const allowTags = rejectTags(r);
   await assert.rejects(finish({ cwd: clone, run: fakeGlab().run, today: TODAY }), /tags refused/);
   allowTags();
-  const pushed = await remoteRef(r, 'release/1.1.0');
+  const pushed = await remoteRef(r, 'release-1.1.0');
   assert.equal(await git(clone, 'rev-parse', 'HEAD'), pushed);
   assert.equal(await remoteRef(r, 'v1.1.0'), null);
 
   const result = await finish({ cwd: clone, run: fakeGlab().run, today: TODAY });
   assert.deepEqual(result, { version: '1.1.0', steps: ['tag'] });
-  assert.equal(await remoteRef(r, 'release/1.1.0'), pushed, 'no new commit');
+  assert.equal(await remoteRef(r, 'release-1.1.0'), pushed, 'no new commit');
   assert.equal(await git(r.remote, 'rev-parse', 'v1.1.0^{commit}'), pushed);
 });
 
 test('finish resumes a commit that was not pushed', async () => {
   const { r, clone } = await onReleaseBranch();
-  const cut = await remoteRef(r, 'release/1.1.0');
+  const cut = await remoteRef(r, 'release-1.1.0');
   await git(clone, 'remote', 'set-url', '--push', 'origin', join(clone, 'no-such-remote.git'));
   await assert.rejects(finish({ cwd: clone, run: fakeGlab().run, today: TODAY }));
-  assert.equal(await remoteRef(r, 'release/1.1.0'), cut);
+  assert.equal(await remoteRef(r, 'release-1.1.0'), cut);
   await git(clone, 'remote', 'set-url', '--push', 'origin', r.remote);
 
   const result = await finish({ cwd: clone, run: fakeGlab().run, today: TODAY });
   assert.deepEqual(result, { version: '1.1.0', steps: ['push', 'tag'] });
-  assert.equal(await git(r.remote, 'rev-list', '--count', `${cut}..release/1.1.0`), '1');
+  assert.equal(await git(r.remote, 'rev-list', '--count', `${cut}..release-1.1.0`), '1');
 });
 
 test('finish refuses a tag that already exists on another commit before changing anything', async () => {
@@ -294,7 +294,7 @@ test('finish pushes a tag left behind locally by an earlier run', async () => {
 
   const result = await finish({ cwd: clone, run: fakeGlab().run, today: TODAY });
   assert.deepEqual(result, { version: '1.1.0', steps: ['push', 'tag'] });
-  assert.equal(await git(r.remote, 'rev-parse', 'v1.1.0^{commit}'), await remoteRef(r, 'release/1.1.0'));
+  assert.equal(await git(r.remote, 'rev-parse', 'v1.1.0^{commit}'), await remoteRef(r, 'release-1.1.0'));
 });
 
 test('finish ignores untracked files', async () => {
@@ -302,7 +302,7 @@ test('finish ignores untracked files', async () => {
   writeFileSync(join(clone, 'notes.txt'), 'scratch\n');
   const result = await finish({ cwd: clone, run: fakeGlab().run, today: TODAY });
   assert.deepEqual(result.steps, ['commit', 'push', 'tag']);
-  assert.equal(await git(r.remote, 'log', '-1', '--format=%s', 'release/1.1.0'), 'Release 1.1.0');
+  assert.equal(await git(r.remote, 'log', '-1', '--format=%s', 'release-1.1.0'), 'Release 1.1.0');
 });
 
 test('finish refuses a plugin.json it cannot set the version in, before writing or committing anything', async () => {
@@ -328,16 +328,39 @@ test('finish refuses a plugin.json it cannot set the version in, before writing 
   assert.equal(await remoteRefs(r), before);
 });
 
+test('finish refuses until the shared full scans have succeeded, naming the scan, before writing anything', async () => {
+  const checks = ['validate_plugin', 'type_check', 'test_suite', 'smoke_install', 'publish_to_artifactory'];
+  const scans = ['polaris_sast_full_scan', 'polaris_sca_full_scan', 'blackduck_sca_service_scan'];
+  const answer = (statuses: Record<string, string>) =>
+    ok(JSON.stringify(Object.entries(statuses).map(([name, status]) => ({ name, status }))));
+  const passed = Object.fromEntries([...checks, ...scans].map((name) => [name, 'success']));
+  for (const [statuses, message] of [
+    [{ ...passed, polaris_sast_full_scan: 'running' }, /polaris_sast_full_scan running/],
+    [{ ...passed, polaris_sca_full_scan: 'failed' }, /polaris_sca_full_scan failed/],
+    [
+      Object.fromEntries(Object.entries(passed).filter(([name]) => name !== 'blackduck_sca_service_scan')),
+      /blackduck_sca_service_scan missing/,
+    ],
+  ] as const) {
+    const { r, clone } = await onReleaseBranch();
+    const head = await git(clone, 'rev-parse', 'HEAD');
+    const before = await remoteRefs(r);
+    await assert.rejects(finish({ cwd: clone, run: fakeGlab({ jobs: answer(statuses) }).run, today: TODAY }), message);
+    assert.equal(await git(clone, 'rev-parse', 'HEAD'), head, 'no release commit');
+    assert.equal(await remoteRefs(r), before, 'nothing pushed or tagged');
+  }
+});
+
 test('finish refuses unless the pipeline of the commit being released passed, before writing anything', async () => {
   for (const [answers, message] of [
     [
       { jobs: jobs({ test_suite: 'running' }) },
-      /pipeline for [0-9a-f]{12} on release\/1\.1\.0.*not passed: test_suite running/s,
+      /pipeline for [0-9a-f]{12} on release-1\.1\.0.*not passed: test_suite running/s,
     ],
     [{ jobs: jobs({ test_suite: 'failed' }) }, /https:\/\/ci\/.*test_suite failed.*must pass/s],
     [{ jobs: jobs({ publish_to_artifactory: 'canceled' }) }, /publish_to_artifactory canceled/],
     [{ jobs: ok(JSON.stringify([{ name: 'validate_plugin', status: 'success' }])) }, /type_check missing/],
-    [{ pipeline: pipelines(false) }, /No pipeline has run for [0-9a-f]{12} on release\/1\.1\.0/],
+    [{ pipeline: pipelines(false) }, /No pipeline has run for [0-9a-f]{12} on release-1\.1\.0/],
   ] as const) {
     const { r, clone } = await onReleaseBranch();
     const head = await git(clone, 'rev-parse', 'HEAD');
@@ -414,8 +437,8 @@ test('finish works in a single-branch clone that has not fetched the release bra
   await git(single, 'config', 'user.name', 'Test');
   await git(single, 'config', 'user.email', 'test@example.com');
   await useGitlabOrigin(single, r.remote);
-  await git(single, 'fetch', '-q', 'origin', 'refs/heads/release/1.1.0');
-  await git(single, 'checkout', '-q', '-b', 'release/1.1.0', 'FETCH_HEAD');
+  await git(single, 'fetch', '-q', 'origin', 'refs/heads/release-1.1.0');
+  await git(single, 'checkout', '-q', '-b', 'release-1.1.0', 'FETCH_HEAD');
   const result = await finish({ cwd: single, run: fakeGlab().run, today: TODAY });
   assert.deepEqual(result.steps, ['commit', 'push', 'tag']);
 });
@@ -508,8 +531,8 @@ async function inPipeline(r: Remote): Promise<{ job: string; sha: string; pushOp
   chmodSync(hook, 0o755);
   const job = await cloneOf(r.remote);
   await useGitlabOrigin(job, r.remote);
-  const sha = await git(r.remote, 'rev-parse', 'release/1.1.0');
-  await git(job, 'fetch', '-q', 'origin', 'refs/heads/release/1.1.0');
+  const sha = await git(r.remote, 'rev-parse', 'release-1.1.0');
+  await git(job, 'fetch', '-q', 'origin', 'refs/heads/release-1.1.0');
   await git(job, 'checkout', '-q', '--detach', sha);
   return { job, sha, pushOptions: () => readFileSync(log, 'utf8') };
 }
@@ -524,15 +547,15 @@ test('finish in the pipeline skips the pipelines API, releases the pipeline comm
     run: glab.run,
     today: TODAY,
     log: (line) => lines.push(line),
-    pipeline: { branch: 'release/1.1.0', sha },
+    pipeline: { branch: 'release-1.1.0', sha },
   });
   assert.deepEqual(result.steps, ['commit', 'push', 'tag']);
   assert.deepEqual(glab.pipelineShas(), [], 'pipelines API not asked');
-  const head = await remoteRef(r, 'release/1.1.0');
+  const head = await remoteRef(r, 'release-1.1.0');
   assert.equal(await git(r.remote, 'rev-parse', `${head}^`), sha);
   assert.equal(await git(r.remote, 'rev-parse', 'v1.1.0^{commit}'), head);
   // The release commit's push starts its own pipeline (validation); the tag's would promote a second time.
-  assert.deepEqual(pushOptions().trim().split('\n'), ['refs/heads/release/1.1.0 ci.skip', 'refs/tags/v1.1.0 ci.skip']);
+  assert.deepEqual(pushOptions().trim().split('\n'), ['refs/heads/release-1.1.0 ci.skip', 'refs/tags/v1.1.0 ci.skip']);
   assert.ok(lines.includes('Tagged v1.1.0. This pipeline promotes it to stable next.'), lines.join('\n'));
 });
 
@@ -540,14 +563,14 @@ test('finish in the pipeline refuses when the branch moved on since the pipeline
   const { r } = await onReleaseBranch();
   const { job, sha } = await inPipeline(r);
   await git(r.work, 'fetch', '-q', 'origin');
-  await git(r.work, 'checkout', '-q', '-b', 'release/1.1.0', 'origin/release/1.1.0');
+  await git(r.work, 'checkout', '-q', '-b', 'release-1.1.0', 'origin/release-1.1.0');
   await r.commit({ fix: 'x' }, 'fix on the release branch');
-  await git(r.work, 'push', '-q', 'origin', 'release/1.1.0');
+  await git(r.work, 'push', '-q', 'origin', 'release-1.1.0');
   const before = await remoteRefs(r);
   const glab = fakeGlab();
   await assert.rejects(
-    finish({ cwd: job, run: glab.run, today: TODAY, pipeline: { branch: 'release/1.1.0', sha } }),
-    /release\/1\.1\.0 has moved on since this pipeline started.*newest pipeline/,
+    finish({ cwd: job, run: glab.run, today: TODAY, pipeline: { branch: 'release-1.1.0', sha } }),
+    /release-1\.1\.0 has moved on since this pipeline started.*newest pipeline/,
   );
   assert.equal(await remoteRefs(r), before);
 });
@@ -561,16 +584,16 @@ test('finish in the pipeline refuses a checkout that is not the pipeline commit'
       cwd: job,
       run: fakeGlab().run,
       today: TODAY,
-      pipeline: { branch: 'release/1.1.0', sha: `${other}x` },
+      pipeline: { branch: 'release-1.1.0', sha: `${other}x` },
     }),
-    /This pipeline ran for .* but release\/1\.1\.0 would release/,
+    /This pipeline ran for .* but release-1\.1\.0 would release/,
   );
 });
 
 test('finish in a retried pipeline job carries on from the release commit an earlier attempt pushed', async () => {
   const { r } = await onReleaseBranch();
   const first = await inPipeline(r);
-  const pipeline = { branch: 'release/1.1.0', sha: first.sha };
+  const pipeline = { branch: 'release-1.1.0', sha: first.sha };
   await assert.rejects(
     (async () => {
       const allowTags = rejectTags(r);
@@ -582,7 +605,7 @@ test('finish in a retried pipeline job carries on from the release commit an ear
     })(),
     /tags refused/,
   );
-  const pushed = await remoteRef(r, 'release/1.1.0');
+  const pushed = await remoteRef(r, 'release-1.1.0');
   assert.notEqual(pushed, first.sha, 'release commit pushed');
 
   // A retry starts from a fresh clone at the pipeline commit, behind origin by the release commit.
@@ -590,15 +613,15 @@ test('finish in a retried pipeline job carries on from the release commit an ear
   await git(retry.job, 'checkout', '-q', '--detach', first.sha);
   const result = await finish({ cwd: retry.job, run: fakeGlab().run, today: TODAY, pipeline });
   assert.deepEqual(result.steps, ['tag']);
-  assert.equal(await remoteRef(r, 'release/1.1.0'), pushed, 'no second release commit');
+  assert.equal(await remoteRef(r, 'release-1.1.0'), pushed, 'no second release commit');
   assert.equal(await git(r.remote, 'rev-parse', 'v1.1.0^{commit}'), pushed);
 });
 
 test('ciPipeline reads the branch and commit of a GitLab pipeline, and nothing outside one', () => {
   assert.equal(ciPipeline({}), undefined);
-  assert.equal(ciPipeline({ GITLAB_CI: 'false', CI_COMMIT_BRANCH: 'release/1.1.0', CI_COMMIT_SHA: 'abc' }), undefined);
-  assert.deepEqual(ciPipeline({ GITLAB_CI: 'true', CI_COMMIT_BRANCH: 'release/1.1.0', CI_COMMIT_SHA: 'abc' }), {
-    branch: 'release/1.1.0',
+  assert.equal(ciPipeline({ GITLAB_CI: 'false', CI_COMMIT_BRANCH: 'release-1.1.0', CI_COMMIT_SHA: 'abc' }), undefined);
+  assert.deepEqual(ciPipeline({ GITLAB_CI: 'true', CI_COMMIT_BRANCH: 'release-1.1.0', CI_COMMIT_SHA: 'abc' }), {
+    branch: 'release-1.1.0',
     sha: 'abc',
   });
   assert.throws(
@@ -609,11 +632,11 @@ test('ciPipeline reads the branch and commit of a GitLab pipeline, and nothing o
 
 /** Makes a release commit on a branch off main, as a release branch has, tags it and pushes both. */
 async function releaseOnRemote(r: Remote, version: string): Promise<string> {
-  await git(r.work, 'checkout', '-q', '-B', `release/${version}`, 'main');
+  await git(r.work, 'checkout', '-q', '-B', `release-${version}`, 'main');
   const plugin = PLUGIN.replace('  "name": "blackduck",', `  "name": "blackduck",\n  "version": "${version}",`);
   const sha = await r.commit({ [PLUGIN_JSON]: plugin }, `Release ${version}`);
   await git(r.work, 'tag', '-a', `v${version}`, '-m', `Release ${version}`);
-  await git(r.work, 'push', '-q', 'origin', `release/${version}`, `v${version}`);
+  await git(r.work, 'push', '-q', 'origin', `release-${version}`, `v${version}`);
   await git(r.work, 'checkout', '-q', 'main');
   return sha;
 }
@@ -637,7 +660,7 @@ test('finish releases a patch release created from the previous release tag', as
   await cutBranch(clone, '1.1.1', 'refs/tags/v1.1.0');
   const result = await finish({
     cwd: clone,
-    run: fakeGlab({ branch: 'release/1.1.1' }).run,
+    run: fakeGlab({ branch: 'release-1.1.1' }).run,
     today: TODAY,
   });
   assert.deepEqual(result.steps, ['commit', 'push', 'tag']);
@@ -647,27 +670,27 @@ test('finish refuses a patch release created from main, which would ship unrelea
   const { r, clone } = await setup();
   await releaseOnRemote(r, '1.1.0');
   await cutBranch(clone, '1.1.1');
-  await refusesBase(r, clone, 'release/1.1.1', /patch release, so it must be created from the tag v1\.1\.0/);
+  await refusesBase(r, clone, 'release-1.1.1', /patch release, so it must be created from the tag v1\.1\.0/);
 });
 
 test('finish refuses a patch release of a release that does not exist', async () => {
   const { r, clone } = await setup();
   await cutBranch(clone, '1.1.1');
-  await refusesBase(r, clone, 'release/1.1.1', /patch release of v1\.1\.0, which is not on origin/);
+  await refusesBase(r, clone, 'release-1.1.1', /patch release of v1\.1\.0, which is not on origin/);
 });
 
 test('finish refuses a minor release not above the highest release', async () => {
   const { r, clone } = await setup();
   await releaseOnRemote(r, '1.2.0');
   await cutBranch(clone, '1.1.0');
-  await refusesBase(r, clone, 'release/1.1.0', /1\.1\.0 must be above the highest release, v1\.2\.0/);
+  await refusesBase(r, clone, 'release-1.1.0', /1\.1\.0 must be above the highest release, v1\.2\.0/);
 });
 
 test('finish refuses a minor release created from a release tag instead of main', async () => {
   const { r, clone } = await setup();
   await releaseOnRemote(r, '1.1.0');
   await cutBranch(clone, '1.2.0', 'refs/tags/v1.1.0');
-  await refusesBase(r, clone, 'release/1.2.0', /release\/1\.2\.0 contains the release v1\.1\.0.*created from main/s);
+  await refusesBase(r, clone, 'release-1.2.0', /release-1\.2\.0 contains the release v1\.1\.0.*created from main/s);
 });
 
 test('finish releases a minor release created from main after earlier releases', async () => {
@@ -677,7 +700,7 @@ test('finish releases a minor release created from main after earlier releases',
   await cutBranch(clone, '1.2.0');
   const result = await finish({
     cwd: clone,
-    run: fakeGlab({ branch: 'release/1.2.0' }).run,
+    run: fakeGlab({ branch: 'release-1.2.0' }).run,
     today: TODAY,
   });
   assert.deepEqual(result.steps, ['commit', 'push', 'tag']);
@@ -696,7 +719,7 @@ test('finish refuses a patch release cut from stable after a newer release, whic
   await refusesBase(
     r,
     clone,
-    'release/1.2.1',
+    'release-1.2.1',
     /contains the later release v1\.3\.0, so it would ship 1\.3\.0 under 1\.2\.1/,
   );
 });
@@ -708,7 +731,7 @@ test('finish reads release tags from origin: a stale local tag neither blocks no
   await cutBranch(clone, '1.2.0');
   const result = await finish({
     cwd: clone,
-    run: fakeGlab({ branch: 'release/1.2.0' }).run,
+    run: fakeGlab({ branch: 'release-1.2.0' }).run,
     today: TODAY,
   });
   assert.deepEqual(result.steps, ['commit', 'push', 'tag']);
@@ -717,7 +740,7 @@ test('finish reads release tags from origin: a stale local tag neither blocks no
   const second = await setup();
   await git(second.clone, 'tag', 'v1.2.0', 'refs/remotes/origin/main');
   await cutBranch(second.clone, '1.2.1');
-  await refusesBase(second.r, second.clone, 'release/1.2.1', /patch release of v1\.2\.0, which is not on origin/);
+  await refusesBase(second.r, second.clone, 'release-1.2.1', /patch release of v1\.2\.0, which is not on origin/);
 });
 
 test('finish refuses commits pushed after an earlier run made the release commit', async () => {
@@ -726,7 +749,7 @@ test('finish refuses commits pushed after an earlier run made the release commit
   await assert.rejects(finish({ cwd: clone, run: fakeGlab().run, today: TODAY }), /tags refused/);
   allowTags();
   await git(clone, 'commit', '-q', '--allow-empty', '-m', 'late fix');
-  await git(clone, 'push', '-q', 'origin', 'HEAD:refs/heads/release/1.1.0');
+  await git(clone, 'push', '-q', 'origin', 'HEAD:refs/heads/release-1.1.0');
   const before = await remoteRefs(r);
   await assert.rejects(
     finish({ cwd: clone, run: fakeGlab().run, today: TODAY }),
@@ -758,12 +781,16 @@ test('finish refuses an origin whose git traffic goes somewhere other than the G
   }
 });
 
-test('the finish_release job needs the same jobs release:finish requires locally', () => {
+test('the finish_release job needs the same jobs release:finish requires locally, without their artifacts', () => {
   const ci = readFileSync(fileURLToPath(new URL('../../.gitlab-ci.yml', import.meta.url)), 'utf8');
-  const job = ci.slice(ci.indexOf('\nfinish_release:\n'));
-  const needs = /\n {2}needs: \[([^\]]*)\]/
-    .exec(job)?.[1]
-    ?.split(',')
-    .map((n) => n.trim());
-  assert.deepEqual(needs, REQUIRED_JOBS);
+  const job = ci.slice(ci.indexOf('\nfinish_release:\n') + 1);
+  const body = job.slice(0, job.search(/\n\S/)); // up to the next top-level key
+  // The needs block: `  needs:` then `    - job: <name>` entries, each followed by `      artifacts: false`.
+  const block = /\n {2}needs:\n((?: {4}.*\n)+)/.exec(`${body}\n`)?.[1] ?? '';
+  const entries = block.split(/\n(?= {4}- )/).filter((entry) => entry.trim() !== '');
+  assert.deepEqual(
+    entries.map((entry) => /^ {4}- job: (\S+)/.exec(entry)?.[1]),
+    REQUIRED_JOBS,
+  );
+  for (const entry of entries) assert.match(entry, /\n {6}artifacts: false/, entry);
 });

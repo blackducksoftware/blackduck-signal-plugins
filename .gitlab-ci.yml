@@ -28,7 +28,7 @@ workflow:
     - if: $CI_MERGE_REQUEST_IID                    # Run on merge requests
     - if: $CI_COMMIT_TAG                           # Run when tags are pushed
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH  # Run on the default branch (main)
-    - if: $CI_COMMIT_BRANCH =~ /^release\//        # Run on release branches
+    - if: $CI_COMMIT_BRANCH =~ /^release-\d+\.\d+\.\d+$/        # Run on release branches
     - when: never
   name: '$PIPELINE_NAME'
 
@@ -82,7 +82,7 @@ validate_plugin:
   rules:
     - if: $CI_MERGE_REQUEST_IID
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-    - if: $CI_COMMIT_BRANCH =~ /^release\//
+    - if: $CI_COMMIT_BRANCH =~ /^release-\d+\.\d+\.\d+$/
     - if: $CI_COMMIT_TAG
 
 
@@ -96,7 +96,7 @@ type_check:
   rules:
     - if: $CI_MERGE_REQUEST_IID
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-    - if: $CI_COMMIT_BRANCH =~ /^release\//
+    - if: $CI_COMMIT_BRANCH =~ /^release-\d+\.\d+\.\d+$/
     - if: $CI_COMMIT_TAG
 
 
@@ -105,9 +105,11 @@ version:
   extends:
     - .version
   stage: versioning
-  # Writes version.txt for the POP jobs: the same version as this commit's Artifactory build, the next minor after the
-  # latest release (tools/release/build-version.mts, for example 0.2.0-dev.33 after v0.1.1). It replaces the template's
-  # git-semver, which tagged the commit: tags are protected (Maintainers only), and the GitHub push mirror copies every
+  # Writes the version the shared scan and SBOM jobs record (tools/release/build-version.mts --scan): X.Y.Z on a release
+  # branch, main-<count>-<short hash> on main. main's has no release number because the SBOM job takes every Black Duck
+  # version whose name contains the release number. It also passes it on as BD_SCA_VERSION_NAME (a dotenv report), which
+  # the Black Duck scan uses as the version name as is, instead of <project>-<version>. It replaces the template's
+  # git-semver, which tagged the commit: tags are protected (release bot only), and the GitHub push mirror copies every
   # tag, with the commits it points at.
   image: node:24-alpine
   variables:
@@ -115,11 +117,20 @@ version:
   before_script:
     - apk add --no-cache git
     - git config --global --add safe.directory "$CI_PROJECT_DIR"
-    # Release tags sit on release commits outside main's history, which the clone does not fetch on its own
-    - git fetch --tags --force origin
   script:
-    - node tools/release/build-version.mts > version.txt
+    - node tools/release/build-version.mts --scan > version.txt
+    - echo "BD_SCA_VERSION_NAME=$(cat version.txt)" > version.env
     - echo "Version $(cat version.txt)"
+  artifacts:
+    paths:
+      - version.txt
+    reports:
+      dotenv: version.env
+
+# SBOMs only for releases, not for every merge to main. Rules only: the rest of the job comes from the template.
+sbom_generation:
+  rules:
+    - if: $CI_COMMIT_BRANCH =~ /^release-\d+\.\d+\.\d+$/
 
 
 # Run the test suite and publish its JUnit report to the merge request
@@ -136,7 +147,7 @@ test_suite:
   rules:
     - if: $CI_MERGE_REQUEST_IID
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-    - if: $CI_COMMIT_BRANCH =~ /^release\//
+    - if: $CI_COMMIT_BRANCH =~ /^release-\d+\.\d+\.\d+$/
     - if: $CI_COMMIT_TAG
 
 # Install the plugin from this checkout the way a user does, in a throwaway Claude Code config (needs no login).
@@ -157,10 +168,10 @@ smoke_install:
   rules:
     - if: $CI_MERGE_REQUEST_IID
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-    - if: $CI_COMMIT_BRANCH =~ /^release\//
+    - if: $CI_COMMIT_BRANCH =~ /^release-\d+\.\d+\.\d+$/
     - if: $CI_COMMIT_TAG
 
-# Package the marketplace and plugin into a zip and upload it to Artifactory (main and release/* branches)
+# Package the marketplace and plugin into a zip and upload it to Artifactory (main and release-X.Y.Z branches)
 publish_to_artifactory:
   stage: publish
   image: node:24-alpine
@@ -202,20 +213,20 @@ publish_to_artifactory:
     expire_in: 1 week
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-    - if: $CI_COMMIT_BRANCH =~ /^release\//
+    - if: $CI_COMMIT_BRANCH =~ /^release-\d+\.\d+\.\d+$/
 
-# Releasing. A release is finished by the manual finish_release job in the release/X.Y.Z pipeline (the "Release"
+# Releasing. A release is finished by the manual finish_release job in the release-X.Y.Z pipeline (the "Release"
 # button), which cascades through smoke_install_release, promote_to_stable and changelog_to_main in that same
 # pipeline, like the MCP's publish_to_npm. release:finish run locally is the fallback: its tag starts a tag pipeline
 # that smoke-tests and promotes the same way. The finish_release job pushes its tag with ci.skip, so a release is
-# never promoted twice. Only Maintainers can push release branches (the release/* protection), so whoever started a
+# never promoted twice. Only Maintainers can push release branches (the release-* protection), so whoever started a
 # release pipeline is a Maintainer, and so a deployer of the stable environment its later jobs run in.
 
 # Rules. A release branch pipeline of a commit that is not yet released; a release commit's own pipeline only
 # validates. And a final-tag pipeline, which exists only when release:finish was run locally.
 .release_rules:
   unreleased: &release_branch_unreleased
-    if: $CI_COMMIT_BRANCH =~ /^release\/\d+\.\d+\.\d+$/ && $CI_COMMIT_TITLE !~ /^Release \d+\.\d+\.\d+$/
+    if: $CI_COMMIT_BRANCH =~ /^release-\d+\.\d+\.\d+$/ && $CI_COMMIT_TITLE !~ /^Release \d+\.\d+\.\d+$/
   final_tag: &final_tag
     if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/
 
@@ -244,7 +255,25 @@ finish_release:
   image: node:24-alpine
   extends: .stable_environment
   # The same jobs release:finish requires when run locally (REQUIRED_JOBS in tools/release/finish.mts)
-  needs: [validate_plugin, type_check, test_suite, smoke_install, publish_to_artifactory]
+  # Only their success, not their artifacts: the scan jobs' output and any dotenv variables a shared template job
+  # exports stay out of the job that commits and tags the release.
+  needs:
+    - job: validate_plugin
+      artifacts: false
+    - job: type_check
+      artifacts: false
+    - job: test_suite
+      artifacts: false
+    - job: smoke_install
+      artifacts: false
+    - job: publish_to_artifactory
+      artifacts: false
+    - job: polaris_sast_full_scan
+      artifacts: false
+    - job: polaris_sca_full_scan
+      artifacts: false
+    - job: blackduck_sca_service_scan
+      artifacts: false
   variables:
     GIT_DEPTH: 0
     GIT_STRATEGY: clone
@@ -258,7 +287,7 @@ finish_release:
     - export GLAB_CHECK_UPDATE=false GLAB_SEND_TELEMETRY=false
     - printf '%s' "$RELEASE_GITLAB_TOKEN" | glab auth login --hostname "$CI_SERVER_HOST" --stdin
     - node tools/release/finish.mts
-    - echo "RELEASE_TAG=v${CI_COMMIT_BRANCH#release/}" > release.env
+    - echo "RELEASE_TAG=v${CI_COMMIT_BRANCH#release-}" > release.env
   artifacts:
     reports:
       dotenv: release.env

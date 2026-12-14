@@ -1,13 +1,14 @@
-// Version and ref-name rules for releases: final tags are vX.Y.Z, release branches release/X.Y.Z.
+// Version and ref-name rules for releases: final tags are vX.Y.Z, release branches release-X.Y.Z (the hyphen is what
+// the shared CI templates match, /^release-.*$/, to run their scans on release branches).
 
 /** 'v1.2.3' gives '1.2.3'; anything else (including -rcN) gives null. */
 export function parseFinalTag(tag: string): string | null {
   return /^v(\d+\.\d+\.\d+)$/.exec(tag)?.[1] ?? null;
 }
 
-/** 'release/1.2.3' gives '1.2.3'; anything else gives null. */
+/** 'release-1.2.3' gives '1.2.3'; anything else (including the old release/1.2.3) gives null. */
 export function parseReleaseBranch(branch: string): string | null {
-  return /^release\/(\d+\.\d+\.\d+)$/.exec(branch)?.[1] ?? null;
+  return /^release-(\d+\.\d+\.\d+)$/.exec(branch)?.[1] ?? null;
 }
 
 /** Negative, zero or positive as a is older than, equal to or newer than b; both are X.Y.Z. */

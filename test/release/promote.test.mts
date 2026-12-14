@@ -22,10 +22,10 @@ const release = (version?: string) => ({ [PLUGIN_JSON]: pluginJson(version) });
 
 /** Branch `name` from `base` in work, commit a release at `version`, tag it, push both. */
 async function cutRelease(r: Remote, base: string, version: string, tag = `v${version}`): Promise<string> {
-  await git(r.work, 'checkout', '-q', '-B', `release/${version}`, base);
+  await git(r.work, 'checkout', '-q', '-B', `release-${version}`, base);
   const sha = await r.commit(release(version), `Release ${version}`);
   await git(r.work, 'tag', tag);
-  await git(r.work, 'push', '-q', 'origin', `release/${version}`, tag);
+  await git(r.work, 'push', '-q', 'origin', `release-${version}`, tag);
   return sha;
 }
 
@@ -107,21 +107,21 @@ test('refuses a non-final tag', async () => {
   assert.equal(await remoteStable(r.remote), null);
 });
 
-test('refuses when the tag is not the head of release/X.Y.Z', async () => {
+test('refuses when the tag is not the head of release-X.Y.Z', async () => {
   const r = await setup();
   const base = await r.commit(release(), 'main');
   await cutRelease(r, base, '1.0.0');
   await r.commit({ 'extra.txt': 'more' }, 'later');
-  await git(r.work, 'push', '-q', 'origin', 'release/1.0.0');
+  await git(r.work, 'push', '-q', 'origin', 'release-1.0.0');
   await assert.rejects(promote({ cwd: await cloneOf(r.remote), tag: 'v1.0.0' }), (e) => {
     assert.ok(e instanceof PromoteError);
-    assert.match(e.message, /head of release\/1\.0\.0/);
+    assert.match(e.message, /head of release-1\.0\.0/);
     return true;
   });
   assert.equal(await remoteStable(r.remote), null);
 });
 
-test('refuses when release/X.Y.Z does not exist', async () => {
+test('refuses when release-X.Y.Z does not exist', async () => {
   const r = await setup();
   await r.commit(release('1.0.0'), 'orphan release');
   await git(r.work, 'tag', 'v1.0.0');
@@ -133,10 +133,10 @@ test('refuses when release/X.Y.Z does not exist', async () => {
 test('refuses when plugin.json version does not match the tag', async () => {
   const r = await setup();
   const base = await r.commit(release(), 'main');
-  await git(r.work, 'checkout', '-q', '-B', 'release/1.0.0', base);
+  await git(r.work, 'checkout', '-q', '-B', 'release-1.0.0', base);
   await r.commit(release('0.9.0'), 'Release 0.9.0');
   await git(r.work, 'tag', 'v1.0.0');
-  await git(r.work, 'push', '-q', 'origin', 'release/1.0.0', 'v1.0.0');
+  await git(r.work, 'push', '-q', 'origin', 'release-1.0.0', 'v1.0.0');
   await assert.rejects(promote({ cwd: await cloneOf(r.remote), tag: 'v1.0.0' }), (e) => {
     assert.ok(e instanceof PromoteError);
     assert.match(e.message, /1\.0\.0/);
@@ -170,12 +170,12 @@ test('tags named like the remote-tracking refs do not change the result', async 
   const a = await r.commit(release('0.1.0'), 'A');
   await pushStable(r, a);
   const tagged = await cutRelease(r, a, '1.0.0');
-  // Unqualified, origin/stable and origin/release/1.0.0 would resolve to these tags before the remote-tracking refs.
+  // Unqualified, origin/stable and origin/release-1.0.0 would resolve to these tags before the remote-tracking refs.
   await git(r.work, 'checkout', '-q', '-B', 'decoy', a);
   await r.commit(release('9.9.9'), 'decoy');
   await git(r.work, 'tag', 'origin/stable');
-  await git(r.work, 'tag', 'origin/release/1.0.0');
-  await git(r.work, 'push', '-q', 'origin', 'refs/tags/origin/stable', 'refs/tags/origin/release/1.0.0');
+  await git(r.work, 'tag', 'origin/release-1.0.0');
+  await git(r.work, 'push', '-q', 'origin', 'refs/tags/origin/stable', 'refs/tags/origin/release-1.0.0');
   const result = await promote({ cwd: await cloneOf(r.remote), tag: 'v1.0.0' });
   assert.deepEqual(result, { action: 'fast-forward', version: '1.0.0' });
   assert.equal(await remoteStable(r.remote), tagged);
