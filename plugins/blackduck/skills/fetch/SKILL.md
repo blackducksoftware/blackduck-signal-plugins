@@ -170,7 +170,7 @@ Rules for building a filter:
 
 | The user asks for | `filter` value  - all filters follow the default filter|
 | --- | --- |
-| Issues with policy violations | `;triage:status=in=('not-dismissed');occurrence:ext-violated-policy-ids=null=true` |
+| Issues with policy violations | `;triage:status=in=('not-dismissed');occurrence:ext-violated-policy-ids=null=false` |
 | High and critical severity | `;triage:status=in=('not-dismissed');occurrence:severity=in=('critical','high')` |
 | SAST issues only | `;triage:status=in=('not-dismissed');(context:tool-type==sast)` |
 | SCA issues only | `;triage:status=in=('not-dismissed');(context:tool-type==sca)` |
@@ -182,7 +182,7 @@ Scan type: the scan results branch can hold both SAST and SCA issues. Without a 
 Combining: add the conditions one after another, each after a `;`. For example, high and critical issues with policy violations:
 
 ```
-triage:status=in=('not-dismissed');occurrence:severity=in=('critical','high');occurrence:ext-violated-policy-ids=null=true
+triage:status=in=('not-dismissed');occurrence:severity=in=('critical','high');occurrence:ext-violated-policy-ids=null=false
 ```
 
 ### Comparing with another Polaris branch
@@ -208,6 +208,7 @@ When the user asks for more issues or the rest of a listing already shown, conti
 Details of one issue with `get_issue`. Known so far:
 
 - Pass `issueId` and `projectId` only, never together with `applicationId`. Pass `branchId` as well, so the details match the branch the user is looking at.
+- Pass `includeTriageProperties: true` so the details include triage status, owner, comments and dismissal reason.
 
 ## Handling failures
 
