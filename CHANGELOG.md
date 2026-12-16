@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - `SECURITY.md`: how to report a security vulnerability to Black Duck PSIRT
 
+### Fixed
+- Asking for issues with policy violations now lists the issues that violate a policy, not the ones that don't
+- An issue's details now include its triage status and dismissal reason from Polaris
+
 ## [1.0.1] - 2026-12-15
 ### Fixed
 - The plugin now runs a fixed version of the Black Duck MCP server (`@black-duck/mcp-server@1.2.0`) instead of the latest one published on npm.
