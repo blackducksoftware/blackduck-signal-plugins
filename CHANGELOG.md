@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - `SECURITY.md`: how to report a security vulnerability to Black Duck PSIRT
 
+### Changed
+- The README's installation instructions no longer ask for GitHub credentials
+
 ### Fixed
 - Asking for issues with policy violations now lists the issues that violate a policy, not the ones that don't
 - An issue's details now include its triage status and dismissal reason from Polaris
