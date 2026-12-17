@@ -57,9 +57,9 @@ claude plugin marketplace add blackducksoftware/blackduck-signal-plugins
 claude plugin install blackduck@blackduck
 ```
 
-The marketplace tracks the `stable` branch, which holds released versions only, so you install once and keep
-receiving releases. To pick up a new release, run `/plugin marketplace update blackduck`, or turn on auto-update for the
-`blackduck` marketplace under Marketplaces in `/plugin`.
+The marketplace serves released versions only, so you install once and keep receiving releases. To pick up a new
+release, run `/plugin marketplace update blackduck`, or turn on auto-update for the `blackduck` marketplace under
+Marketplaces in `/plugin`.
 
 Install from this marketplace **or** the claude.ai plugin directory, not both. With both installed, only one
 copy's hooks load.
@@ -76,9 +76,6 @@ To enable the plugin for everyone on a project, commit this to `.claude/settings
   "enabledPlugins": { "blackduck@blackduck": true }
 }
 ```
-
-While the GitHub repository is private you need read access and working git credentials: run
-`gh auth login` and then `gh auth setup-git` (or use an SSH key loaded in ssh-agent).
 
 ## Typical Workflows
 
