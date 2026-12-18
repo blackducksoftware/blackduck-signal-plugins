@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 ### Added
 - `SECURITY.md`: how to report a security vulnerability to Black Duck PSIRT
+- `LICENSE`: the disclaimer and use terms for the Black Duck Claude Plug-In
 
 ### Changed
 - The README's installation instructions no longer ask for GitHub credentials
