@@ -8,7 +8,7 @@
     "name": "Black Duck Software, Inc.",
     "url": "https://www.blackduck.com"
   },
-  "license": "Apache-2.0",
+  "license": "LicenseRef-BlackDuck-Plugin-Terms",
   "keywords": ["black duck", "security", "vulnerability", "sca", "sast", "remediation"],
   "icon": "./icon.png",
   "privacyPolicyUrl": "https://www.blackduck.com/company/legal/privacy-policy.html",
